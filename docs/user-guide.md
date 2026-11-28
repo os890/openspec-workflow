@@ -370,6 +370,8 @@ changed in **⚙ Settings › Emoji texts**, for every browser of this dashboard
 text in use; **↺ Default** or an empty field brings back the default. Keep the last line "App: …" of ▶️ and 🔃, the
 button that opens the app comes from it. Messages sent with an earlier text still show as their quick message.
 
+![Settings › Emoji texts: what each reaction, request and quick message sends, one field per emoji](images/dashboard-settings-texts.png)
+
 ![Quick messages under the input box](images/dashboard-quick-messages.png)
 
 ![The app a session started: Open the app in its answer and next to Done](images/dashboard-open-app.png)
@@ -586,13 +588,13 @@ write to a session (with reduced motion it is a still image).
 
 **⚙** below the input box opens the settings on the **Write mode** tab while you write to a session: turn the
 falling code off, start it after another number of seconds (5 to 600; 30 by default), set its **speed** (five steps
-from very slow to very fast; it changes at once, also while it runs), and choose the color of
-**your messages**: highlighted (the default: bright blue in terminal colors, the style's color otherwise), the color
+from very slow to very fast; it changes at once, also while it runs), choose how the press ends **while it compacts**
+(flattened, or the bin runs away), how fast your messages **pop in**, and the color of **your messages**: highlighted (the default: bright blue in terminal colors, the style's color otherwise), the color
 of the current style (in terminal colors too), or a color of your own (the text turns dark or light to stay
 readable), and the **context window** the gauge assumes when the session does not show it. All of the look
 settings are remembered in the browser.
 
-![The Write mode settings: falling code, its delay, and the color of your messages](images/dashboard-settings-write.png)
+![The Write mode settings: falling code, its delay and speed, how the press ends, the context window, and how your messages pop in](images/dashboard-settings-write.png)
 
 **Sessions elsewhere: the hook.** For a session the dashboard cannot type into (in an IDE, another terminal app or
 not on macOS), the panel offers **Set up the hook**: a few lines in the project's `.claude/settings.local.json`,
