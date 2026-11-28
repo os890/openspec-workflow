@@ -167,7 +167,7 @@ with.
 
 **⤢ Full screen** shows only the board, still live, with the current change and task in a line at the top:
 
-![Board in full screen](images/dashboard-board.png)
+![Board in full screen, with a draft that is not in the roadmap yet](images/dashboard-board.png)
 
 Click a card to open its details next to the board; `Esc` closes them. A link to a card's details is
 `#board:<change>`, e.g. http://127.0.0.1:4590/#board:add-due-dates:
@@ -828,6 +828,8 @@ grey = no build Mac reachable. A click shows the build Macs with what they use r
 ran and why, and the other Macs in the LAN. Builds that need this Mac (dev mode, anything with `git`, a log file in
 `/tmp`) always run here. More build Macs (an M2 next to an M4) are added the same way; a build goes to the first free
 one.
+
+![The build Macs: one building (with what it uses right now), one away, the build running now, the last builds with a local failover, and the Macs in the LAN (made-up machines)](images/dashboard-build-macs.png)
 
 ![Build Macs: builds elsewhere in the LAN, here when none answers](../diagrams/build-macs-concept.png)
 
