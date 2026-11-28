@@ -50,7 +50,10 @@ action needs a per-start token that only the served page knows. Tell the user be
 
 What it adds: a chat about the project (read-only), sessions on tickets, new tickets and ideas, onboarding of
 folders with a `CLAUDE.md`/`AGENTS.md` (overview › Onboard more projects), new projects from a brainstorm (with an
-expert mode for quality gates, docs, diagrams, containers, branches, version control and license), and the
+expert mode for quality gates, docs, diagrams, containers, branches, version control and license), the milestone
+review on staging (a developer reviews a finished milestone's diff, comments on lines and files, and approves it,
+then the dashboard merges it into main, or requests changes, which become a rework milestone), parallel milestones in
+git worktrees (▶ while another milestone is in progress, after a collision check), and the
 **terminal sessions** button (`>_`): every running Claude Code session, followed live; in macOS Terminal the
 dashboard can type messages into it (no setup), **＋ New session** opens a new Terminal window with Claude Code in
 the project and joins it, a gauge shows how full each session's context is and two sessions can run side by
@@ -75,6 +78,9 @@ recorded history per project, `settings.json` (local models, the file manager fo
 discovery list and onboarded projects (`discovery.json`), archived and unfollowed projects (`projects.json`), the
 hook's inbox, and attachments of new-project brainstorms. Browser-side choices (style, theme, chat size, the
 write-mode look, the background list) are kept in the browser.
+The milestone review and the parallel milestones keep theirs in the repository's git directory, shared by its
+worktrees and not versioned: `openspec-dashboard/review.json` (draft comments, decisions), `reviews/` (the feedback
+of requested changes) and `parallel.json` (the worktree lines).
 
 ## When something does not work
 

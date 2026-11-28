@@ -1,5 +1,5 @@
 // The milestone review on a staging branch (branch strategy "a branch per milestone, reviewed on staging"): a finished
-// milestone's branch is merged into `staging` (later also `staging/<name>`, one per worktree line), a developer reviews
+// milestone's branch is merged into `staging` (or `staging-<name>`, one per parallel line in a worktree), a developer reviews
 // everything staging has that main has not, in the dashboard, and either approves it (the dashboard merges it into main)
 // or requests changes with a reason and comments on files and lines (a session plans a rework milestone from them).
 //
@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 const GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', '-c', 'diff.external=', '-c', 'protocol.allow=never', '-c', 'core.quotePath=false', '--no-pager'];
 const GIT_ENV = { ...process.env, GIT_PAGER: 'cat', PAGER: 'cat', LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_EXTERNAL_DIFF: '' };
 const SHA = /^[0-9a-f]{40,64}$/;
-const BRANCH = /^staging(?:\/[A-Za-z0-9._-]{1,60})?$/;
+const BRANCH = /^staging(?:-[A-Za-z0-9._-]{1,60})?$/;
 const MAX_OUT = 16 << 20;
 
 function git(root, args, { input = null, env = null, max = MAX_OUT } = {}) {
@@ -42,7 +42,7 @@ async function mainBranch(root) {
   return null;
 }
 async function stagingBranches(root) {
-  const r = await git(root, ['for-each-ref', '--format=%(refname:short)%00%(objectname)', 'refs/heads/staging', 'refs/heads/staging/']);
+  const r = await git(root, ['for-each-ref', '--format=%(refname:short)%00%(objectname)', 'refs/heads/staging', 'refs/heads/staging-*']);
   return r.code ? [] : r.out.split('\n').filter(Boolean).map((l) => { const [name, head] = l.split('\0'); return { name, head }; }).filter((b) => BRANCH.test(b.name));
 }
 async function commonDir(root) {

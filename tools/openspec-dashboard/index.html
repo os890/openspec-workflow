@@ -256,6 +256,18 @@ svg text { fill: var(--muted); font-family: var(--font-sans); font-size: 10.5px;
 .ms-warn { margin-top: 8px; font-size: 12px; color: var(--st-blocked); }
 .ms-warn summary { cursor: pointer; }
 .ms-warn pre { white-space: pre-wrap; font-size: 11.5px; margin: 6px 0 0; color: var(--muted); max-height: 180px; overflow: auto; }
+.pl-pick .pl-run { font-size: 13px; margin: 4px 0; }
+.pl-pick code { font-size: 11.5px; overflow-wrap: anywhere; }
+.pl-ok { padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--st-complete) 12%, transparent); font-size: 13px; margin: 6px 0; }
+.pl-warn { padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--st-blocked) 10%, transparent); border: 1px solid color-mix(in srgb, var(--st-blocked) 35%, transparent); font-size: 13px; margin: 6px 0; }
+.pl-cs { margin: 6px 0 0; padding-left: 0; list-style: none; }
+.pl-c { margin: 4px 0; }
+.pl-c details { margin: 2px 0 0 4px; font-size: 12px; } .pl-c details ul { margin: 2px 0; padding-left: 18px; }
+.pl-lv { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 6px; margin-right: 4px; background: var(--surface-2); }
+.pl-c.high .pl-lv { background: color-mix(in srgb, var(--st-blocked) 25%, transparent); }
+.pl-acc { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin: 6px 0; cursor: pointer; }
+.pl-banner { display: flex; gap: 8px 10px; align-items: center; flex-wrap: wrap; padding: 8px 10px; margin: -2px 0 12px; border-radius: 10px; font-size: 13px; background: var(--surface-2); border: 1px solid var(--line); }
+.pl-banner code { font-size: 11.5px; }
 /* the milestone review on staging: the whole window */
 .rv { position: fixed; inset: 10px; z-index: 80; display: flex; flex-direction: column; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 18px 60px rgba(0,0,0,.28); overflow: hidden; }
 .rv[hidden] { display: none; }
@@ -2657,6 +2669,8 @@ function activeChanges(s) {
     .sort((a, b) => rank[a.status] - rank[b.status] || (b.lastModified ?? 0) - (a.lastModified ?? 0));
 }
 function currentChange(s) {
+  // a worktree of a parallel milestone: its own milestone first (the other line's work may be on main as well)
+  if (s.line?.milestone) { const own = s.changes.filter((c) => c.milestone === s.line.milestone); const c = activeChanges(s).find((x) => x.milestone === s.line.milestone) ?? own.find((x) => !isDone(x)); if (c) return c; }
   return activeChanges(s)[0] ?? s.changes.find((c) => c.name === s.nextUp) ?? s.changes[0];
 }
 function currentTask(c) {
@@ -2956,7 +2970,7 @@ function renderMilestone(s) {
   const done = cs.filter(isDone).length;
   const next = msOf[idx + 1];
   const td = s.totals;
-  $('milestone').innerHTML = `${rvBanner(s)}
+  $('milestone').innerHTML = `${plBanner(s)}${rvBanner(s)}
     <div class="label">Current milestone</div>
     <div class="ms-title"><span>${esc(m.id)}</span>${esc(m.title)}</div>
     <div class="muted num" style="font-size:12.5px;margin:2px 0 8px">${done} of ${cs.length} changes done</div>
@@ -4027,6 +4041,7 @@ function render() {
 // ------------------------------------------------------------ live data
 function accept(next) {
   $('git-btn').hidden = false; ghOnState(); rvOnState();
+  if (PARAMS.get('msgo') && !plGoDone && AGENT_TOKEN) { plGoDone = true; const id = PARAMS.get('msgo'); const u = new URL(location.href); u.searchParams.delete('msgo'); history.replaceState(null, '', u.pathname + u.search + u.hash); setTimeout(() => msGo(id, 0), 300); }
   { // a dot on ⎇ while the repository has uncommitted changes
     const n = next.workspace?.uncommitted ?? 0, b = $('git-btn');
     b.classList.toggle('git-dirty', n > 0);
@@ -4100,6 +4115,8 @@ function pick(name) {
 const MS_GO = [
   ['▶', 'Start / continue', '/goal start/continue with milestone {id} "{title}" until it is finished and merged as soon as all acceptance criteria are done and quality gates passed (into main, or into staging for the milestone review when the project reviews milestones there)'],
   // not a shortcut of its own: the board's "Rework" after a milestone review requested changes ({file}: the feedback)
+  // not a shortcut of its own: ▶ in the worktree of a parallel milestone (filled in from the line: parallel.mjs)
+  ['⑂', 'Start in parallel', '/goal start/continue with milestone {id} "{title}" in this worktree (branch {branch}, from {base}), in parallel to {others}. First step, before any change: check for collisions with them. Compare the files, specs and areas the rows of {id} will change with what they changed so far (their branches against {base}, their uncommitted files) and still plan (their backlog drafts and changes).{accepted} If you find a possible collision, stop and ask me with AskUserQuestion: name each cause (the file or spec, and why the merge would be hard) and offer to pause {id} (stop here, the worktree stays) or to continue and accept the merge risk. Then work until it is finished as soon as all acceptance criteria are done and quality gates passed. At the end merge {base} into {branch} (resolve conflicts here), run the quality gate again, then hand it over for the review: git switch -c {target} {base} (or git switch {target} when it exists), git merge --no-ff {branch} -m \'Milestone {id} "{title}" → {target}\'. In openspec/roadmap.md change only the entry and the rows of {id}', true],
   ['🔁', 'Rework', '/goal rework milestone {id} "{title}" after its review on staging: the requested changes (the reason and the comments on files and lines) are in {file}. Plan the rework milestone as the ticket workflow says, do it, and merge it into staging for the next review as soon as all acceptance criteria are done and quality gates passed', true],
 ];
 const msFill = (tpl, m, extra = {}) => Object.entries(extra).reduce((t, [k, v]) => t.replaceAll(`{${k}}`, v), tpl.replaceAll('{id}', m.id).replaceAll('{title}', m.title));
@@ -4123,9 +4140,31 @@ async function msTypeTo(sid, text) {
   } catch (err) { ag.note = '✕ ' + err.message; }
   renderAgentLive();
 }
+let plGoDone = false;
+const PL_K = MS_GO.findIndex((a) => a[1] === 'Start in parallel');
+// the placeholders of the parallel prompt, from the line of this worktree
+function plExtra(line) {
+  const others = (line.others ?? []).map((o) => `${o.milestone} (${o.where === 'worktree' ? `the worktree ${o.dir}` : `the main checkout ${o.dir}`}, branch ${o.branch})`).join(', ') || 'no other milestone';
+  const accepted = line.accepted?.causes?.length ? ` Before the start the dashboard found these possible collisions and I accepted the merge risk: ${line.accepted.causes.join(' ')} Ask again only for causes beyond these.` : '';
+  return { branch: line.branch, base: line.base, target: line.target, others, accepted };
+}
 async function msGo(id, k, extra = {}) {
-  const m = ui.state?.milestones.find((x) => x.id === id), act = MS_GO[k];
+  let m = ui.state?.milestones.find((x) => x.id === id), act = MS_GO[k];
   if (!m || !act || !AGENT_TOKEN) return;
+  // ▶ while another milestone is in progress: this one starts in a worktree of its own, after a collision check
+  const line = ui.state?.line;
+  if (k === 0 && line?.milestone === id) { k = PL_K; act = MS_GO[k]; extra = plExtra(line); }
+  else if (k === 0) {
+    ag.note = ''; let pl = null;
+    try { const r = await fetch(withProject(`/api/parallel?milestone=${encodeURIComponent(id)}`)); pl = await r.json(); if (!r.ok) pl = null; } catch { /* as before: no worktrees */ }
+    if (pl?.worktree?.project) { location.href = plHref(pl.worktree.project, id); return; }
+    if (pl?.running?.length && !pl.here && !extra.checked) {
+      ag.msPick = { k, m, parallel: pl, accept: false, busy: false, err: '', back: { term: ag.term, termWrite: ag.termWrite } };
+      Object.assign(ag, { termWrite: false, termDetails: false, note: '', stick: true });
+      openChat('terminal'); return;
+    }
+  }
+  if ('checked' in extra) { const { checked, ...rest } = extra; extra = rest; } // only a marker for the check above
   try { ag.view = await (await fetch(withProject('/api/agent'))).json(); } catch { /* the last known sessions */ }
   const mem = msMem(k), ss = termSessions().filter((x) => !x.ended);
   // the remembered choice while it can still get it; else the latest idle session; else a new one
@@ -4136,11 +4175,30 @@ async function msGo(id, k, extra = {}) {
   setTimeout(() => document.querySelector('[data-msp-send]')?.focus(), 50);
 }
 // the dialog above the session's thread
+const plHref = (project, id) => { const u = new URL(location.href); for (const k of ['project', 'overview', 'panel', 'term', 'write', 'onboard', 'msgo']) u.searchParams.delete(k); u.searchParams.set('project', project); u.searchParams.set('msgo', id); u.hash = ''; return u.toString(); };
+// ▶ in parallel: where it would run, the collision check and its causes; a warning needs the developer's acceptance
+function plPickHtml(p) {
+  const pl = p.parallel, warn = pl.level !== 'none', base = pl.causes.some((c) => c.kind === 'base');
+  const where = (x) => x.where === 'worktree' ? `in the worktree <code>${esc(x.dir.split('/').slice(-2).join('/'))}</code>` : 'in the main checkout';
+  const cause = (c) => `<li class="pl-c ${c.level}"><span class="pl-lv">${c.level === 'high' ? 'likely' : 'possible'}</span> ${esc(c.text)}${c.items.length ? `<details><summary>${c.items.length} ${c.kind === 'files' ? 'file' : c.kind === 'specs' ? 'spec' : 'item'}${c.items.length === 1 ? '' : 's'}</summary><ul>${c.items.map((x) => `<li><code>${esc(x)}</code></li>`).join('')}</ul></details>` : ''}</li>`;
+  return `<div class="ms-pick pl-pick" role="dialog" aria-label="${esc(`Start ${p.m.id} in parallel`)}">
+    <div class="ag-row"><b>⑂ Start ${esc(p.m.id)} ${esc(p.m.title)} in parallel</b></div>
+    <div class="pl-run">In progress: ${pl.running.map((x) => `<b>${esc(x.milestone)}</b> ${esc(x.title)} ${where(x)} (${esc(x.branch)})`).join('; ')}.</div>
+    <div class="ag-note">${pl.mainBusy ? `${esc(p.m.id)} gets a worktree of its own: <code title="${esc(pl.dir)}">${esc(pl.dir.split('/').slice(-2).join('/'))}</code>, branch <code>${esc(pl.branch)}</code> from ${esc(pl.main)}. At the end it goes to <code>${esc(pl.target)}</code> for its review, and the dashboard merges it into ${esc(pl.main)}.` : `The main checkout is free: ${esc(p.m.id)} starts there, next to the worktree${pl.running.length === 1 ? '' : 's'}.`}</div>
+    ${warn ? `<div class="pl-warn"><b>⚠ ${base ? 'It cannot start yet' : 'A possible collision'}</b>: ${base ? 'see below.' : 'the merge of the two lines may not be easy. Review the causes, then pick another milestone or accept the risk.'}<ul class="pl-cs">${pl.causes.map(cause).join('')}</ul></div>`
+      : `<div class="pl-ok">✓ No collision found: no open prerequisite, spec, file or area in common with ${pl.running.map((x) => esc(x.milestone)).join(', ')}.</div>`}
+    <div class="ag-note">The session in the worktree checks again first, with the code in front of it, and asks you before it changes anything if it finds more.</div>
+    ${warn && !base ? `<label class="pl-acc"><input type="checkbox" data-pl-accept ${p.accept ? 'checked' : ''}> I reviewed the causes and accept that the merge may not be easy</label>` : ''}
+    ${p.err ? `<div class="ag-note" style="color:var(--st-blocked)">✕ ${esc(p.err)}</div>` : ''}
+    <div class="ag-row"><button class="btn" type="button" data-msp-cancel style="margin-left:auto">${warn ? 'Pick another milestone' : 'Cancel'}</button>
+      <button class="btn primary" type="button" ${pl.mainBusy ? 'data-pl-start' : 'data-pl-here'} ${(pl.mainBusy && base) || (warn && !base && !p.accept) || p.busy ? 'disabled' : ''}>${p.busy ? 'Creating the worktree…' : pl.mainBusy ? 'Create the worktree and start' : 'Start in the main checkout'}</button></div></div>`;
+}
 function msPickHtml() {
+  if (ag.msPick?.parallel) return plPickHtml(ag.msPick);
   const p = ag.msPick, act = MS_GO[p.k], ss = termSessions().filter((x) => !x.ended).sort((a, b) => termIdle(b) - termIdle(a) || b.t - a.t);
   const x = ss.find((y) => y.sessionId === p.sel), why = x ? msWhyNot(x) : p.sel === 'new' ? '' : 'it has ended';
   const opt = (y) => { const w = msWhyNot(y); return `<option value="${esc(y.sessionId)}" ${y.sessionId === p.sel ? 'selected' : ''} ${w ? 'disabled' : ''}>${esc(termLabel(y))}${w ? ` · ${esc(w)}` : termIdle(y) ? ' · idle' : ''}</option>`; };
-  const changed = msTpl(p.text, p.m, p.extra) !== act[2];
+  const changed = p.text.trim() !== msFill(act[2], p.m, p.extra).trim();
   return `<div class="ms-pick" role="dialog" aria-label="${esc(`${act[1]} ${p.m.id}`)}">
     <div class="ag-row"><b>${act[0]} ${esc(act[1])} ${esc(p.m.id)} ${esc(p.m.title)}</b></div>
     <label class="ms-pick-l">Session
@@ -4153,16 +4211,26 @@ function msPickHtml() {
 }
 document.addEventListener('click', (e) => {
   const p = ag.msPick, t = e.target;
-  if (!p || !t.closest?.('[data-msp-send], [data-msp-cancel], [data-msp-default]')) return;
+  if (!p || !t.closest?.('[data-msp-send], [data-msp-cancel], [data-msp-default], [data-pl-start], [data-pl-here]')) return;
   e.stopPropagation();
+  if (t.closest('[data-pl-here]')) { Object.assign(ag, { ...p.back, msPick: null }); return msGo(p.m.id, 0, { checked: '1' }); }
+  if (t.closest('[data-pl-start]')) {
+    p.busy = true; p.err = ''; renderAgentLive();
+    fetch(withProject('/api/parallel/start'), { method: 'POST', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: JSON.stringify({ milestone: p.m.id, accept: !!p.accept, by: (() => { try { return localStorage.getItem('osd-rv-by') ?? ''; } catch { return ''; } })() }) })
+      .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error ?? `HTTP ${r.status}`), { check: j.check }); return j; })
+      .then((j) => { if (!j.project) throw new Error(`The worktree is there (${j.dir}), but the dashboard does not follow it yet; reload in a moment.`); location.href = plHref(j.project, p.m.id); })
+      .catch((err) => { p.busy = false; p.err = err.message; if (err.check) { p.parallel = { ...p.parallel, ...err.check }; p.accept = false; } renderAgentLive(); });
+    return;
+  }
   if (t.closest('[data-msp-default]')) { p.text = msFill(MS_GO[p.k][2], p.m, p.extra); const ta = document.querySelector('[data-msp-text]'); if (ta) ta.value = p.text; return renderAgentLive(); }
   if (t.closest('[data-msp-cancel]')) { Object.assign(ag, { ...p.back, msPick: null }); return renderAgentLive(); }
-  const text = p.text.trim(), tpl = msTpl(text, p.m, p.extra);
+  const text = p.text.trim(), tpl = text === msFill(MS_GO[p.k][2], p.m, p.extra).trim() ? MS_GO[p.k][2] : msTpl(text, p.m, p.extra);
   try { localStorage.setItem(msMemKey(p.k), JSON.stringify({ session: p.sel, prompt: tpl === MS_GO[p.k][2] ? null : tpl })); } catch { /* not remembered */ }
   if (p.sel === 'new') { ag.msPick = null; return termNew(text, { milestone: p.m.id, title: p.m.title }); }
   msTypeTo(p.sel, text);
 }, true);
 document.addEventListener('change', (e) => {
+  const a = e.target.closest?.('[data-pl-accept]'); if (a && ag.msPick) { ag.msPick.accept = a.checked; return renderAgentLive(); }
   const s = e.target.closest?.('[data-msp-sel]'); if (!s || !ag.msPick) return;
   ag.msPick.sel = s.value;
   if (s.value !== 'new') { ag.term = s.value; ag.stick = true; termPoll(true); }
@@ -7164,6 +7232,22 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return rvClose(); }
   const k = { n: ['chg', 1], j: ['chg', 1], p: ['chg', -1], k: ['chg', -1], ']': ['file', 1], '[': ['file', -1] }[e.key];
   if (k) { e.preventDefault(); rvStep(k[0], k[1]); }
+}, true);
+// the board: the parallel milestones (worktrees) of this project, or the line this worktree is
+function plBanner(s) {
+  if (s.line) {
+    const l = s.line, others = (l.others ?? []).map((o) => esc(o.milestone)).join(', ');
+    return `<div class="pl-banner">⑂ Worktree for <b>${esc(l.milestone)}</b> on <code>${esc(l.branch)}</code>${others ? `, in parallel to ${others}` : ''}${l.accepted ? ' · <span title="The collision check found possible causes; the merge risk was accepted">merge risk accepted</span>' : ''}</div>`;
+  }
+  return (s.lines ?? []).map((l) => `<div class="pl-banner">⑂ <b>${esc(l.milestone ?? '?')}</b> runs in parallel in a worktree (<code>${esc(l.branch ?? 'detached')}</code>)${l.merged ? ' · its work is in main' : ''}
+    <span class="rv-banner-b">${l.project ? `<a class="btn" href="${esc(hrefFor(l.project))}">Open</a>` : ''}${l.merged && l.clean && AGENT_TOKEN && l.milestone ? `<button class="btn" type="button" data-pl-remove="${esc(l.milestone)}" title="Its work is in main and the folder is clean: remove the worktree and its merged branches">Remove the worktree</button>` : ''}</span></div>`).join('');
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-pl-remove]'); if (!b) return;
+  e.stopPropagation(); b.disabled = true;
+  fetch(withProject('/api/parallel/remove'), { method: 'POST', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: JSON.stringify({ milestone: b.dataset.plRemove }) })
+    .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`); })
+    .catch((err) => { b.disabled = false; alert(err.message); });
 }, true);
 // the board: what waits for a review on staging, and what came back with requested changes
 function rvBanner(s) {

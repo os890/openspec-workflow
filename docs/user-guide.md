@@ -180,7 +180,8 @@ ones first) and **＋ New session** (a Terminal window in the project's folder).
 read mode, so you can see what it is doing. **Prompt** holds the message, by default `/goal start/continue with
 milestone <id> "<title>" until it is finished and merged as soon as all acceptance criteria are done and quality
 gates passed (into main, or into staging for the milestone review when the project reviews milestones there)`, and
-you can change it. **Send** types the prompt into the session's terminal; a working
+you can change it. While another milestone is in progress, ▶ starts this one in a worktree of its own after a
+collision check (see [Parallel milestones](#parallel-milestones-worktrees)). **Send** types the prompt into the session's terminal; a working
 session takes it after its current turn. Your choice of session and prompt is remembered for ▶ in this project,
 with the milestone's id and title filled in for the next one. The message is typed, so the session must run in
 macOS Terminal. A new session started this way is listed by its milestone (**▶ M2 Migrate from PP**) instead of its
@@ -312,6 +313,47 @@ The dashboard refuses to merge, and changes nothing, when:
 The next milestone starts only when you start it, for example with ▶.
 
 ![The review of a milestone: all changes against main, side by side, with a comment on a line and one on the file](images/dashboard-review.png)
+
+### Parallel milestones (worktrees)
+
+While one milestone is in progress, **▶** on another one starts it in parallel, in a git worktree of its own: a
+second folder next to the project (`<project>.worktrees/m4`) on the branch `milestone/m4`, from main. The two lines
+then don't get in each other's way, as long as they don't change the same code.
+
+Before anything is created, ▶ runs a **collision check** against every milestone in progress:
+
+- **likely collisions:**
+  - a prerequisite of the new milestone that the other line has not finished;
+  - a spec that both change;
+  - a file that the other line has changed already;
+- **possible collisions:**
+  - soft prerequisites;
+  - files that both plan to change (named in the drafts, proposals and designs);
+  - the same area in the roadmap.
+
+**No collision found** shows **Create the worktree and start**. With **a possible collision** you see each cause
+with its files or specs. Review them, then either **Pick another milestone**, or tick "I reviewed the causes and
+accept that the merge may not be easy" and start anyway. A milestone whose rows are not on main yet cannot start in
+a worktree: commit its planning to main first.
+
+![▶ while M1 is in progress: M4 would start in a worktree, and the check found a file M1 has changed already](images/dashboard-parallel-check.png)
+
+**What happens after the start:**
+- The worktree is followed like a project of its own (**todo-app · M4** in the project list), and its page opens
+  with ▶ ready to start a session there.
+- The session's first step is its own collision check, with the code in front of it. If it finds more, it asks you
+  before it changes anything: pause the milestone (the worktree stays), or continue and accept the risk.
+- The board of the main folder shows **⑂ M4 runs in parallel in a worktree**, with **Open**.
+
+**At the end:**
+- The session merges main into its branch, resolves the conflicts in the worktree, runs the quality gate, and hands
+  the milestone over on its own staging branch (`staging-m4`).
+- You review it like any milestone (**Review…**). Approving merges it into main, also for projects that don't use the
+  staging review otherwise.
+- Afterwards **Remove the worktree** removes the folder and its merged branches.
+
+▶ on the milestone the main folder works on continues there as before. When the main folder is free, a new milestone
+starts there, after the same check against the worktrees.
 
 ### Open the project folder
 
@@ -860,7 +902,8 @@ defaults; **+ add** takes your own entries:
   a trade-off to revisit; a harmful one is restructured in the ticket, or, when that would grow the ticket a lot,
   left for you to decide;
 - **Branches** (choose one): everything on main (the default), a branch per ticket that is merged when the ticket is
-  done, or a branch per milestone that is merged when the milestone is done;
+  done, a branch per milestone that is merged when the milestone is done, or a branch per milestone that is reviewed
+  on staging before it reaches main (see [Milestone review on staging](#milestone-review-on-staging));
 - **Documentation**: e.g. a README with setup and usage, CLAUDE.md / AGENTS.md kept current, an architecture
   overview, decision records (ADRs), an API reference, a user guide, a changelog, diagrams of the architecture and
   the main flows;
