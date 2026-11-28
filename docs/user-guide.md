@@ -119,7 +119,7 @@ the link is a key. Only the computer itself can change these settings.
   goes to the assistant with that context (e.g. "the design of add-due-dates" and its file), and the answer shows
   right there (**Ask** works once there is a question); **Continue in chat** opens the whole conversation.
 
-![Asking about the design right in the tab](images/dashboard-inline-chat.png)
+![Asking about the tasks right in the tab](images/dashboard-inline-chat.png)
 
   When something should change, **✎ Propose update…** (next to Ask) opens a dialog for that tab: it shows the change,
   the file and its current content, and asks what should change (suggestions fill it in, e.g. "Split tasks that
