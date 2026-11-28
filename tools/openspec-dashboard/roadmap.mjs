@@ -1,0 +1,125 @@
+// Parsing of openspec/roadmap.md and tasks.md: the rows, the milestones and what the board cannot read (warnings).
+// No I/O here, so it can be tested on its own (test/roadmap.test.mjs).
+
+// Roadmap rows are numbered 1, 2, 3 …, optionally with a letter for a ticket added later between two others (2a,
+// 10b). References are those labels, single or as ranges: "5–8" (5, 6, 7, 8) or "10a–10c" (10a, 10b, 10c).
+export const orderNum = (label) => parseInt(label, 10);
+export function parseNumberList(s) {
+  const out = [];
+  for (const tok of s.split(',').map((t) => t.trim()).filter(Boolean)) {
+    const r = tok.match(/^(\d+)([a-z]?)\s*[–—-]\s*(\d+)([a-z]?)$/);
+    if (r && !r[2] && !r[4]) { for (let i = Number(r[1]); i <= Number(r[3]); i++) out.push(String(i)); }
+    else if (r && r[1] === r[3] && r[2] && r[4]) { for (let c = r[2].charCodeAt(0); c <= r[4].charCodeAt(0); c++) out.push(r[1] + String.fromCharCode(c)); }
+    else if (r) out.push(r[1] + r[2], r[3] + r[4]);
+    else if (/^\d+[a-z]?$/.test(tok)) out.push(tok);
+  }
+  return out;
+}
+// "| 2a ✓ | `name` | … |": the order label, an optional mark after it (e.g. ✓ for done), the other cells
+export const ROADMAP_ROW = /^\|\s*(\d+[a-z]?)(?![\w])([^|]*)\|(.*)\|\s*$/;
+
+export function parseDeps(raw) {
+  const soft = [];
+  const hardText = raw.replace(/\(([^)]*)\)/g, (_, inner) => { soft.push(...parseNumberList(inner)); return ''; });
+  return { dependsOn: parseNumberList(hardText), softDependsOn: soft };
+}
+
+// the rows of a milestone: the range (or single row) at the start of its parentheses, "(22–40; …)" or "(41)"; a number
+// later in the text ("not planned in rows yet; after M3") is not one. A row with a letter ("(57a; rework)") is no range.
+export function parseRange(s) {
+  const m = String(s).match(/^\s*(\d+)\s*[–—-]\s*(\d+)(?![\w])/);
+  if (m) return [Number(m[1]), Number(m[2])];
+  const n = String(s).match(/^\s*(\d+)(?![\w])/);
+  return n ? [Number(n[1]), Number(n[1])] : [null, null];
+}
+
+// a milestone id: M1, M1b, and a rework milestone of one: M3c.1, M3c.2
+export const MILESTONE_ID = /M\d+[a-z]?(?:\.\d+)?/;
+const MS_HEAD = new RegExp(`^- \\*\\*(${MILESTONE_ID.source})\\s+"([^"]+)"\\*\\*\\s*\\(`);
+const MS_LOOSE = /^- \*\*M\d/;
+// the status of a milestone: one part of its parentheses (split at ; and ,) that is exactly one of these words
+export const MS_STATUS = ['planned', 'in progress', 'in review', 'rework', 'complete'];
+
+export function parseRoadmap(md) {
+  const rows = [];
+  const milestones = [];
+  const warnings = [];
+  const lines = (md ?? '').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const row = line.match(ROADMAP_ROW);
+    if (row) {
+      const [change = '', context = '', depends = '', goal = ''] = row[3].split('|').map((c) => c.trim());
+      rows.push({ order: row[1], seq: rows.length, name: change.replace(/`/g, ''), context, dependsRaw: depends, goal, ...parseDeps(depends) });
+      continue;
+    }
+    if (!MS_LOOSE.test(line)) continue;
+    const at = i + 1;
+    // the whole list item: the header line and its indented continuation lines (the parentheses may wrap)
+    let text = line;
+    while (i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1])) text += ' ' + lines[++i].trim();
+    const head = text.match(MS_HEAD);
+    if (!head) { warnings.push({ kind: 'milestone', line: at, text: line.slice(0, 160), why: 'expected - **M<n> "<title>"** (<rows>; <status>): <summary>' }); continue; }
+    let depth = 0, end = -1;
+    for (let k = head[0].length - 1; k < text.length; k++) {
+      if (text[k] === '(') depth++;
+      else if (text[k] === ')' && --depth === 0) { end = k; break; }
+    }
+    // a short mark may follow the parentheses, before the ":" ("(3–9) ✓ closed 2026-01-22:")
+    const mark = end < 0 ? null : text.slice(end + 1).match(/^([^:()]{0,60}):/);
+    if (!mark) { warnings.push({ kind: 'milestone', line: at, text: line.slice(0, 160), why: 'the parentheses with the rows do not close, or no ":" follows them' }); continue; }
+    const inner = text.slice(head[0].length, end);
+    const [from, to] = parseRange(inner);
+    // the rows with a letter named before the first ";" belong to this milestone by name ("44–53 with 48a and 49",
+    // "57a"), whatever the numeric ranges say
+    const labels = [...(inner.split(';')[0].matchAll(/(?<![\w.-])(\d+[a-z])(?![\w])/g))].map((x) => x[1]);
+    const parts = inner.split(/[;,]/).map((x) => x.trim().toLowerCase());
+    const status = MS_STATUS.find((s) => parts.includes(s)) ?? (/✓|\b(closed|complete|done)\b/i.test(mark[1]) ? 'complete' : null);
+    const id = head[1];
+    if (milestones.some((m) => m.id === id)) warnings.push({ kind: 'milestone', line: at, text: line.slice(0, 160), why: `${id} is there twice` });
+    milestones.push({ id, title: head[2], from, to, labels, status, summary: text.slice(end + 1 + mark[0].length).trim() });
+  }
+  for (const r of rows) if (rows.filter((x) => x.order === r.order).length > 1 && rows.find((x) => x.order === r.order) === r) warnings.push({ kind: 'row', text: `| ${r.order} | ${r.name}`, why: `row number ${r.order} is there more than once` });
+  return { rows, milestones, warnings };
+}
+
+// the milestone a roadmap row belongs to: one that names the row with its letter, else the one whose range holds its
+// number (a rework milestone names its rows with a letter, "(57a; rework)", so it has no range)
+export function milestoneOf(milestones, label) {
+  if (label == null) return null;
+  const named = milestones.find((m) => m.labels?.includes(String(label)));
+  if (named) return named;
+  const n = orderNum(label);
+  return milestones.find((m) => m.from != null && n >= m.from && n <= m.to) ?? null;
+}
+
+// tasks.md: groups of "- [ ] 1.2 text; verify: …"; a number that is there twice is a warning (the board keeps both)
+export function parseTasks(md) {
+  const groups = [];
+  const seen = new Map(), warnings = [];
+  let g = null;
+  for (const line of md.split('\n')) {
+    const h = line.match(/^#{2,3}\s+(.*)$/);
+    if (h) { g = { title: h[1].trim(), items: [] }; groups.push(g); continue; }
+    const t = line.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
+    if (!t) continue;
+    if (!g) { g = { title: 'Tasks', items: [] }; groups.push(g); }
+    let text = t[2].trim();
+    let id = null;
+    const idm = text.match(/^(\d+(?:\.\d+)*)\.?\s+(.*)$/);
+    if (idm) { id = idm[1]; text = idm[2]; }
+    let verify = null;
+    const vi = text.search(/;\s*verify:\s*/i);
+    if (vi >= 0) { verify = text.slice(vi).replace(/^;\s*verify:\s*/i, ''); text = text.slice(0, vi); }
+    if (id) { if (seen.get(id) === 1) warnings.push({ kind: 'task', task: id, why: `task ${id} is there more than once` }); seen.set(id, (seen.get(id) ?? 0) + 1); }
+    g.items.push({ id: id ?? `${groups.length}.${g.items.length + 1}`, text, verify, done: t[1] !== ' ' });
+  }
+  const kept = groups.filter((x) => x.items.length);
+  for (const x of kept) { x.total = x.items.length; x.done = x.items.filter((i) => i.done).length; }
+  return {
+    groups: kept,
+    total: kept.reduce((a, x) => a + x.total, 0),
+    done: kept.reduce((a, x) => a + x.done, 0),
+    ...(warnings.length ? { warnings } : {}),
+  };
+}

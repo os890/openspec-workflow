@@ -1,0 +1,34 @@
+---
+title: "Build Macs: setting up a new one"
+---
+%%{init: {"flowchart": {"wrappingWidth": 300, "subGraphTitleMargin": {"top": 4, "bottom": 10}}}}%%
+flowchart LR
+  subgraph here1["This Mac"]
+    direction TB
+    A["Dashboard: ☰ › Builds on other Macs<br/>› Create the setup bundle"]
+    Z["openspec-build-mac.zip<br/>offload-setup.command + README.md<br/>filled in: public key, LAN, JDKs, images"]
+    A --> Z
+  end
+
+  subgraph bm["Build Mac, may be fresh from a factory reset"]
+    direction TB
+    C0["Terminal: bash offload-setup.command"]
+    C1["check before<br/>macOS, chip, memory, disk, admin, LAN"]
+    C2["Homebrew (asks first), JDK,<br/>Podman, its VM, the container images"]
+    C3["SSH (asks first): keys only, account@LAN,<br/>forced command, Remote Login"]
+    C4["firewall: packet filter (SSH only from the LAN),<br/>application firewall, stealth mode"]
+    C5["Bonjour: _openspec-offload._tcp"]
+    C6["check after and self-test<br/>✓ Ready + host key fingerprint"]
+    C0 --> C1 --> C2 --> C3 --> C4 --> C5 --> C6
+  end
+
+  subgraph here2["This Mac"]
+    direction TB
+    E["Dashboard: Look for Macs in the LAN › Add<br/>compare the fingerprint › Trust and add"]
+    F["tick: builds and tests of every project<br/>run on a build Mac<br/>(one hook in ~/.claude/settings.json)"]
+    G["sessions started from now on<br/>offload their builds"]
+    E --> F --> G
+  end
+
+  here1 -- "AirDrop, USB stick" --> bm
+  bm -- "fingerprint" --> here2

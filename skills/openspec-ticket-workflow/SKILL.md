@@ -89,7 +89,74 @@ Work through the steps in order. Do not skip a step; if a step does not apply (n
     for the whole ticket, archive included, so the next change builds on archived specs. Follow the branch strategy
     in `openspec/config.yaml` or the agent instructions: by default on the main branch; with a branch per ticket,
     the ticket starts on a new branch named after the change and is merged once it is done; with a branch per
-    milestone, its tickets are committed to the milestone's branch, merged once the milestone is done.
+    milestone, its tickets are committed to the milestone's branch, merged once the milestone is done; with a branch
+    per milestone reviewed on staging, see **Milestone review on staging**.
+
+## Milestones
+
+A milestone groups roadmap rows into one deliverable. The OpenSpec dashboard reads its entry under `## Milestones` in
+`openspec/roadmap.md`, so keep this form exactly:
+
+```markdown
+- **M3 "Import modes"** (44–53, 48a; in progress): what the milestone delivers; the summary may wrap onto
+  indented lines.
+```
+
+- **The header:** the id, the title in double quotes, then the parentheses. Inside them come the rows first: a range
+  (`44–53`), a single row (`57`), or rows with a letter (`48a`). After a `;` comes the status: `planned`,
+  `in progress`, `in review`, `rework` or `complete`. Nothing else goes into the parentheses: dates, who planned
+  it, why it was reopened and similar notes go into the summary after the colon.
+- **Ids:** `M1`, `M2` and so on. A follow-up milestone planned later between two others gets a letter (`M3b`). A
+  rework milestone after a review gets a number after a dot (`M3c.1`, `M3c.2`).
+- **Rows:** a row added later gets a letter after the row it follows (`48a`). It belongs to the milestone whose range
+  holds its number, unless another milestone names it in its parentheses. Never renumber rows.
+- **Status:** keep it current. It is `in progress` when the first ticket starts, `in review` when the milestone is
+  merged into staging for its review (review strategy only), and `complete` when it is done.
+- **The end of a milestone:** its last row is archived and the quality gate is green. Triage the parking lot then:
+  FIX-NOW items are done inside the milestone, the rest stay or become roadmap candidates. A closing row
+  (`close-milestone-<id>`) is optional.
+- **Reopening:** add the new rows with letters, set the status back to `in progress`, and say why in the summary.
+- **Task numbers** in `tasks.md` are unique within a change. A task added later takes the next free number in its
+  group (`7.2`), never a number that is already there.
+
+## Milestone review on staging
+
+This section applies when the project's branch strategy is "a branch per milestone, reviewed on staging"
+(`openspec/config.yaml` or the agent instructions). A developer reviews every milestone in the OpenSpec dashboard
+before it reaches main.
+
+1. **Start.** Every milestone starts only when the user starts it, for example with ▶ in the dashboard. Create the
+   branch `milestone/<id in lower case>` (for example `milestone/m3c`) from `staging`. If `staging` does not exist
+   yet, create it from main first. Each ticket is one commit on the milestone branch.
+2. **Hand it over for review.** When the last row is archived and the quality gate is green:
+   - triage the parking lot;
+   - set the milestone's status to `in review` and commit;
+   - merge the branch into staging with exactly this message:
+     `git merge --no-ff milestone/<id> -m 'Milestone <id> "<title>" → staging'`. The dashboard finds the milestone
+     by this message.
+
+   Never merge into main yourself: the developer reviews staging against main in the dashboard, and the dashboard
+   merges it when they approve.
+3. **Changes requested.** The dashboard writes the reviewer's reason and their comments on files and lines into one
+   file (`.git/openspec-dashboard/reviews/<id>-<n>.md`) and hands it to a session. That session plans a rework
+   milestone:
+   - its id is `<id>.<n>` and its title "Rework of <id>", with status `rework`;
+   - its rows are labelled with letters after the last row of the reworked milestone, and the milestone names them in
+     its parentheses, for example `(57a; rework)`. Usually one row is enough; use one per independent point;
+   - each row gets a backlog draft that quotes the feedback verbatim, every comment with its reference `[n]` and its
+     place (file, line);
+   - it gets the branch `milestone/<id>.<n>` from staging. Its first commit copies the feedback file to
+     `openspec/reviews/<id>.md`, appended if that file exists.
+
+   Then do the rows with the ticket workflow and hand the rework milestone over as in step 2, with the message
+   `Milestone <id>.<n> "Rework of <id>" → staging`. The next review covers everything on staging, the rework
+   included.
+4. **Approved.** The dashboard merges the reviewed commit of staging into main as a merge commit. The review record
+   goes into `openspec/reviews/<id>.md` in that commit. The next session sets the status of the approved milestones
+   to `complete`.
+
+When several lines of work run in parallel (worktrees), each line has its own staging branch `staging/<name>`. The
+review works the same way per staging branch.
 
 ## Rules
 

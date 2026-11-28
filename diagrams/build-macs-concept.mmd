@@ -1,0 +1,39 @@
+---
+title: "Build Macs: builds elsewhere in the LAN, here when none answers"
+---
+%%{init: {"flowchart": {"wrappingWidth": 300}}}%%
+flowchart LR
+  subgraph main["This Mac: sources, sessions, git"]
+    direction TB
+    S["Claude Code session<br/>e.g. ./mvnw verify"]
+    H{"PreToolUse hook<br/>offload.mjs hook<br/>a build command?"}
+    L["runs here, unchanged<br/>dev mode, install, git,<br/>a log in /tmp, …"]
+    R["offload.mjs run"]
+    P{"a build Mac<br/>reachable and free?"}
+    F["⚠ local failover<br/>the command runs here<br/>with one line why"]
+    G[("project folder<br/>commit and push here")]
+    J[("state: health.json,<br/>running/, jobs.jsonl")]
+    D["Dashboard<br/>icon: green · blue · amber · grey<br/>details: usage, builds, LAN"]
+  end
+  subgraph bm["Build Macs: M4, M2, … (LAN only)"]
+    direction TB
+    SV["offload-remote.sh serve<br/>forced command of this Mac's key<br/>ping · put · run · get · image"]
+    W[("~/.openspec-offload/work<br/>a copy per project folder")]
+    B["the build<br/>JDK, Maven or Gradle,<br/>Podman VM, Testcontainers"]
+  end
+
+  S --> H
+  H -- "no" --> L
+  H -- "yes: command rewritten" --> R
+  R --> P
+  P -- "no: unreachable,<br/>busy over 3 min" --> F
+  P -- "yes (SSH)" --> SV
+  G -- "changed files" --> SV
+  SV --> W --> B
+  B -- "output and exit code, live" --> R
+  B -. "connection lost" .-> F
+  R -- "what the build wrote:<br/>target/, reports, images" --> G
+  R --> J
+  F --> J
+  J --> D
+  D -. "ping every 10 to 60 s" .-> SV

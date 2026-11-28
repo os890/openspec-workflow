@@ -39,7 +39,10 @@ import { fileURLToPath } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import os from 'node:os';
-import { inboxDir, readInbox, queueMessage, recordDelivered, cancelMessage, formatMessages, setListening, listenFile, STOP_TIMEOUT, installHook, findHookRoot } from './agent-hook.mjs';
+import { inboxDir, readInbox, queueMessage, recordDelivered, cancelMessage, formatMessages, setListening, listenFile, STOP_TIMEOUT, installHook, findHookRoot, askFile } from './agent-hook.mjs';
+import * as offload from './offload.mjs';
+import * as review from './review.mjs';
+import { orderNum, parseNumberList, ROADMAP_ROW, parseDeps, parseRoadmap, milestoneOf, parseTasks } from './roadmap.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -77,7 +80,7 @@ if (AGENT && !['127.0.0.1', 'localhost', '::1'].includes(HOST)) {
 const STATE_DIR = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'openspec-dashboard');
 // Local models chosen in the dashboard's settings dialog (⚙); they win over the command-line defaults once saved.
 const SETTINGS_FILE = path.join(STATE_DIR, 'settings.json');
-const settings = { rephrase: { provider: 'auto' }, stt: { provider: 'auto' }, podman: { autostart: [] }, files: { open: '' }, terminal: { open: '' }, lan: { on: false, write: false, key: null }, awake: { helper: '' } };
+const settings = { rephrase: { provider: 'auto' }, stt: { provider: 'auto' }, podman: { autostart: [] }, files: { open: '' }, terminal: { open: '' }, lan: { on: false, write: false, key: null }, awake: { helper: '' }, texts: {} }; // texts: own texts of the emoji shortcuts (emoji -> text)
 try { const f = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); for (const k of Object.keys(settings)) Object.assign(settings[k], f[k]); } catch { /* defaults */ }
 const writeSettings = () => { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2) + '\n'); };
 // the sessions a milestone's ▶ started in a new Terminal window: session id -> { milestone, title, t }, so the session
@@ -115,92 +118,6 @@ async function walk(dir, onFile, { excludes = new Set(), maxFiles = Infinity } =
     }
   }
   await go(dir);
-}
-
-// the rows of a milestone: the range (or single row) at the start of its parentheses, "(22–40; …)" or "(41)"; a number
-// later in the text ("not planned in rows yet; after M3") is not one
-function parseRange(s) {
-  const m = String(s).match(/^\s*(\d+)\s*[–—-]\s*(\d+)/);
-  if (m) return [Number(m[1]), Number(m[2])];
-  const n = String(s).match(/^\s*(\d+)\b/);
-  return n ? [Number(n[1]), Number(n[1])] : [null, null];
-}
-
-// Roadmap rows are numbered 1, 2, 3 …, optionally with a letter for a ticket added later between two others (2a,
-// 10b). References are those labels, single or as ranges: "5–8" (5, 6, 7, 8) or "10a–10c" (10a, 10b, 10c).
-const orderNum = (label) => parseInt(label, 10);
-function parseNumberList(s) {
-  const out = [];
-  for (const tok of s.split(',').map((t) => t.trim()).filter(Boolean)) {
-    const r = tok.match(/^(\d+)([a-z]?)\s*[–—-]\s*(\d+)([a-z]?)$/);
-    if (r && !r[2] && !r[4]) { for (let i = Number(r[1]); i <= Number(r[3]); i++) out.push(String(i)); }
-    else if (r && r[1] === r[3] && r[2] && r[4]) { for (let c = r[2].charCodeAt(0); c <= r[4].charCodeAt(0); c++) out.push(r[1] + String.fromCharCode(c)); }
-    else if (r) out.push(r[1] + r[2], r[3] + r[4]);
-    else if (/^\d+[a-z]?$/.test(tok)) out.push(tok);
-  }
-  return out;
-}
-// "| 2a ✓ | `name` | … |": the order label, an optional mark after it (e.g. ✓ for done), the other cells
-const ROADMAP_ROW = /^\|\s*(\d+[a-z]?)(?![\w])([^|]*)\|(.*)\|\s*$/;
-
-function parseDeps(raw) {
-  const soft = [];
-  const hardText = raw.replace(/\(([^)]*)\)/g, (_, inner) => { soft.push(...parseNumberList(inner)); return ''; });
-  return { dependsOn: parseNumberList(hardText), softDependsOn: soft };
-}
-
-// ---------------------------------------------------------------- roadmap.md
-function parseRoadmap(md) {
-  const rows = [];
-  const milestones = [];
-  let lastMilestone = null;
-  for (const line of (md ?? '').split('\n')) {
-    const row = line.match(ROADMAP_ROW);
-    if (row) {
-      const [change = '', context = '', depends = '', goal = ''] = row[3].split('|').map((c) => c.trim());
-      rows.push({ order: row[1], seq: rows.length, name: change.replace(/`/g, ''), context, dependsRaw: depends, goal, ...parseDeps(depends) });
-      lastMilestone = null;
-      continue;
-    }
-    const ms = line.match(/^- \*\*(M\d+[a-z]?)\s+"([^"]+)"\*\*\s*\(([^)]+)\):\s*(.*)$/);
-    if (ms) {
-      const [from, to] = parseRange(ms[3]);
-      lastMilestone = { id: ms[1], title: ms[2], from, to, summary: ms[4].trim() };
-      milestones.push(lastMilestone);
-      continue;
-    }
-    if (lastMilestone && /^\s{2,}\S/.test(line)) { lastMilestone.summary += ' ' + line.trim(); continue; }
-    lastMilestone = null;
-  }
-  return { rows, milestones };
-}
-
-// ---------------------------------------------------------------- tasks.md / specs
-function parseTasks(md) {
-  const groups = [];
-  let g = null;
-  for (const line of md.split('\n')) {
-    const h = line.match(/^#{2,3}\s+(.*)$/);
-    if (h) { g = { title: h[1].trim(), items: [] }; groups.push(g); continue; }
-    const t = line.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
-    if (!t) continue;
-    if (!g) { g = { title: 'Tasks', items: [] }; groups.push(g); }
-    let text = t[2].trim();
-    let id = null;
-    const idm = text.match(/^(\d+(?:\.\d+)*)\.?\s+(.*)$/);
-    if (idm) { id = idm[1]; text = idm[2]; }
-    let verify = null;
-    const vi = text.search(/;\s*verify:\s*/i);
-    if (vi >= 0) { verify = text.slice(vi).replace(/^;\s*verify:\s*/i, ''); text = text.slice(0, vi); }
-    g.items.push({ id: id ?? `${groups.length}.${g.items.length + 1}`, text, verify, done: t[1] !== ' ' });
-  }
-  const kept = groups.filter((x) => x.items.length);
-  for (const x of kept) { x.total = x.items.length; x.done = x.items.filter((i) => i.done).length; }
-  return {
-    groups: kept,
-    total: kept.reduce((a, x) => a + x.total, 0),
-    done: kept.reduce((a, x) => a + x.done, 0),
-  };
 }
 
 async function specStats(root, changeDir) {
@@ -701,6 +618,19 @@ function createProject(root, id, historyFile, onChange) {
   let workspace = { recent: [], changedLast15m: 0, changedLastHour: 0, scannedAt: null };
   let history = { snapshot: null, events: [], series: [] };
   try { history = { ...history, ...JSON.parse(fs.readFileSync(historyFile, 'utf8')) }; } catch { /* first run */ }
+  { // a scope event repeated on every scan (tasks with the same number counted once; fixed below): only its first one stays
+    const seen = new Set(), n = history.events.length;
+    history.events = history.events.filter((e) => { if (e.kind !== 'scope') return true; const k = `${e.change}|${e.from}|${e.to}`; if (seen.has(k)) return false; seen.add(k); return true; });
+    // a check-off repeated on every scan (two tasks with one number): of a run of the same check-off, only the first stays
+    const last = new Map();
+    history.events = history.events.filter((e) => {
+      if (e.kind !== 'task-done' && e.kind !== 'task-reopened') return true;
+      const k = `${e.change}|${e.task}|${e.text}`, prev = last.get(k);
+      last.set(k, e);
+      return !(prev && prev.kind === e.kind && e.t - prev.t < 10 * 60e3);
+    });
+    if (history.events.length !== n) history.cleaned = true;
+  }
   const project = { id, root, name: path.basename(root), state: null, stateJson: '', rev: 0, clients: new Set() };
 
   function saveHistory() {
@@ -776,11 +706,14 @@ function createProject(root, id, historyFile, onChange) {
     };
   }
 
+  // each task once: a number used twice in tasks.md (7.1 and 7.1 again) is "7.1" and "7.1#2", so the two do not
+  // overwrite each other (that looked like a check-off on every scan)
+  const taskKeys = (c) => { const seen = {}; return (c.tasks?.groups ?? []).flatMap((g) => g.items.map((i) => { seen[i.id] = (seen[i.id] ?? 0) + 1; return [seen[i.id] > 1 ? `${i.id}#${seen[i.id]}` : i.id, i]; })); };
   function recordHistory(changes, totals) {
     const now = Date.now();
     const snap = {};
     for (const c of changes) {
-      snap[c.name] = { status: c.status, tasks: Object.fromEntries((c.tasks?.groups ?? []).flatMap((g) => g.items.map((i) => [i.id, i.done]))) };
+      snap[c.name] = { status: c.status, n: c.tasks?.total ?? 0, k: 2, tasks: Object.fromEntries(taskKeys(c).map(([k, i]) => [k, i.done])) }; // k: keys by taskKeys
     }
     let dirty = false;
     const prev = history.snapshot;
@@ -792,18 +725,16 @@ function createProject(root, id, historyFile, onChange) {
           history.events.push({ t: now, change: c.name, kind: 'status', from: before.status, to: c.status });
           dirty = true;
         }
-        const beforeN = Object.keys(before.tasks ?? {}).length, nowN = c.tasks?.total ?? 0;
+        const beforeN = before.n ?? Object.keys(before.tasks ?? {}).length, nowN = c.tasks?.total ?? 0;
         if (Object.values(before.tasks ?? {}).some(Boolean) && nowN > beforeN) {
           history.events.push({ t: now, change: c.name, kind: 'scope', from: beforeN, to: nowN });
           dirty = true;
         }
-        for (const g of c.tasks?.groups ?? []) {
-          for (const i of g.items) {
-            const was = before.tasks?.[i.id];
-            if (was === undefined || was === i.done) continue;
-            history.events.push({ t: now, change: c.name, kind: i.done ? 'task-done' : 'task-reopened', task: i.id, text: i.text });
-            dirty = true;
-          }
+        for (const [k, i] of before.k === 2 ? taskKeys(c) : []) { // an older snapshot (keys by number only): compared from the next scan on
+          const was = before.tasks?.[k];
+          if (was === undefined || was === i.done) continue;
+          history.events.push({ t: now, change: c.name, kind: i.done ? 'task-done' : 'task-reopened', task: i.id, text: i.text });
+          dirty = true;
         }
       }
       for (const name of Object.keys(prev)) {
@@ -815,7 +746,8 @@ function createProject(root, id, historyFile, onChange) {
       history.series.push({ t: now, done: totals.done, total: totals.total, archived: totals.archived });
       dirty = true;
     }
-    if (!prev || dirty) {
+    if (!prev || dirty || history.cleaned || Object.values(prev).some((x) => x.n === undefined || x.k !== 2)) {
+      delete history.cleaned;
       history.snapshot = snap;
       // status changes feed the charts, so they are kept far longer than check-offs
       if (history.events.length > 3000) {
@@ -835,7 +767,7 @@ function createProject(root, id, historyFile, onChange) {
     const base = at?.root ?? root, OPENSPEC = path.join(base, 'openspec');
     const cli0 = { validate: {}, list: {}, show: {} }, cv = at ? cli0 : cli;
     const roadmapMd = await readText(path.join(OPENSPEC, 'roadmap.md'));
-    const { rows, milestones } = parseRoadmap(roadmapMd);
+    const { rows, milestones, warnings: roadmapWarnings } = parseRoadmap(roadmapMd);
     const changesDir = path.join(OPENSPEC, 'changes');
     const found = new Map();
 
@@ -870,7 +802,7 @@ function createProject(root, id, historyFile, onChange) {
     const byOrder = new Map(changes.filter((c) => c.inRoadmap).map((c) => [c.order, c]));
     for (const c of changes) {
       c.status = statusOf(c);
-      c.milestone = c.inRoadmap ? milestones.find((m) => orderNum(c.order) >= m.from && orderNum(c.order) <= m.to)?.id ?? null : null;
+      c.milestone = c.inRoadmap ? milestoneOf(milestones, c.order)?.id ?? null : null;
       c.validation = cv.validate[`change:${c.name}`] ?? null;
       c.cliList = cv.list[c.name] ?? null;
       c.deltas = cv.show[c.name] ?? null;
@@ -888,6 +820,8 @@ function createProject(root, id, historyFile, onChange) {
       archived: changes.filter((c) => c.status === 'archived').length,
     };
     if (!at) recordHistory(changes, totals);
+    // the milestone review on staging (branch strategy "reviewed on staging"): what waits for a review, and its decision
+    const reviewStatus = at ? null : await review.status(root).catch(() => null);
 
     const specValidation = Object.entries(cv.validate).filter(([k]) => k.startsWith('spec:'))
       .map(([k, v]) => ({ id: k.slice(5), ...v }));
@@ -899,6 +833,8 @@ function createProject(root, id, historyFile, onChange) {
       projectPath: root,
       roadmapFound: roadmapMd !== null,
       milestones,
+      review: reviewStatus,
+      warnings: [...roadmapWarnings, ...changes.flatMap((c) => (c.tasks?.warnings ?? []).map((w) => ({ ...w, change: c.name })))],
       changes,
       nextUp: nextUp?.name ?? null,
       totals,
@@ -1633,14 +1569,15 @@ function screenAsk(screen) {
   const optRe = /^\s*(?:❯\s*)?(\d+)\.\s+(.*?)\s*$/;
   const first = ls.findIndex((l, i) => i < foot && optRe.test(l) && ls.slice(0, i).every((x) => !/Enter to select/.test(x)) && i > foot - 40);
   if (first < 0) return null;
-  const options = []; let chat = null, multi = false;
+  const options = []; let chat = null, multi = false, cursor = null, typeN = null;
   for (let i = first; i < foot; i++) {
     const m = ls[i].match(optRe);
     if (m) {
+      if (/^\s*❯/.test(ls[i])) cursor = Number(m[1]); // the selected line (arrow keys move from there)
       let label = m[2]; const box = label.match(/^\[(.)\]\s*/);
       if (box) { multi = true; label = label.slice(box[0].length); }
       if (/^Chat about this$/i.test(label)) chat = Number(m[1]);
-      else if (/^Type something\.?$/i.test(label)) { /* the own answer */ }
+      else if (/^Type something\.?$/i.test(label)) typeN = Number(m[1]); // the own answer: selected, then typed
       else options.push({ n: Number(m[1]), label, description: '' });
       continue;
     }
@@ -1656,7 +1593,48 @@ function screenAsk(screen) {
   const tabs = tabLine ? [...tabLine.matchAll(/[☐☒]\s+(.+?)(?=\s{2,}|$)/g)].map((m) => m[1].trim()) : [];
   const question = qLines.join(' ').trim();
   if (!question) return null;
-  return { question, multi, tabs, options: options.map(({ label, description }) => ({ label, description: description === label || description === label.replace(/\s*\(recommended\)/i, '') ? '' : description })), chat };
+  return { question, multi, tabs, cursor, typeN, options: options.map(({ label, description }) => ({ label, description: description === label || description === label.replace(/\s*\(recommended\)/i, '') ? '' : description })), chat };
+}
+// the question card that is open: all its questions, as the dashboard's hook took them from the AskUserQuestion call
+// (PreToolUse) before the terminal showed the first one; the terminal shows one at a time
+const allIdOf = (all) => 'all-' + createHash('sha1').update(JSON.stringify(all.map((x) => [x.question, x.options.map((o) => o.label)]))).digest('hex').slice(0, 12); // stable while it moves from question to question
+// the hook of a folder takes question cards (PreToolUse for AskUserQuestion; hooks set up before that do not)
+const hookAskIn = (dir) => ['settings.local.json', 'settings.json'].some((f) => (jsonOf(readSync(path.join(dir, '.claude', f)), {})?.hooks?.PreToolUse ?? []).flatMap((h) => h.hooks ?? []).some((x) => String(x.command ?? '').includes('agent-hook.mjs')));
+function pendingAskOf(x) {
+  const root = x?.cwd ? findHookRoot(x.cwd) : null;
+  if (!root || !x.sessionId) return null;
+  const f = jsonOf(readSync(askFile(root, x.sessionId)), null);
+  if (!f || Date.now() - (f.t ?? 0) > 24 * 3600e3) return null;
+  const all = askQuestions({ questions: f.questions });
+  return all.length ? all : null;
+}
+// answers every question of the card in the terminal, one after the other, as if picked there: for each, the screen
+// must show that question; arrow keys from the selected line to the option (or to "Type something." followed by the
+// own text), and the Return that follows picks it and moves on. Several questions end with "Review your answers",
+// where Return submits. (Digits are not used: the Return after one would answer the next question too)
+async function answerAll(tty, all, ans) {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (let i = 0; i < all.length; i++) {
+    let cur = null;
+    for (let t = 0; t < 12 && !cur; t++) {
+      const sc = screenAsk((await termScript(tty, 'check', '')).out);
+      if (sc && squash(sc.question).slice(0, 40) === squash(all[i].question).slice(0, 40)) cur = sc; else await wait(400);
+    }
+    if (!cur) throw httpError(409, `Question ${i + 1} ("${all[i].question.slice(0, 60)}") did not show in its terminal; answer the rest there.`);
+    const v = ans[i], target = v.text != null ? cur.typeN : v.choice + 1;
+    if (!target) throw httpError(409, `Question ${i + 1} takes no own text in its terminal; pick one of its options.`);
+    const moves = target - (cur.cursor ?? 1);
+    const keys = (moves > 0 ? '\x1b[B' : '\x1b[A').repeat(Math.abs(moves)) + (v.text != null ? v.text.replace(/\s*\n\s*/g, ' ') : '');
+    await (keys ? termScript(tty, 'type', keys) : termScript(tty, 'enter', ''));
+    await wait(900);
+  }
+  for (let t = 0; t < 10; t++) { // several questions: the review, "❯ 1. Submit answers"
+    const out = (await termScript(tty, 'check', '')).out;
+    if (/Review your answers/.test(out) && /❯\s*1\.\s*Submit answers/.test(out)) { await termScript(tty, 'enter', ''); return; }
+    if (!/Review your answers/.test(out) && !screenAsk(out)) return; // one question: answered already
+    await wait(400);
+  }
+  throw httpError(502, 'The answers are in, but "Submit answers" did not show: submit them in its terminal.');
 }
 const agentCache = new Map(); // agent transcript -> what was read of it (by modification time)
 const askIdOf = (a) => createHash('sha1').update(`${a.question}|${a.options.map((o) => o.label).join('|')}${a.kind ? `|${a.title}|${a.detail}` : ''}`).digest('hex').slice(0, 12);
@@ -1989,7 +1967,7 @@ function createAgent(project) {
   // the ticket as a fenced ```ticket block, and only the user's click in the dashboard saves it.
   function brainstormSystem(idea) {
     const st = project.state;
-    const ms = (st?.milestones ?? []).map((m) => `${m.id} "${m.title}" (rows ${m.from}–${m.to})`).join(', ');
+    const ms = (st?.milestones ?? []).map((m) => `${m.id} "${m.title}" (rows ${[m.from != null ? (m.from === m.to ? m.from : `${m.from}–${m.to}`) : null, ...(m.labels ?? [])].filter((x) => x != null).join(', ')})`).join(', ');
     return [
       `You are a brainstorming partner in the OpenSpec dashboard of the project "${project.name}". Together with the user you shape an idea into one ticket (an OpenSpec change), or find out that it is not worth doing, already covered, or should be split.`,
       'Work read-only: read and search files (openspec/roadmap.md, openspec/specs/, openspec/backlog/, the code) to check overlaps, prerequisites and what exists; never change a file.',
@@ -2097,7 +2075,7 @@ function createAgent(project) {
       USE_CLI ? `The OpenSpec CLI is available as \`${CLI}\`; use non-interactive options.` : 'Use the OpenSpec CLI if it is installed; otherwise write the files by hand.',
       'Write openspec/config.yaml (context, conventions, the quality gate), roadmap.md with the milestone and the tickets of the brief in their order and dependencies, and a backlog draft in openspec/backlog/ for every ticket. There are no specs yet.',
       'If the brief has a "Local containers" section, it only lists what this machine has: reuse what the brief chose from it (name the image in CLAUDE.md), but do not copy the list into any file.',
-      'If the brief has a "Workflow" section, make it binding (the documentation to keep, the diagram format, the diagram types to draw and keep current, and the container engine go into CLAUDE.md and the rules in openspec/config.yaml; tools that are not installed on the host run in containers): its quality gates are part of the quality gate command (and the first ticket sets them up), what every task is checked for goes into the rules for tasks, what every change is reviewed for into the rules and guidance for the review of every change, and the workflow steps into the ticket workflow in openspec/config.yaml; the branch strategy too: with a branch per ticket, each ticket starts on a new branch named after its change and is merged into main once it is done (accepted and green); with a branch per milestone, the milestone gets one branch that its tickets are committed to, merged into main once the milestone is done; otherwise everything is committed on main. Repeat them briefly in CLAUDE.md.',
+      'If the brief has a "Workflow" section, make it binding (the documentation to keep, the diagram format, the diagram types to draw and keep current, and the container engine go into CLAUDE.md and the rules in openspec/config.yaml; tools that are not installed on the host run in containers): its quality gates are part of the quality gate command (and the first ticket sets them up), what every task is checked for goes into the rules for tasks, what every change is reviewed for into the rules and guidance for the review of every change, and the workflow steps into the ticket workflow in openspec/config.yaml; the branch strategy too: with a branch per ticket, each ticket starts on a new branch named after its change and is merged into main once it is done (accepted and green); with a branch per milestone, the milestone gets one branch that its tickets are committed to, merged into main once the milestone is done; with a branch per milestone reviewed on staging, the milestone branch is merged into a staging branch once the milestone is done, a developer reviews it in the OpenSpec dashboard, and the dashboard merges it into main on approval (requested changes become a rework milestone; the rules are in "Milestone review on staging" of the openspec-ticket-workflow skill, so put that strategy into openspec/config.yaml as the optional line of its config snippet says); otherwise everything is committed on main. Repeat them briefly in CLAUDE.md.',
       'If the brief has a "Repository" section, follow it: a license goes into a LICENSE file with its official text, word for word (copyright: the name from `git config --get user.name` and this year; if you cannot reproduce the text reliably, write the SPDX identifier and the link to the official text and tell the user), and its SPDX identifier into the README (and the build file once there is one); with no license chosen, write no LICENSE file. Note the hosting (platform and visibility) in CLAUDE.md, and for a public repository that nothing secret or private may be committed. Do not create the remote repository and do not push: the user creates the empty repository from the dashboard (it is only added as origin) and pushes the commits themselves. With no version control, leave out what needs commits and say so in CLAUDE.md.',
       'If the brief has an "Attached files" section, read those files first: the user attached them to the brainstorm, and they are part of the brief. Take what matters from them into CLAUDE.md, openspec/config.yaml and the backlog drafts; do not copy the files into the project.',
       'Do not write application code: the skeleton is the first ticket. Do not commit: leave every change uncommitted for the user to review.',
@@ -2272,12 +2250,27 @@ function createAgent(project) {
     if (!typeableOf(x.pid)) throw httpError(409, 'This session does not run in macOS Terminal; answer it there.');
     // the same menu has to be on its screen right now (never a digit into another prompt)
     const q = await screenAskOf(x.pid, true);
-    if (!q || q.id !== id) throw httpError(409, 'That question is not on the screen of its terminal any more (answered already?).');
+    const wholeCard = Array.isArray(a.answers) && String(id).startsWith('all-');
+    if (!q || (!wholeCard && q.id !== id)) throw httpError(409, 'That question is not on the screen of its terminal any more (answered already?).');
     if (q.kind === 'btw') { // a /btw overlay: closed; its answer stays in the thread as a btw card
       const gone = await btwClose(x.sessionId, q.tty, q);
       screenAskCache.delete(x.pid); compactCache.delete(x.pid);
       if (!gone) throw httpError(502, 'It still shows in its terminal: press Esc there.');
       return { answered: 'closed' };
+    }
+    if (Array.isArray(a.answers)) { // the whole card: one answer per question ({ choice }, { choices } or { text })
+      const all = pendingAskOf(x);
+      if (!all || all.length !== a.answers.length || allIdOf(all) !== id) throw httpError(409, 'Its questions changed in the meantime: look at them again.');
+      const ans = a.answers.map((v, i) => {
+        if (typeof v?.text === 'string' && v.text.trim()) return { text: v.text.trim().slice(0, 1000) };
+        const ks = (Array.isArray(v?.choices) ? v.choices : v?.choice != null ? [v.choice] : []).map(Number).filter((k) => all[i].options[k]);
+        if (!ks.length) throw httpError(400, `Answer question ${i + 1} too.`);
+        return all[i].multi ? { choices: ks } : { choice: ks[0] };
+      });
+      const said = (i) => ans[i].text ?? (ans[i].choices ?? [ans[i].choice]).map((k) => all[i].options[k].label.replace(/\s*\(recommended\)/i, '').trim()).join(', ');
+      if (!all.some((x2) => x2.multi)) { await answerAll(q.tty, all, ans); screenAskCache.delete(x.pid); return { answered: 'direct' }; }
+      // several choices per question: closed with "Chat about this", the answers follow as one message
+      a = { text: all.map((x2, i) => `${x2.question} → ${said(i)}`).join(' · '), whole: true }; rest = null; q.tabs = [];
     }
     const others = q.tabs.length > 1 ? q.tabs.slice(1) : [];
     // 👍: the recommended option(s) ("(Recommended)" in the label); with further questions, its recommendation for each
@@ -2302,16 +2295,19 @@ function createAgent(project) {
     if (q.kind === 'permission' && !q.chat) throw httpError(400, 'This prompt has no "No" option to answer with your own words: pick one of its options.');
     await pickOption(q, q.chat - 1); // "Chat about this" (or the "No" of a permission): the menu closes
     screenAskCache.delete(x.pid);
-    // then the answers as a message, once the session waits for one again
-    const msg = q.kind === 'permission' ? `[Declined: ${q.title || q.question}] ${said}` : `[Answers to your question${others.length ? 's' : ''}] ${q.question} → ${said}${others.length ? ` · ${others.join(', ')}: ${String(rest).trim().slice(0, 1000)}` : ''}`;
-    for (let i = 0; i < 60; i++) {
-      await new Promise((r) => setTimeout(r, 1000));
+    // then the answers as a message, as soon as the menu has closed: typed while the session works, Claude Code queues
+    // it for its next step (a session under /goal never gets back to its prompt by itself, so no waiting for that)
+    const msg = a.whole ? `[Answers to your question${said.includes(' · ') ? 's' : ''}] ${said}` : q.kind === 'permission' ? `[Declined: ${q.title || q.question}] ${said}` : `[Answers to your question${others.length ? 's' : ''}] ${q.question} → ${said}${others.length ? ` · ${others.join(', ')}: ${String(rest).trim().slice(0, 1000)}` : ''}`;
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 500));
       runningCache.t = 0;
-      const r = runningSessions().find((y) => y.sessionId === x.sessionId);
-      if (!r) throw httpError(409, 'The session has ended.');
-      if (r.waiting && i >= 1) { await typeInto(x.pid, msg); return { answered: 'message' }; }
+      if (!runningSessions().some((y) => y.sessionId === x.sessionId)) throw httpError(409, 'The session has ended.');
+      if ((await screenAskOf(x.pid, true))?.id !== q.id) {
+        try { await typeInto(x.pid, msg); } catch (err) { throw httpError(err.status ?? 502, `${err.message} Your answer was not sent: ${said}`); } // the text is not lost
+        return { answered: 'message' };
+      }
     }
-    throw httpError(504, 'The session did not get back to its prompt; answer it in its terminal.');
+    throw httpError(504, `The question did not close in its terminal; answer it there. Your answer: ${said}`);
   }
   function listen({ session, on }) {
     const x = sessionOf(session);
@@ -2512,9 +2508,10 @@ function createAgent(project) {
     // a question of Claude's that waits in its terminal (a menu): read from the screen
     const scr = state === 'working' && r?.typeable ? await screenCompacting(r.pid) : null;
     const ask = r?.asking && r.typeable ? await screenAskOf(r.pid) : scr?.btw ?? null; // working: a /btw overlay open there
+    const allQs = ask && !ask.kind ? pendingAskOf(x) : null; // a question card: all its questions
     const compacting = !!scr?.on;
     const background = r?.shell && r.pid ? await backgroundOf(r.pid).catch(() => []) : [];
-    return { entries, next: start + Math.max(end, from0), cut, size, state, shell: !!r?.shell, background, agents: agentsOf(file), compacting, ...(btwLog.has(x.sessionId) ? { btw: btwLog.get(x.sessionId) } : {}), ...(withGit ? { git: await gitHint(x.cwd) } : {}), ask: ask && { id: ask.id, kind: ask.kind, title: ask.title, detail: ask.detail, chat: !!ask.chat, question: ask.question, multi: ask.multi, tabs: ask.tabs, options: ask.options, ...(ask.kind === 'btw' ? { done: ask.done, answer: ask.answer, scroll: ask.scroll } : {}) }, context: transcriptInfo(file)?.ctx ?? null };
+    return { entries, next: start + Math.max(end, from0), cut, size, state, shell: !!r?.shell, background, agents: agentsOf(file), compacting, ...(btwLog.has(x.sessionId) ? { btw: btwLog.get(x.sessionId) } : {}), ...(withGit ? { git: await gitHint(x.cwd) } : {}), ask: ask && { id: ask.id, kind: ask.kind, title: ask.title, detail: ask.detail, chat: !!ask.chat, question: ask.question, multi: ask.multi, tabs: ask.tabs, options: ask.options, ...(ask.kind === 'btw' ? { done: ask.done, answer: ask.answer, scroll: ask.scroll } : {}), ...(allQs ? { all: allQs, id: allIdOf(allQs) } : {}), ...(ask && !ask.kind && !allQs && ask.tabs?.length > 1 && !hookAskIn((x.cwd && findHookRoot(x.cwd)) || root) ? { hookOld: true } : {}) }, context: transcriptInfo(file)?.ctx ?? null };
   }
 
   function control({ job: jobId, action }) {
@@ -3057,6 +3054,16 @@ async function saveSettings(body) {
     writeSettings(); lanSync();
     return settingsView(false);
   }
+  if (body.texts) { // Settings › Emoji texts: emoji -> text, only those that differ from the page's defaults
+    if (typeof body.texts !== 'object' || Array.isArray(body.texts)) throw httpError(400, 'Texts must be an object.');
+    const out = {};
+    for (const [k, v] of Object.entries(body.texts).slice(0, 80)) {
+      if (typeof v !== 'string' || !v.trim() || k.length > 16 || /[\s"<>]/.test(k)) continue;
+      if (v.length > 4000) throw httpError(400, `The text for ${k} is too long (at most 4000 characters).`);
+      out[k] = v.trim();
+    }
+    settings.texts = out; writeSettings(); return settingsView(false);
+  }
   if (body.awake) { settings.awake = { helper: typeof body.awake.helper === 'string' ? body.awake.helper.trim().slice(0, 500) : '' }; writeSettings(); helperCache = null; return settingsView(false); }
   if (body.files || body.terminal) {
     if (body.files) settings.files = { open: typeof body.files.open === 'string' ? body.files.open.trim().slice(0, 500) : '' };
@@ -3272,10 +3279,11 @@ function insertRoadmapRow(md, { name, area, dependsOn, goal, milestone, after })
     label = `${n}${c}`;
     at = rows[k].line + 1;
   } else if (ms) {
-    const inMs = rows.filter((r) => orderNum(r.order) >= ms.from && orderNum(r.order) <= ms.to);
+    const inMs = rows.filter((r) => milestoneOf(milestones, r.order)?.id === ms.id);
     const last = inMs.at(-1);
+    if (!last && ms.from == null) throw httpError(409, `${ms.id} names no rows yet; add the ticket after a row.`);
     const lastNum = last ? orderNum(last.order) : ms.from - 1;
-    if (lastNum < ms.to && !labels.has(String(lastNum + 1))) label = String(lastNum + 1);
+    if (ms.from != null && lastNum < ms.to && !labels.has(String(lastNum + 1))) label = String(lastNum + 1);
     else {
       let c = 'a';
       while (labels.has(`${lastNum}${c}`) && c < 'z') c = String.fromCharCode(c.charCodeAt(0) + 1);
@@ -3290,6 +3298,12 @@ function insertRoadmapRow(md, { name, area, dependsOn, goal, milestone, after })
   const cells = [label, `\`${name}\``, cell(area) || '—', cell(dependsOn) || '—', cell(goal)];
   while (cells.length < cols) cells.push('');
   lines.splice(at, 0, `| ${cells.join(' | ')} |`);
+  // a milestone that names its rows (a rework milestone, "(57a; rework)") names the new one too
+  if (ms && ms.from == null && ms.labels?.length) {
+    const hl = lines.findIndex((l) => l.startsWith(`- **${ms.id} "`));
+    const lastLabel = ms.labels.at(-1);
+    if (hl >= 0) lines[hl] = lines[hl].replace(new RegExp(`([(,]\\s*)${lastLabel}(?![\\w])`), `$1${lastLabel}, ${label}`);
+  }
   return { md: lines.join('\n'), label };
 }
 async function addToBacklog(project, { name, area, milestone, dependsOn, goal, body, mode, replaces, after }) {
@@ -3358,7 +3372,7 @@ async function moveInRoadmap(project, { change, before }) {
     if (m) rows.push({ line: i, order: m[1], mark: m[2].trim(), cells: m[3].split('|'), name: m[3].split('|')[0].trim().replace(/`/g, '') });
   });
   const { milestones } = parseRoadmap(md);
-  const msOf = (o) => milestones.find((x) => orderNum(o) >= x.from && orderNum(o) <= x.to)?.id ?? null;
+  const msOf = (o) => milestoneOf(milestones, o)?.id ?? null;
   const status = new Map((project.state?.changes ?? []).map((c) => [c.name, c.status]));
   const from = rows.findIndex((r) => r.name === change);
   if (from < 0) throw httpError(404, `${change} is not in the roadmap.`);
@@ -4117,6 +4131,17 @@ const json = (res, body) => { res.writeHead(200, { 'content-type': 'application/
 // With --agent the page carries a token for the agent actions; only pages served under our own host name get it
 // (no DNS rebinding), and only requests from such a page (same Origin, token header) may start anything.
 const OWN_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, `[::1]:${PORT}`]);
+// ---------------------------------------------------------------- build Macs (offload.mjs; with --agent, macOS)
+async function offloadAction(b) {
+  if (b.action === 'on' || b.action === 'off') return offload.setOn(b.action === 'on');
+  if (b.action === 'probe') return offload.probe(String(b.address ?? ''), Number(b.port) || 22);
+  if (b.action === 'add') return offload.addHost({ address: String(b.address ?? ''), user: b.user ? String(b.user) : undefined, port: Number(b.port) || 22, fingerprint: String(b.fingerprint ?? '') || undefined });
+  if (b.action === 'remove') return offload.removeHost(String(b.name ?? ''));
+  if (b.action === 'bundle') { const r = offload.bundle(); execFile('open', ['-R', r.zip ?? r.dir], () => {}); return r; }
+  if (b.action === 'setup-script') { const r = offload.setupScript(); execFile('open', ['-R', r.file], () => {}); return { file: r.file, lan: r.OSO_LAN, jdks: r.OSO_JDKS }; }
+  throw httpError(400, 'unknown action');
+}
+
 async function readBody(req, max = 100_000) {
   let raw = '';
   for await (const chunk of req) { raw += chunk; if (raw.length > max) throw httpError(413, 'Too large.'); }
@@ -4160,7 +4185,7 @@ const isLoopback = (a) => /^(127\.|::1$|::ffff:127\.)/.test(String(a ?? ''));
 const cookieOf = (req, name) => (String(req.headers.cookie ?? '').split(/;\s*/).find((c) => c.startsWith(name + '=')) ?? '').slice(name.length + 1);
 const sameSecret = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && x.length > 0 && timingSafeEqual(x, y); };
 // what a read-only device may ask for (GET only)
-const LAN_READ = new Set(['/', '/index.html', '/events', '/api/projects', '/api/state', '/api/state-at', '/api/file', '/api/timeline', '/api/code', '/api/git/log', '/api/git/commit', '/api/digest', '/manifest.webmanifest', '/logo.svg', '/icon-192.png', '/icon-512.png']);
+const LAN_READ = new Set(['/', '/index.html', '/events', '/api/projects', '/api/state', '/api/state-at', '/api/file', '/api/timeline', '/api/code', '/api/git/log', '/api/git/commit', '/api/review', '/api/review/file', '/api/digest', '/manifest.webmanifest', '/logo.svg', '/icon-192.png', '/icon-512.png']);
 const lanPage = (title, text) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font:16px/1.5 system-ui,sans-serif;max-width:30em;margin:12vh auto;padding:0 20px;color:#222"><img src="/logo.svg" width="48" height="48" alt=""><h1 style="font-size:22px">${title}</h1><p>${text}</p></body>`;
 // a request from another device: paired? read-only? (null: answered here)
 function lanGate(req, res, url) {
@@ -4208,7 +4233,9 @@ const handle = async (req, res) => {
     if (url.pathname === '/' || url.pathname === '/index.html') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       const html = await fsp.readFile(INDEX, 'utf8');
-      return res.end(AGENT && !gate.ro ? html.replace('<meta name="osd-agent" content="">', `<meta name="osd-agent" content="${TOKEN}">`) : html);
+      const texts = JSON.stringify(settings.texts ?? {}).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); // own emoji texts (Settings › Emoji texts)
+      const page = html.replace('<meta name="osd-texts" content="">', `<meta name="osd-texts" content="${texts}">`);
+      return res.end(AGENT && !gate.ro ? page.replace('<meta name="osd-agent" content="">', `<meta name="osd-agent" content="${TOKEN}">`) : page);
     }
     if (url.pathname === '/api/podman') {
       if (!AGENT) { res.writeHead(404); return res.end('start the dashboard with --agent'); }
@@ -4293,10 +4320,31 @@ const handle = async (req, res) => {
       }
     }
     if (url.pathname === '/api/projects') return json(res, overview());
+    if (url.pathname.startsWith('/api/review')) { // the milestone review on staging (review.mjs)
+      const p = projectFor(url), q = url.searchParams;
+      try {
+        if (req.method === 'GET' && url.pathname === '/api/review') return json(res, await review.view(p.root, q.get('branch')));
+        if (req.method === 'GET' && url.pathname === '/api/review/file') return json(res, await review.file(p.root, { base: q.get('base'), head: q.get('head'), path: q.get('path'), from: q.get('from') }));
+        if (req.method !== 'POST' || !['/api/review/comment', '/api/review/decide'].includes(url.pathname)) { res.writeHead(404); return res.end('not found'); }
+        const origin = req.headers.origin;
+        if (!AGENT || req.headers['x-osd-token'] !== TOKEN || (origin && !OWN_HOSTS.has(new URL(origin).host))) { res.writeHead(403); return res.end('forbidden'); }
+        const b = await readBody(req);
+        if (url.pathname === '/api/review/comment') return json(res, await review.comment(p.root, b));
+        const titles = Object.fromEntries((p.state?.milestones ?? []).map((m) => [m.id, m.title]));
+        const out = await review.decide(p.root, { ...b, milestoneTitles: titles });
+        p.schedule(50);
+        return json(res, out);
+      } catch (e) { if (!e.status) throw e; res.writeHead(e.status, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: e.message })); }
+    }
     if (url.pathname === '/api/awake') {
       if (!AGENT || req.headers['x-osd-token'] !== TOKEN || process.platform !== 'darwin') { res.writeHead(403); return res.end('forbidden'); }
       try { return json(res, req.method === 'POST' ? await awakeAction(await readBody(req)) : await awakeView()); }
       catch (e) { if (!e.status) throw e; res.writeHead(e.status, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: e.message })); }
+    }
+    if (url.pathname === '/api/offload') { // build Macs: builds and tests elsewhere in the LAN, here when none answers (offload.mjs)
+      if (!AGENT || req.headers['x-osd-token'] !== TOKEN || process.platform !== 'darwin') { res.writeHead(403); return res.end('forbidden'); }
+      try { return json(res, req.method === 'POST' ? await offloadAction(await readBody(req)) : { ...(await offload.view({ fresh: url.searchParams.has('fresh'), wait: url.searchParams.has('fresh') })), ...(url.searchParams.has('discover') ? { found: await offload.discover() } : {}) }); }
+      catch (e) { res.writeHead(e.status ?? 400, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: e.message })); }
     }
     if (url.pathname === '/api/usage') {
       if (!AGENT || req.headers['x-osd-token'] !== TOKEN) { res.writeHead(403); return res.end('forbidden'); }

@@ -1,0 +1,32 @@
+---
+title: "Think here, build elsewhere"
+---
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica, Arial, sans-serif", "fontSize": "17px", "lineColor": "#5865f2", "edgeLabelBackground": "#ffffff"}, "flowchart": {"curve": "basis", "wrappingWidth": 400, "nodeSpacing": 50, "rankSpacing": 90}}}%%
+flowchart LR
+  %% High-level picture of the dashboard's build Macs, for articles and slides (details: build-macs-concept.mmd)
+  D["📊 <b>Dashboard</b><br/>where every build runs,<br/>at a glance"]
+  A["💻 <b>Your Mac</b> · the smart part<br/><br/>🤖 AI agents plan, write the code,<br/>commit and push"]
+  B["🖥️ <b>Build Macs in your LAN</b> · the heavy part<br/><br/>🧪 tests, builds, container images<br/>on one or more spare Macs"]
+  F["🛟 <b>Automatic failover</b><br/><br/>no build Mac around?<br/>the same build runs on your Mac"]
+  W["<b>Why it works</b><br/><br/>✓ nothing to set up per project<br/>✓ code and git stay on your Mac<br/>✓ LAN only, secured by a key<br/>✓ one script per build Mac"]
+
+  D -.- A
+  A == "every build and test,<br/>automatically" ==> B
+  B == "the same results<br/>as a local build" ==> A
+  A -. "offline or busy" .-> F
+  B ~~~ W
+  F ~~~ W
+
+  classDef brain fill:#eef0fb,stroke:#5865f2,stroke-width:2.5px,color:#1e2140
+  classDef muscle fill:#e7f6ee,stroke:#2f9e62,stroke-width:2.5px,color:#123524
+  classDef safe fill:#fff4e3,stroke:#f08c2e,stroke-width:2px,color:#4a2b05
+  classDef dash fill:#ffffff,stroke:#5865f2,stroke-width:1.5px,stroke-dasharray:5 4,color:#1e2140
+  classDef plus fill:#fafbff,stroke:#d5d8e8,stroke-width:1px,color:#3b3f5c
+  class A brain
+  class B muscle
+  class F safe
+  class D dash
+  class W plus
+  linkStyle 1 stroke:#2f9e62,stroke-width:3px
+  linkStyle 2 stroke:#5865f2,stroke-width:3px
+  linkStyle 3 stroke:#f08c2e,stroke-width:2px

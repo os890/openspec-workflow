@@ -29,7 +29,10 @@ export const inboxDir = (root) => {
   const r = real(root);
   return path.join(STATE_DIR, 'inbox', `${path.basename(r)}-${createHash('sha256').update(r).digest('hex').slice(0, 8)}`);
 };
-export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop', 'SessionEnd'];
+export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'SessionEnd']; // PreToolUse: only AskUserQuestion (its questions)
+// the question card a session shows (AskUserQuestion): its questions, written before the terminal shows them, removed
+// once it is answered; the terminal shows one question at a time, the dashboard all of them
+export const askFile = (root, sid) => path.join(inboxDir(root), 'asks', `${String(sid).replace(/[^\w-]/g, '')}.json`);
 // the Stop hook may wait for a message while the dashboard listens; Claude Code ends a hook after its timeout
 export const STOP_TIMEOUT = 1800;
 const LISTEN_MAX = STOP_TIMEOUT - 30;
@@ -144,6 +147,12 @@ async function runHook() {
   });
   beat();
 
+  if (ev === 'PreToolUse') { // the matcher lets only AskUserQuestion through
+    if (input.tool_name === 'AskUserQuestion' && !input.agent_id) writeJson(askFile(root, sid), { questions: input.tool_input?.questions ?? [], toolUseId: input.tool_use_id ?? null, t: Date.now() });
+    return;
+  }
+  if (['PostToolUse', 'UserPromptSubmit', 'Stop', 'SessionEnd'].includes(ev) && !input.agent_id) { try { fs.unlinkSync(askFile(root, sid)); } catch { /* none open */ } }
+
   if (fromDashboard || input.agent_id || !['PostToolUse', 'UserPromptSubmit', 'Stop'].includes(ev)) return;
   let msgs = takePending(root, sid, `hook:${ev}`);
   // about to stop while the dashboard listens: wait for a message (the terminal shows the hook running; Esc there
@@ -173,7 +182,7 @@ export function installHook(root, remove = false) {
   settings.hooks ??= {};
   for (const ev of HOOK_EVENTS) {
     const kept = (settings.hooks[ev] ?? []).filter((h) => !isOurs(h));
-    if (!remove) kept.push({ ...(ev === 'PostToolUse' ? { matcher: '*' } : {}), hooks: [{ type: 'command', command: `node ${JSON.stringify(self)}`, timeout: ev === 'Stop' ? STOP_TIMEOUT : 10 }] });
+    if (!remove) kept.push({ ...(ev === 'PostToolUse' ? { matcher: '*' } : ev === 'PreToolUse' ? { matcher: 'AskUserQuestion' } : {}), hooks: [{ type: 'command', command: `node ${JSON.stringify(self)}`, timeout: ev === 'Stop' ? STOP_TIMEOUT : 10 }] });
     if (kept.length) settings.hooks[ev] = kept; else delete settings.hooks[ev];
   }
   if (!Object.keys(settings.hooks).length) delete settings.hooks;

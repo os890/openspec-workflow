@@ -52,6 +52,60 @@ after a restart for the rest of its time. `GET /api/awake` lists who holds a sle
 a `caffeinate` with its parent (the dashboard, a Claude Code session, a terminal); `stop-other` stops a `caffeinate`
 of someone else (only that command).
 
+**Build Macs** (macOS, with `--agent`; the icon with the arrow in the header once a build Mac is added, ☰ › Builds on
+other Macs before): builds and tests of every project run on another Mac in the LAN while one answers, on this Mac
+otherwise. `offload.mjs` does the work, the dashboard shows it (`GET /api/offload`, token; `?fresh` asks the build
+Macs now, `?discover` looks for Macs with Bonjour; `POST` with `action` `on`, `off`, `probe`, `add`, `remove`,
+`bundle`, `setup-script`). State in `offload/` of the state folder: `config.json` (build Macs, `busyWaitSec`, extra `patterns`,
+`backExclude`), the key pair `id_ed25519` (made on first use), `known_hosts` (only the keys you trusted),
+`health.json`, `jobs.jsonl` (one line per offloaded build), `running/`.
+Diagrams: [the overview](../../diagrams/build-macs-overview.svg) (high level, for articles and slides), [the concept](../../diagrams/build-macs-concept.svg) (who does what, where the failover happens),
+[the data flow of one build](../../diagrams/build-macs-dataflow.svg) and [the setup of a build Mac](../../diagrams/build-macs-setup.svg)
+(sources in `diagrams/*.mmd`, rendered by `render-diagrams.sh`).
+- **Transparent**: `on` adds a PreToolUse hook for `Bash` to `~/.claude/settings.json` (every project, sessions started
+  from then on). It rewrites only build commands: `./mvnw`/`mvn`/`mvnd` with `test`, `verify`, `integration-test` or
+  `package`; `./gradlew`/`gradle` with `test`, `check`, `build` or `integrationTest`; `podman`/`docker build` (the image
+  is loaded here afterwards); your own `patterns` (regular expressions). It leaves alone dev mode, `install`, `deploy`,
+  a command with `git`, `gh`, `kill`, `open`, `localhost`, … or an absolute path outside the project (e.g.
+  `> /tmp/build.log`), and projects whose build reads `.git` (git-commit-id, buildnumber, jgit). A leading
+  `cd <dir> &&` stays in the shell. The rewritten command is `node offload.mjs run -- '<command>'`; Claude Code's
+  permission rules still apply to it.
+- **A run**: the first free build Mac that answers (SSH, `ConnectTimeout` 5 s; one that just failed is skipped for
+  20 s) gets the project's files: `git ls-files -co --exclude-standard` (tracked and new files, not ignored ones like
+  `node_modules/` or `target/`), only those changed since the last upload there (size and time), plus the full list,
+  so files deleted here are deleted there too. The command runs in the same subfolder with the same JDK major
+  version and `MAVEN_OPTS`, `MAVEN_ARGS`, `GRADLE_OPTS`, `JAVA_OPTS`, `JAVA_TOOL_OPTIONS`, `CI`, `TZ`, `LANG`,
+  `LC_ALL`; its output streams live, its exit code is returned. Afterwards every file the build wrote comes back
+  (not `node_modules`, `.git`, `.gradle`, `.pnpm-store`, `.cache`, nor your `backExclude`); a file changed here
+  meanwhile is kept. One offloaded build per project folder at a time.
+- **Failover**: no build Mac reachable, all busy for longer than `busyWaitSec` (180 s, it waits for a free slot),
+  the upload failing or the connection lost during the build (SSH exit 255): the command runs here as it was, after one
+  line `⇢ offload: <why> — running it here`. Stopped here (Esc, a timeout): the build Mac stops the build too (its SSH
+  channel closes), nothing runs again here.
+- **The icon**: green = ready, blue = building on a build Mac, amber = a build runs here as the failover (or did in
+  the last 30 minutes), grey = no build Mac reachable or off. Its popover lists the build Macs with what they use now
+  (asked every 10 s while it is open: CPU %, load, memory used of total with swap and memory pressure, disk, the Podman
+  VM with its containers and memory in use, builds running and slots, JDKs, macOS, uptime, power or battery, ping), what runs now, the last builds with where they ran and why they did
+  not run on a build Mac, and the Macs in the LAN (Bonjour: `_openspec-offload._tcp` of build Macs,
+  `_ssh._tcp` of Macs with Remote Login, `_companion-link._tcp` of the other Macs).
+- **A new build Mac** (Apple silicon, macOS 13 or newer): **Create the setup bundle** writes
+  `~/Downloads/openspec-build-mac/` and its zip: `offload-setup.command` (`offload-remote.sh` with this Mac's public
+  key, LAN, JDKs (Homebrew formulae) and container images filled in) and a `README.md` with the steps. On the other
+  Mac, `bash offload-setup.command` (in the account the builds should run in, an administrator) checks the system, installs what is missing (Homebrew after a yes, the JDKs, Podman and its VM
+  with half the memory up to 12 GB, the images) and checks again. It asks only for the administrator password and a
+  yes before it restricts SSH. Then add the Mac in the popover (or `node offload.mjs add <host>`): it shows the host
+  key's fingerprint, which has to match the one the script printed at its end.
+- **Security on the build Mac**: the key is in `authorized_keys` with `command=` (only `offload-remote.sh serve`:
+  `ping`, `put`, `run`, `get`, `image`, `clean`, each argument checked), `from=<LAN>` and `restrict` (no shell, no
+  pty, no forwarding); `sshd_config.d/010-openspec-offload.conf`: public keys only, `AllowUsers <account>@<LAN>`, no
+  forwarding, no tunnels; Remote Login only for that account; the packet filter (anchor `com.apple/250.openspec-offload`,
+  re-applied every 5 minutes by a LaunchDaemon) lets SSH in only from the LAN and no new TCP connection from outside
+  it; application firewall and stealth mode on. A build can still run any code there (that is what a build does), so
+  only this Mac's key is allowed. `bash offload-remote.sh uninstall` on the build Mac removes the key, the SSH and packet
+  filter rules and the Bonjour entry.
+- **CLI**: `node offload.mjs on | off | status | doctor | discover | key | bundle [dir] | setup-script [file] | add <host> [--user u]
+  [--name n] [--yes] | remove <name> | run -- '<command>'`.
+
 **Usage** (with `--agent`; a gauge button on the overview, ☰ › Usage… elsewhere): `GET /api/usage` (token) runs
 `claude -p /usage` in the home folder and parses its text: the limits (`Current <name>: <n>% used · resets <when>`),
 the periods (`Last 24h · <n> requests · <n> sessions`) with their hints (`<n>%  <what> · <how>`) and `Top …:` lists,
@@ -142,8 +196,8 @@ other platforms it shows what to run.
 checked for, what every change is reviewed for, the workflow steps (e.g. the long-term check, on by default: a fresh
 agent checks whether the quick way of a change hurts the structure and maintainability in the long run), the
 documentation to keep, the diagram format
-(Mermaid, PlantUML or both; one choice), the branches (everything on main, a branch per ticket or per milestone,
-merged when it is done; one choice) and the diagram types to draw (C4 context and containers, sequence, ER,
+(Mermaid, PlantUML or both; one choice), the branches (everything on main; a branch per ticket or per milestone,
+merged when it is done; or a branch per milestone reviewed on staging before main; one choice) and the diagram types to draw (C4 context and containers, sequence, ER,
 state, deployment, …), the container engine (Podman, Docker or none; one choice), how tools
 and services are run, version control (git local only, on GitHub, GitLab or another platform, or none; one choice),
 the repository's visibility (private or public; only with a platform) and the license (none yet, MIT, Apache-2.0,
@@ -184,7 +238,7 @@ followed (`?overview` in the address).
   narrow strips, so the open work gets the space. With `--agent`, hovering a milestone filter shows **▶**: a dialog
   at the top of the chat panel picks the session (the project's running ones, idle first, the picked one shown
   below in read mode, or a new one in a Terminal window) and the prompt (default `/goal start/continue with
-  milestone <id> "<title>" until it is finished and merged into main …`, editable); **Send** types it into the
+  milestone <id> "<title>" until it is finished and merged …`, into main or into staging for the review, editable); **Send** types it into the
   session's terminal (a slash command only works typed, not through the hook, so only sessions in macOS Terminal
   that are not asking something can be picked). The picked session and prompt (as a template with `{id}` and
   `{title}`) are remembered per project in this browser (`osd-msgo:<project>:<n>` in localStorage). A new session
@@ -217,8 +271,14 @@ not started can be changed, in the backlog.
 Prerequisites come from the *Depends on* column of `openspec/roadmap.md` (row numbers; ranges like `5–8`;
 numbers in parentheses are soft and never block). A row added later between two others can carry a letter (`2a`,
 `10b`, ranges like `10a–10c`), and a mark after the number (`3 ✓`) is ignored; a lettered row belongs to the
-milestone of its number. Milestones come from lines like
-`- **M1 "First release"** (3–9): …`; a milestone added later between two others can carry a letter too (`M1b`).
+milestone of its number. Milestones come from lines like `- **M1 "First release"** (3–9; in progress): …`.
+- **Ids:** a milestone added later between two others can carry a letter (`M1b`), and a rework milestone after a
+  review gets a number after a dot (`M1.1`).
+- **Parentheses:** they start with the rows (a range, a single row, rows with a letter such as `4a`, which then
+  belong to that milestone), may hold a status after a `;`, and may wrap onto the next lines.
+- **Warnings:** an entry the dashboard cannot read, a row number used twice, or a task number used twice in a
+  `tasks.md` is listed under the current milestone ("⚠ … the board cannot read"), not silently left out.
+
 Both formats match the templates of the
 [`openspec-ticket-workflow`](../../skills/openspec-ticket-workflow/references/templates.md) skill. Without a
 roadmap the dashboard still works and lists every change.
@@ -310,6 +370,33 @@ report found up to six levels deep: `coverage-summary.json` (Istanbul: `total.li
 `LF`), `jacoco.xml`/`jacocoTestReport.xml` (the report's last `LINE` counter), `coverage.xml`/`cobertura*.xml`
 (`lines-covered`/`lines-valid`, else `line-rate`); each new report's value is recorded in the project's history for
 the trend. The result is cached until HEAD or the working tree changes (at most 10 minutes).
+
+## Milestone review on staging
+
+With the branch strategy "a branch per milestone, reviewed on staging" (expert mode, or the optional line of the
+skill's config snippet), finished milestones are merged into `staging` (or `staging/<name>`, one per line of work)
+instead of main, by the sessions themselves (`Milestone <id> "<title>" → staging`). The board shows what waits for a
+review. **Review…** opens it over the whole window:
+
+- the diff of staging against its merge base with main (default), or the ticket commits one by one;
+- side by side (whole files from `git diff -U<all>`, removed and added lines paired, the changed words marked) or
+  unified;
+- comments on lines and files; **Request changes** (with a reason) or **Approve and merge into main**.
+
+**What a decision does:**
+- **Request changes** writes the reason and the numbered comments to
+  `<git common dir>/openspec-dashboard/reviews/<id>-<n>.md`. **🔁 Rework…** hands that file to a session with the
+  ▶ dialog.
+- **Approve** builds the merge with plumbing (`merge-tree --write-tree`, the review record
+  `openspec/reviews/<id>.md` added to the tree, `commit-tree` with both parents, `update-ref` against the old value).
+  So no working tree is touched, except a clean checkout of main, which follows with `read-tree -u -m`.
+  Afterwards staging is fast-forwarded to the merge when nothing came after the reviewed commit.
+
+**Where the state lives:** draft comments and decisions are kept in `<git common dir>/openspec-dashboard/review.json`,
+shared by all worktrees and not versioned.
+
+**Endpoints:** `GET /api/review?branch=` and `GET /api/review/file?base=&head=&path=&from=` read (also on paired
+read-only devices). `POST /api/review/comment` and `POST /api/review/decide` need `--agent` and the page's token.
 
 ## Git history
 
@@ -496,9 +583,21 @@ Started with `--agent`, the dashboard talks to Claude Code in two places:
     and returns it with the transcript (`ask`, an id from the question and its options). `POST
     /api/agent/answer` checks that the same menu is on screen, then types the option's digit (one question, one
     choice; the digit picks and submits, the Return that follows goes to the empty prompt) or "Chat about this"'s
-    digit, waits until the session is idle and types the answers as one message. `{ recommended: true }` (👍 on the
+    digit, waits until the menu has closed and types the answers as one message (while the session works, Claude Code
+    queues it for its next step; a session under `/goal` never gets back to its prompt by itself). When typing fails,
+    the error carries the answer, and the page shows it in the panel's note. `{ recommended: true }` (👍 on the
     card) takes the options whose label says "(Recommended)" (all of them for several choices), and with further
-    questions asks for its recommendation for each. Answered questions come from the
+    questions asks for its recommendation for each. **All questions of a card**: the dashboard's hook (PreToolUse,
+    matcher `AskUserQuestion`) writes the call's questions to `asks/<session>.json` in the folder's inbox before the
+    terminal shows the first one, and removes it with the next PostToolUse, prompt or stop. The transcript's `ask` then
+    carries `all` (every question with its options) and an id from all of them (stable while the terminal moves from
+    question to question); the card shows every question with its options and an own-answer field. `{ answers: [...] }`
+    (one `{ choice }`, `{ choices }` or `{ text }` per question) is answered natively (`answerAll`): per question the
+    screen must show it, arrow keys go from the selected line (❯) to the option, or to "Type something." followed by
+    the text, and the Return that `do script` adds picks it and moves on (digits are not used: the Return after one
+    would answer the next question too); several questions end at "Review your answers", where Return submits.
+    Several choices per question go the "Chat about this" way. Without the hook (or with one set up before), a card
+    of several questions shows only the one on screen and offers **Set up the hook**. Answered questions come from the
     transcript (the tool call and its result).
   - **Slash autocomplete** (write mode, `/` at the start of the input box): `POST /api/agent/commands` (`{ folder }`
     for a "session only" folder) returns the commands and skills the session knows: a fixed list of Claude Code's most
@@ -641,6 +740,11 @@ stopped there; the list keeps its place while it refreshes. **Restart the VM** s
 starts the containers checked as "start after restart" and checks the local models and the OpenSpec CLI again; the
 dialog shows each step. Containers started with `--rm` (like the dashboard's model container) disappear when they
 stop and cannot be checked. The checked containers are saved in the same `settings.json`.
+
+**Emoji texts** (Settings › Emoji texts): own texts for the emoji shortcuts (`REACTIONS`, `REQUESTS`, `QUICK`), saved
+as `texts` (emoji → text, only those that differ from the default) in the same `settings.json`. The server puts them
+into the page as `<meta name="osd-texts">`; `applyTexts` sets them over `TEXT_DEFAULTS`, so a saved change applies in
+that tab at once and in other tabs after a reload. `quickOf` also knows the default texts, for messages sent before.
 
 It runs the `claude` command (Claude Code) in the project folder, so it uses Claude Code's own login and counts
 towards the same plan or account as your other sessions; there is no separate key. Each question and session is

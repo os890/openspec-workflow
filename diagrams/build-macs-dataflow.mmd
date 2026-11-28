@@ -1,0 +1,41 @@
+---
+title: "Build Macs: the data flow of one offloaded build"
+---
+sequenceDiagram
+  autonumber
+  participant S as Session (Claude Code)
+  participant H as Hook (offload.mjs)
+  participant O as offload.mjs run
+  participant P as Project folder (this Mac)
+  participant B as Build Mac (offload-remote.sh serve)
+  participant D as Dashboard
+
+  S->>H: Bash: ./mvnw verify
+  H-->>S: updatedInput: node offload.mjs run -- './mvnw verify'
+  S->>O: runs the rewritten command
+  O->>B: ping project-folder-id (SSH, key, LAN only)
+  B-->>O: JSON: slots, builds running, CPU, memory, disk, JDKs, last upload id
+  O->>P: git ls-files -co --exclude-standard, size and time of each file
+  O->>B: put: tar of the files changed since the last upload, the full file list, a new upload id
+  Note over B: files gone on this Mac are deleted there,<br/>build output (target/, node_modules/) stays
+  O->>B: run: subfolder, JDK major version, command, MAVEN_OPTS and co.
+  B-->>O: the build's output, live
+  B-->>O: its exit code
+  O-->>S: the same output and exit code as a build here
+  O->>B: get: what the build wrote since it started
+  B-->>O: tar (target/, reports, not node_modules or .git)
+  O->>P: unpacked, a file edited here meanwhile is kept
+  opt podman build -t name
+    O->>B: image name
+    B-->>O: podman save
+    O->>P: podman load (the image is here too)
+  end
+  O->>D: jobs.jsonl: where it ran, how long, exit code
+
+  alt no build Mac answers, all busy for 3 min, the upload fails, or SSH is lost during the build
+    O-->>S: ⇢ offload: why — running it here
+    O->>P: the original command runs here (amber icon)
+  else stopped here (Esc, a timeout)
+    O->>B: the SSH channel closes
+    Note over B: the build is stopped,<br/>nothing runs again here
+  end
