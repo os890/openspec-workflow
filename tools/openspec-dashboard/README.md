@@ -374,7 +374,7 @@ the trend. The result is cached until HEAD or the working tree changes (at most 
 ## Milestone review on staging
 
 With the branch strategy "a branch per milestone, reviewed on staging" (expert mode, or the optional line of the
-skill's config snippet), finished milestones are merged into `staging` (or `staging/<name>`, one per line of work)
+skill's config snippet), finished milestones are merged into `staging` (or `staging-<name>`, one per parallel line in a worktree)
 instead of main, by the sessions themselves (`Milestone <id> "<title>" → staging`). The board shows what waits for a
 review. **Review…** opens it over the whole window:
 
@@ -397,6 +397,42 @@ shared by all worktrees and not versioned.
 
 **Endpoints:** `GET /api/review?branch=` and `GET /api/review/file?base=&head=&path=&from=` read (also on paired
 read-only devices). `POST /api/review/comment` and `POST /api/review/decide` need `--agent` and the page's token.
+
+## Parallel milestones (worktrees)
+
+While a milestone is in progress (in the main checkout, or in a worktree), **▶** on another milestone starts it in a
+git worktree: `<project>.worktrees/<id>` on `milestone/<id>` from main (`parallel.mjs`).
+
+**The collision check comes first.** It looks at:
+- the rows of both lines (open hard and soft prerequisites);
+- the specs both change: the "Capabilities" of the drafts, the spec deltas of started changes, and the specs changed
+  on the other branch;
+- the files: the other line's changes (its branch against main, plus its uncommitted files), and the files the drafts,
+  proposals and designs name (paths, or class names that match a file of the repository);
+- the roadmap areas.
+
+Likely causes (`high`) and possible ones (`medium`) need the developer's acceptance before the worktree is created.
+Rows that are not on main yet block the start.
+
+**What starting does:**
+- The worktree is followed as a project of its own (`<project>--<id>`, labelled `<project> · <id>`).
+- The project's `.claude/settings.local.json` is copied into the worktree.
+- The line is recorded in `<git common dir>/openspec-dashboard/parallel.json`: its base, its target `staging-<id>`, the
+  other lines, and the accepted causes.
+- The worktree's ▶ prompt makes the session check for collisions first, ask before it continues when it finds more,
+  and hand the line over on `staging-<id>`, where the review merges it into main.
+
+**When the line is done:** once its own work is in main and the folder is clean, **Remove the worktree** runs
+`git worktree remove` and deletes `milestone/<id>` and `staging-<id>` if main has them. A worktree folder that is gone
+is no longer followed.
+
+**Names:** the staging branches of the lines are `staging-<id>`, because git cannot have `staging` and
+`staging/<id>` side by side.
+
+**Endpoints:**
+- `GET /api/parallel?milestone=` returns the check, or the existing worktree;
+- `POST /api/parallel/start` (`{ milestone, accept }`) and `POST /api/parallel/remove` need `--agent` and the page's
+  token.
 
 ## Git history
 

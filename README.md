@@ -227,6 +227,9 @@ What makes it more than a status page:
   developer reviews it in the dashboard: all changes against main side by side (or ticket by ticket), with comments
   on lines and files. **Approve** merges it into main with a review record. **Request changes** hands the reason
   and the comments to a session, which plans and does a small rework milestone.
+- **Parallel milestones in worktrees.** While one milestone is in progress, ▶ on another starts it in a git
+  worktree of its own, after a collision check. The check compares prerequisites, specs, files and areas, so the two
+  lines rarely have to merge the same code; a possible collision needs your review and acceptance first.
 - **Talk to the agent** (`--agent`). A chat with a read-only project assistant, Claude Code sessions started on a
   ticket from the dashboard, and messages to a session that is already working, also one in a terminal (through
   a hook). It runs your local `claude` command with its own login: no API key, same plan.

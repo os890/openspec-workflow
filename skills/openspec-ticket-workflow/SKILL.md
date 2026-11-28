@@ -155,8 +155,43 @@ before it reaches main.
    goes into `openspec/reviews/<id>.md` in that commit. The next session sets the status of the approved milestones
    to `complete`.
 
-When several lines of work run in parallel (worktrees), each line has its own staging branch `staging/<name>`. The
+When several lines of work run in parallel (worktrees), each line has its own staging branch `staging-<name>`. The
 review works the same way per staging branch.
+
+## Parallel milestones (worktrees)
+
+While one milestone is in progress, the OpenSpec dashboard can start another one in parallel. ▶ on the second
+milestone runs a collision check first: open prerequisites, specs, files and areas the two lines share. The
+developer sees the causes, then either picks another milestone or accepts the merge risk. The dashboard then creates
+the worktree `<project>.worktrees/<id>` on the branch `milestone/<id>` from main, and starts the session there. The
+goal is that the two lines never touch the same code, so they merge without conflicts.
+
+1. **First step: the collision check, before any change.** Compare what the rows of your milestone will change
+   (files, specs, areas) with what the other lines changed so far and still plan:
+   - what they changed so far: their branches against main, and their uncommitted files;
+   - what they still plan: their backlog drafts and changes.
+
+   When you find a possible collision, stop and ask the developer. Name each cause: the file or spec, and why the
+   merge would be hard. Offer two choices:
+   - pause this milestone: stop here, and the worktree stays;
+   - continue and accept the merge risk.
+
+   Causes the developer already accepted in the dashboard (the prompt lists them) need no second question.
+2. **While working:**
+   - in `openspec/roadmap.md`, change only the entry and the rows of your own milestone;
+   - add parking-lot items at the end of its list;
+   - never edit a change of another milestone.
+3. **Hand it over.** When the last row is archived and the quality gate is green:
+   - merge main into `milestone/<id>`, resolve the conflicts in the worktree, and run the quality gate again;
+   - create the line's staging branch: `git switch -c staging-<id> main`, or `git switch staging-<id>` when it
+     exists;
+   - merge with exactly this message: `git merge --no-ff milestone/<id> -m 'Milestone <id> "<title>" → staging-<id>'`.
+
+   The developer reviews `staging-<id>` against main in the dashboard, which merges it into main once approved. This
+   holds without the review strategy too: the review of a parallel line is where it reaches main. A rework after
+   requested changes branches from `staging-<id>` in the same worktree and goes back into it.
+4. **Afterwards.** Once the work is in main, the dashboard offers to remove the worktree. Removing it also deletes the
+   merged branches `milestone/<id>` and `staging-<id>`.
 
 ## Rules
 

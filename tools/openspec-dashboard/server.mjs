@@ -42,6 +42,7 @@ import os from 'node:os';
 import { inboxDir, readInbox, queueMessage, recordDelivered, cancelMessage, formatMessages, setListening, listenFile, STOP_TIMEOUT, installHook, findHookRoot, askFile } from './agent-hook.mjs';
 import * as offload from './offload.mjs';
 import * as review from './review.mjs';
+import * as parallel from './parallel.mjs';
 import { orderNum, parseNumberList, ROADMAP_ROW, parseDeps, parseRoadmap, milestoneOf, parseTasks } from './roadmap.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -611,6 +612,17 @@ function pruneSnapshots(dir) {
     for (const x of all.slice(40)) fs.rmSync(path.join(dir, x.n), { recursive: true, force: true });
   } catch { /* best effort */ }
 }
+// the worktrees of a project for its board: the milestone, the folder, whether its work is in main and it is clean
+async function parallelLines(root) {
+  const ws = await parallel.worktrees(root);
+  if (!ws.length) return null;
+  const main = await parallel.mainBranch(root);
+  return Promise.all(ws.map(async (w) => {
+    const merged = await parallel.isDone(root, w, main);
+    const st = await gitRead(w.path, ['status', '--porcelain']);
+    return { milestone: w.milestone, dir: w.path, branch: w.branch, merged, clean: !!st && !st.out.trim(), project: projects.find((p) => p.root === w.path || p.root === realOf(w.path))?.id ?? null, level: w.line?.level ?? null };
+  }));
+}
 function createProject(root, id, historyFile, onChange) {
   const OPENSPEC = path.join(root, 'openspec');
   const rel = (p) => relTo(root, p);
@@ -631,7 +643,7 @@ function createProject(root, id, historyFile, onChange) {
     });
     if (history.events.length !== n) history.cleaned = true;
   }
-  const project = { id, root, name: path.basename(root), state: null, stateJson: '', rev: 0, clients: new Set() };
+  const project = { id, root, name: WT_LABEL.get(root) ?? path.basename(root), state: null, stateJson: '', rev: 0, clients: new Set() };
 
   function saveHistory() {
     fs.mkdirSync(path.dirname(historyFile), { recursive: true });
@@ -822,6 +834,9 @@ function createProject(root, id, historyFile, onChange) {
     if (!at) recordHistory(changes, totals);
     // the milestone review on staging (branch strategy "reviewed on staging"): what waits for a review, and its decision
     const reviewStatus = at ? null : await review.status(root).catch(() => null);
+    // parallel milestones: the line this folder is (a worktree), or the worktrees of this project (the main checkout)
+    const line = at ? null : await parallel.lineOf(root).catch(() => null);
+    const lines = at || line ? null : await parallelLines(root).catch(() => null);
 
     const specValidation = Object.entries(cv.validate).filter(([k]) => k.startsWith('spec:'))
       .map(([k, v]) => ({ id: k.slice(5), ...v }));
@@ -834,6 +849,7 @@ function createProject(root, id, historyFile, onChange) {
       roadmapFound: roadmapMd !== null,
       milestones,
       review: reviewStatus,
+      line, lines,
       warnings: [...roadmapWarnings, ...changes.flatMap((c) => (c.tasks?.warnings ?? []).map((w) => ({ ...w, change: c.name })))],
       changes,
       nextUp: nextUp?.name ?? null,
@@ -943,7 +959,8 @@ function createProject(root, id, historyFile, onChange) {
     const rank = { 'in-progress': 0, complete: 1, specified: 2 };
     const active = s.changes.filter((c) => c.status in rank)
       .sort((a, b) => rank[a.status] - rank[b.status] || (b.lastModified ?? 0) - (a.lastModified ?? 0));
-    const cur = active[0] ?? s.changes.find((c) => c.name === s.nextUp) ?? null;
+    const own = s.line?.milestone ? (active.find((c) => c.milestone === s.line.milestone) ?? s.changes.find((c) => c.milestone === s.line.milestone && !isDone(c))) : null; // a worktree: its own milestone
+    const cur = own ?? active[0] ?? s.changes.find((c) => c.name === s.nextUp) ?? null;
     let task = null;
     for (const g of cur?.tasks?.groups ?? []) { const i = g.items.find((x) => !x.done); if (i) { task = { id: i.id, text: i.text, group: g.title }; break; } }
     const counts = {};
@@ -3481,7 +3498,10 @@ try {
 const saveParked = () => { try { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.writeFileSync(PROJ_FILE, JSON.stringify({ unfollowed: Object.fromEntries(parkedState.unfollowed), archived: Object.fromEntries(parkedState.archived) }, null, 1)); } catch { /* not essential */ } };
 // Projects with the same folder name (followed, archived or unfollowed) get the shortest end of their path that tells
 // them apart, e.g. "examples/todo-app" and "work/todo-app"; the others keep their name.
+// worktree projects (parallel milestones): root -> "<project> · <milestone>"
+const WT_LABEL = new Map();
 function labelOf(root) {
+  if (WT_LABEL.has(root)) return WT_LABEL.get(root);
   const segs = (r) => r.split(path.sep).filter(Boolean);
   const mine = segs(root), name = mine.at(-1);
   const roots = [...new Set([...(typeof projects === 'undefined' ? [] : projects.map((p) => p.root)), ...parkedState.archived.keys(), ...parkedState.unfollowed.keys()])];
@@ -3826,11 +3846,11 @@ async function writeDigest(days) {
 const overview = () => ({ scannedAt: Date.now(), projects: projects.map((p) => p.summary()), archived: parkedList(parkedState.archived), unfollowed: parkedList(parkedState.unfollowed), discovery: AGENT ? discoveryView() : null });
 async function bootProject(p) { await p.scanWorkspace(); await p.publish(); p.start(); p.agent?.startWatching(); p.cliDebounced(); }
 // Follow one more project while the dashboard runs (after onboarding, or a folder that has openspec/ already).
-function addProject(dir) {
+function addProject(dir, id = null) {
   const r = fs.realpathSync(dir);
   const have = projects.find((p) => p.root === r || p.root === dir);
   if (have) return have;
-  const base = path.basename(r).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project';
+  const base = id ?? (path.basename(r).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project');
   let pid = base;
   for (let n = 2; usedIds.has(pid); n++) pid = `${base}-${n}`;
   usedIds.add(pid);
@@ -3841,6 +3861,31 @@ function addProject(dir) {
   bootProject(p).then(overviewChanged).catch((e) => console.error(`[${pid}] start failed:`, e));
   console.log(`  + ${pid.padEnd(22)} ${r}`);
   return p;
+}
+
+// the worktrees of the followed projects (parallel milestones) are followed as projects of their own, named after
+// the project and the milestone; one that is gone is no longer followed
+async function syncWorktrees() {
+  for (const p of projects.filter((x) => !x.worktreeOf)) {
+    let ws = [];
+    try { ws = await parallel.worktrees(p.root); } catch { continue; }
+    for (const w of ws) {
+      if (!w.milestone || !fs.existsSync(path.join(w.path, 'openspec'))) continue;
+      let real = w.path; try { real = fs.realpathSync(w.path); } catch { continue; }
+      if (projects.some((x) => x.root === real) || isParked(real)) continue;
+      WT_LABEL.set(real, `${p.name} · ${w.milestone}`);
+      const q = addProject(real, `${p.id}--${w.milestone.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`);
+      q.worktreeOf = p.id;
+    }
+  }
+  for (const q of projects.filter((x) => x.worktreeOf)) {
+    if (fs.existsSync(path.join(q.root, 'openspec'))) continue;
+    q.stop(); q.agent?.stopWatching();
+    projects.splice(projects.indexOf(q), 1); byId.delete(q.id); usedIds.delete(q.id); WT_LABEL.delete(q.root);
+    for (const res of q.clients) { res.write(`event: gone\ndata: ${JSON.stringify({ action: 'worktree removed' })}\n\n`); res.end(); }
+    q.clients.clear(); overviewChanged();
+    console.log(`  - ${q.id.padEnd(22)} worktree removed`);
+  }
 }
 
 // ---------------------------------------------------------------- discovering projects to onboard (with --agent)
@@ -4320,6 +4365,41 @@ const handle = async (req, res) => {
       }
     }
     if (url.pathname === '/api/projects') return json(res, overview());
+    if (url.pathname.startsWith('/api/parallel')) { // parallel milestones in worktrees (parallel.mjs)
+      if (!AGENT) { res.writeHead(404); return res.end('start the dashboard with --agent'); }
+      const p0 = projectFor(url), p = p0.worktreeOf ? byId.get(p0.worktreeOf) ?? p0 : p0; // checked and created from the main checkout
+      try {
+        if (req.method === 'GET' && url.pathname === '/api/parallel') {
+          const id = String(url.searchParams.get('milestone') ?? '');
+          const ws = await parallel.worktrees(p.root);
+          const w = ws.find((x) => x.milestone === id);
+          if (w) return json(res, { milestone: id, worktree: { dir: w.path, branch: w.branch, project: projects.find((x) => x.root === realOf(w.path))?.id ?? null } });
+          const out = await parallel.check(p.root, p.state ?? {}, id);
+          return json(res, { ...out, dir: parallel.dirFor(p.root, id), branch: `milestone/${id.toLowerCase()}`, target: `staging-${id.toLowerCase()}` });
+        }
+        const origin = req.headers.origin;
+        if (req.method !== 'POST' || req.headers['x-osd-token'] !== TOKEN || (origin && !OWN_HOSTS.has(new URL(origin).host))) { res.writeHead(403); return res.end('forbidden'); }
+        const b = await readBody(req);
+        if (url.pathname === '/api/parallel/start') {
+          const id = String(b.milestone ?? '');
+          const result = await parallel.check(p.root, p.state ?? {}, id);
+          if (result.level !== 'none' && !b.accept) { res.writeHead(409, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'A possible collision: review the causes and accept the merge risk, or pick another milestone.', check: result })); }
+          if (result.causes.some((c) => c.kind === 'base')) { res.writeHead(409, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: result.causes.find((c) => c.kind === 'base').text, check: result })); }
+          const made = await parallel.create(p.root, p.state ?? {}, { milestone: id, accepted: b.accept ? { by: b.by } : null, check: result });
+          await syncWorktrees();
+          let real = made.dir; try { real = fs.realpathSync(made.dir); } catch { /* listed below */ }
+          const q = projects.find((x) => x.root === real);
+          p.schedule(50);
+          return json(res, { ...made, project: q?.id ?? null });
+        }
+        if (url.pathname === '/api/parallel/remove') {
+          const out = await parallel.remove(p.root, String(b.milestone ?? ''));
+          await syncWorktrees(); p.schedule(50);
+          return json(res, out);
+        }
+        res.writeHead(404); return res.end('not found');
+      } catch (e) { if (!e.status) throw e; res.writeHead(e.status, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: e.message })); }
+    }
     if (url.pathname.startsWith('/api/review')) { // the milestone review on staging (review.mjs)
       const p = projectFor(url), q = url.searchParams;
       try {
@@ -4388,7 +4468,8 @@ const handle = async (req, res) => {
       }
       if (url.searchParams.get('project') && !byId.has(url.searchParams.get('project'))) { res.write('event: gone\ndata: {}\n\n'); return res.end(); } // unfollowed or archived
       const p = projectFor(url);
-      res.write(`retry: 2000\nid: ${p.rev}\ndata: ${JSON.stringify({ rev: p.rev, scannedAt: Date.now(), ...p.state })}\n\n`);
+      // a project followed a moment ago has no state yet: its first scan sends it (an empty one would break the page)
+      res.write(p.state ? `retry: 2000\nid: ${p.rev}\ndata: ${JSON.stringify({ rev: p.rev, scannedAt: Date.now(), ...p.state })}\n\n` : 'retry: 2000\n\n');
       res.osdRO = gate.ro; // a read-only device gets no sessions
       if (p.agent && !gate.ro) res.write(`event: agent\ndata: ${JSON.stringify(p.agent.view())}\n\n`);
       p.clients.add(res);
@@ -4439,3 +4520,4 @@ server.listen(PORT, HOST, () => {
   if (settings.lan.on) console.log(`  Phones and tablets: ${lanAddresses().map((a) => `http://${a}:${PORT}/`).join(' ') || 'no network address'} (paired devices, ${settings.lan.write ? 'read and write' : 'read-only'})`);
 });
 for (const p of projects) p.cliDebounced(); // first CLI run per project; later runs only when openspec/ changed
+syncWorktrees().catch(() => {}); setInterval(() => syncWorktrees().catch(() => {}), 30000);
