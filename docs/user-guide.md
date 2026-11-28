@@ -527,6 +527,8 @@ the full list with each start time. The right half stays as it is, and the heade
 ten; a ticket name there shows the ticket on the board. Another click on **Activity** brings the title back; the page
 remembers the choice.
 
+![Activity in the write-session header: the newest entry in place of the title, opened with a click](images/dashboard-write-activity.png)
+
 **Side by side.** **Side by side** in the panel's header shows two sessions next to each other (one above the
 other on a narrow screen), e.g. the session that implements a ticket and the one that reviews it. Each half is a
 panel of its own, with its own session picker, write mode, input box and look; the left one starts with the session
