@@ -178,8 +178,9 @@ Click a card to open its details next to the board; `Esc` closes them. A link to
 Code. It first opens a dialog at the top of the chat panel. **Session** lists the project's running sessions (idle
 ones first) and **＋ New session** (a Terminal window in the project's folder). The session you pick shows below in
 read mode, so you can see what it is doing. **Prompt** holds the message, by default `/goal start/continue with
-milestone <id> "<title>" until it is finished and merged into main as soon as all acceptance criteria are done and
-quality gates passed`, and you can change it. **Send** types the prompt into the session's terminal; a working
+milestone <id> "<title>" until it is finished and merged as soon as all acceptance criteria are done and quality
+gates passed (into main, or into staging for the milestone review when the project reviews milestones there)`, and
+you can change it. **Send** types the prompt into the session's terminal; a working
 session takes it after its current turn. Your choice of session and prompt is remembered for ▶ in this project,
 with the milestone's id and title filled in for the next one. The message is typed, so the session must run in
 macOS Terminal. A new session started this way is listed by its milestone (**▶ M2 Migrate from PP**) instead of its
@@ -191,7 +192,9 @@ so the open work gets the space (`?focus` in a link):
 ![Board in focus mode](images/dashboard-board-focus.png)
 
 **Backlog** shows the roadmap as a list per milestone, like the backlog of an issue tracker (with a milestone picked
-above the board, only that milestone). The change you opened
+above the board, only that milestone). Drafts in `openspec/backlog` without a row in the roadmap have no number and
+no milestone, so a milestone filter never shows them: **📝 N drafts not in the roadmap** above the board says how many
+there are and opens them (the Backlog with All, group "Drafts not in the roadmap"). A row in the roadmap plans one. The change you opened
 last stays highlighted, so you find your place in the list again. With `--agent` you can reorder the changes that
 have not started: drag one by its handle (⠿) within its milestone, or use Alt+↑/↓. The dashboard rewrites
 `openspec/roadmap.md`, keeps the numbers of the positions and updates every *Depends on* reference; it refuses a
@@ -274,6 +277,41 @@ live updates wait: **Back to now**, or closing the history, shows the current st
 the charts are those of today; the unchecked commits of the working tree are only in the live state.
 
 ![Back in time: the board at an earlier commit, with the history as a small box](images/dashboard-time-travel.png)
+
+### Milestone review on staging
+
+With the branch strategy **a branch per milestone, reviewed on staging** (⚙ Expert mode when you create a project,
+or the optional line in `openspec/config.yaml`), a finished milestone does not go to main directly. Its session
+merges the milestone's branch into `staging`. A developer of the team reviews it in the dashboard, and the
+dashboard merges it into main once they approve it.
+
+The board then shows a box above the current milestone: **🔍 M1 waits for the review on staging** with
+**Review…**, which opens the review over the whole window:
+
+- **All changes** (the default) is everything staging has that main has not, as one diff. **Step by step** lists the
+  tasks' commits of the milestone (one per ticket) for a closer look at each step.
+- **Side by side** or **Unified**, with the words that changed marked. **Collapse unchanged** folds the lines
+  between the changes; click a fold to open it.
+- Keys: `n` / `p` go to the next or previous change, `]` / `[` to the next or previous file, `Esc` closes.
+- **Comments:** click a line number to comment on that line, or use **💬 Comment on the file**. Each comment gets a
+  number, `[1]`, `[2]` and so on. The row at the bottom lists them; click one to jump to it.
+- **Request changes** needs a reason. The reason and all the comments with their numbers become one response. The
+  board then shows **✎ Changes requested** with **🔁 Rework…**, which hands that response to a Claude Code session:
+  - the session plans a small rework milestone (`M1.1 "Rework of M1"`) from the feedback;
+  - it does the rework;
+  - it merges the rework into staging for the next review, which covers everything again.
+- **Approve and merge into main** merges exactly the reviewed state of staging into main as a merge commit, with the
+  review record in `openspec/reviews/<milestone>.md`. The record holds who reviewed it, when, the reasons and the
+  comments of every round. The git history then opens with the merge selected.
+
+The dashboard refuses to merge, and changes nothing, when:
+- main is checked out with uncommitted changes;
+- staging got new commits since you opened the review (**Reload** shows them);
+- the merge would conflict.
+
+The next milestone starts only when you start it, for example with ▶.
+
+![The review of a milestone: all changes against main, side by side, with a comment on a line and one on the file](images/dashboard-review.png)
 
 ### Open the project folder
 
@@ -360,6 +398,11 @@ thread shows each one short, e.g. **👀 Status**.
   to a session whose folder is a git repository and has uncommitted files, the two arrows also sit right next to ⚙,
   one click each (checked once an answer is in, then every few seconds while the session waits; hovering one lists
   the files). They go away once everything is committed; in ⋯ they are always there, also before the first answer.
+
+**Your own texts.** What every emoji sends (the reactions and requests on an answer, and these quick messages) can be
+changed in **⚙ Settings › Emoji texts**, for every browser of this dashboard: one field per emoji, prefilled with the
+text in use; **↺ Default** or an empty field brings back the default. Keep the last line "App: …" of ▶️ and 🔃, the
+button that opens the app comes from it. Messages sent with an earlier text still show as their quick message.
 
 ![Quick messages under the input box](images/dashboard-quick-messages.png)
 
@@ -457,7 +500,11 @@ thread as a card: the question, its options as buttons (one or several, as the q
 answer, and **Send answer**. It goes to the terminal as if you answered there: a single choice picks the option in
 the menu; your own answer, several choices or several questions at once close the menu with "Chat about this" and
 follow as a message (`[Answers to your questions] Which color? → Purple · Size: Large`), since the terminal shows one
-question at a time. For the further questions the card has one field. When Claude marks options as recommended (they get a small
+question at a time. With the dashboard's hook in the project, a card of several questions shows all of them, each
+with its options and a field for your own answer, and **Send answers** answers them in the terminal one after the
+other, as if you picked them there (several choices per question still go as a message). Without the hook only the
+question the terminal shows can be read, and the further questions have one field; the card then offers **Set up the
+hook** (for sessions started afterwards). When Claude marks options as recommended (they get a small
 **recommended** badge), **👍 Recommended** takes them in one click: the recommended option (or all recommended ones
 when several may be chosen), and with several questions its recommendation for each. Answered questions stay in the
 thread with their answer.
@@ -703,6 +750,38 @@ Keeping the Mac awake does not stop the screen saver, nor the screen lock that c
 time of macOS.
 
 ![Keeping the Mac awake for an hour, and who else keeps it awake](images/dashboard-awake.png)
+
+### Builds on other Macs
+
+On macOS with `--agent`, builds and tests can run on another Mac in your LAN: a "build Mac". Sessions on this Mac keep
+the sources, write the code and commit; when one runs `./mvnw verify`, `./gradlew test` or `podman build`, the build
+runs on the build Mac while it answers, and on this Mac when it does not. Nothing changes per project, and the
+session sees the same output and exit code either way.
+
+![Think here, build elsewhere: your Mac plans and writes the code, build Macs in the LAN run the builds and tests, and your Mac takes over when none is around](../diagrams/build-macs-overview.png)
+
+1. **☰ › Builds on other Macs › Create the setup bundle…** writes the folder `openspec-build-mac` (and its zip) to
+   Downloads: the setup script with this Mac's key, LAN, JDKs and container images, and a README with every step.
+2. Copy it to the other Mac (AirDrop, a USB stick) and run
+   `bash ~/Downloads/openspec-build-mac/offload-setup.command` in Terminal there, in the account the builds should run
+   in. It checks the Mac, installs what is missing (Homebrew, the JDKs, Podman
+   and its VM), allows only this Mac's key, only from the LAN, and checks again. It asks for the administrator password
+   and once before it restricts SSH, and prints a fingerprint at its end.
+3. Back here, **Look for Macs in the LAN** lists it (or type its name, e.g. `m4.local`): **Add**, compare the
+   fingerprint, **Trust and add**. Then tick **builds and tests of every project run on a build Mac** (sessions
+   started from then on).
+
+The icon with the arrow in the header shows where builds run: green = a build Mac is ready, blue = it is building,
+**amber = the local failover**: a build runs here because no build Mac answered (or did in the last 30 minutes),
+grey = no build Mac reachable. A click shows the build Macs with what they use right now (CPU, memory, disk, Podman; updated every 10 seconds while it is open), the builds running now and the last ones with where they
+ran and why, and the other Macs in the LAN. Builds that need this Mac (dev mode, anything with `git`, a log file in
+`/tmp`) always run here. More build Macs (an M2 next to an M4) are added the same way; a build goes to the first free
+one.
+
+![Build Macs: builds elsewhere in the LAN, here when none answers](../diagrams/build-macs-concept.png)
+
+How one build travels, and how a build Mac is set up:
+[data flow](../diagrams/build-macs-dataflow.png) · [setup](../diagrams/build-macs-setup.png).
 
 ### Archive and unfollow
 

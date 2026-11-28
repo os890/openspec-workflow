@@ -1,0 +1,616 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: Apache-2.0
+//
+// OpenSpec offload: builds and tests of any project run on a build Mac in the LAN while it is reachable, here otherwise.
+// The sources stay on this Mac (commits and pushes happen here); a build Mac gets a copy of the project's files, runs the
+// command and sends back what the build changed (target/, reports, …). Nothing has to be set up per project.
+//
+//   node offload.mjs on | off             turn it on (a PreToolUse hook in ~/.claude/settings.json) or off
+//   node offload.mjs bundle [dir]        a folder (and zip) for a new build Mac: the filled-in setup script and a README
+//   node offload.mjs setup-script [file]  only the self-contained setup script (filled in: key, LAN, JDKs, images)
+//   node offload.mjs add <host> [--user u] [--name n] [--yes]   trust a build Mac (shows its key fingerprint first)
+//   node offload.mjs remove <name>
+//   node offload.mjs status | doctor | discover | key
+//   node offload.mjs run -- '<command>'   what the hook turns a build command into (works by hand too)
+//
+// What is offloaded (the hook decides; see plan()): Maven/Gradle test, verify, package, check, build; podman/docker build
+// (the image is copied back). Not: dev mode, install/deploy, anything with git, absolute paths outside the project, or a
+// project whose build reads .git. When no build Mac answers (or all are busy), the command runs here: transparently, with
+// one line saying so, and the dashboard shows it (amber icon).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const SELF = fileURLToPath(import.meta.url);
+const HERE = path.dirname(SELF);
+export const DIR = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'openspec-dashboard', 'offload');
+const F = {
+  config: path.join(DIR, 'config.json'), key: path.join(DIR, 'id_ed25519'), known: path.join(DIR, 'known_hosts'),
+  health: path.join(DIR, 'health.json'), jobs: path.join(DIR, 'jobs.jsonl'), running: path.join(DIR, 'running'), sent: path.join(DIR, 'sent'), locks: path.join(DIR, 'locks'),
+};
+const SSH = process.env.OSD_OFFLOAD_SSH || 'ssh'; // tests replace ssh and ssh-keyscan
+const KEYSCAN = process.env.OSD_OFFLOAD_KEYSCAN || 'ssh-keyscan';
+const CLAUDE_SETTINGS = process.env.OSD_OFFLOAD_CLAUDE_SETTINGS || path.join(os.homedir(), '.claude', 'settings.json');
+const ENV_PASS = ['MAVEN_OPTS', 'MAVEN_ARGS', 'GRADLE_OPTS', 'JAVA_OPTS', 'JAVA_TOOL_OPTIONS', 'CI', 'TZ', 'LANG', 'LC_ALL', 'TESTCONTAINERS_RYUK_DISABLED', 'QUARKUS_PROFILE'];
+const BACK_EXCLUDE = ['node_modules', '.git', '.gradle', '.pnpm-store', '.cache'];
+const HEALTH_TTL = 60e3;
+
+const readJson = (f, d = null) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+const writeJson = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 }); const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(v, null, 2) + '\n', { mode: 0o600 }); fs.renameSync(t, f); };
+const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+const b64 = (s) => Buffer.from(String(s)).toString('base64');
+const say = (s) => process.stderr.write(`⇢ offload: ${s}\n`);
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+export const config = () => ({ on: false, hosts: [], busyWaitSec: 180, patterns: [], backExclude: [], ...readJson(F.config, {}) });
+const saveConfig = (c) => writeJson(F.config, c);
+
+// ------------------------------------------------------------------------------------------------ what is offloaded
+const BUILD = [
+  { kind: 'maven', tool: /(^|[\s;&|(])(\S*\/)?(mvnw|mvnd?)(?=\s|$)/, goal: /(^|\s)(test|verify|integration-test|package|(clean\s+)?(test|verify))(?=\s|$)/, not: /quarkus:dev|spring-boot:run|jetty:run|exec:(java|exec)|(^|\s)(install|deploy|release:\S*|versions:\S*|dependency:tree|help:\S*)(?=\s|$)|(^|\s)(-v|--version)(\s|$)/ },
+  { kind: 'gradle', tool: /(^|[\s;&|(])(\S*\/)?(gradlew|gradle)(?=\s|$)/, goal: /(^|\s)(test|check|build|integrationTest)(?=\s|$)/, not: /bootRun|quarkusDev|(^|\s)(run|publish\S*)(?=\s|$)|--continuous|(^|\s)-t(\s|$)/ },
+  { kind: 'image', tool: /(^|[\s;&|(])(podman|docker)\s+(image\s+)?build(?=\s)/, goal: /./, not: /$^/ },
+];
+// never offloaded: talks to this Mac, its services or git; or keeps running
+const LOCAL_ONLY = /(^|[\s;&|(])(git|gh|open|pbcopy|pbpaste|osascript|kill|pkill|killall|launchctl|nohup|disown|sudo|brew|claude)(?=\s|$)|(^|[\s;&|(])(podman|docker)\s+(?!(image\s+)?build\b)|localhost|127\.0\.0\.1|(^|\s)&\s*$/;
+const NEEDS_GIT = /git-commit-id|buildnumber-maven|gitProperties|jgit|com\.palantir\.git-version|axion-release/;
+
+export function findRoot(dir) { // the folder with .git (a worktree has a .git file)
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git'))) return d;
+    if (d === path.dirname(d)) return null;
+  }
+}
+const unquote = (s) => s.replace(/^'(.*)'$/s, '$1').replace(/^"(.*)"$/s, '$1');
+
+// Is this command offloaded? { ok, reason, prefix (a leading cd, stays in the shell), cmd (the rest), kind, root, cwd }
+export function plan(command, cwd, cfg = config()) {
+  let cmd = String(command ?? '').trim(), prefix = '', dir = cwd;
+  if (!cmd || cmd.length > 4000) return { ok: false, reason: 'empty or long' };
+  const cd = cmd.match(/^cd\s+('[^']*'|"[^"]*"|[^\s;&|]+)\s*&&\s*/);
+  if (cd) { prefix = cd[0]; dir = path.resolve(cwd, unquote(cd[1]).replace(/^~(?=\/|$)/, os.homedir())); cmd = cmd.slice(cd[0].length); }
+  const extra = (cfg.patterns ?? []).map((p) => { try { return { kind: 'custom', tool: new RegExp(p), goal: /./, not: /$^/ }; } catch { return null; } }).filter(Boolean);
+  const hit = [...BUILD, ...extra].find((b) => b.tool.test(cmd) && b.goal.test(cmd.replace(b.tool, ' ')) && !b.not.test(cmd));
+  if (!hit) return { ok: false, reason: 'no build command' };
+  if (LOCAL_ONLY.test(cmd)) return { ok: false, reason: 'uses this Mac (git, a service, a process, …)' };
+  const root = findRoot(dir);
+  if (!root) return { ok: false, reason: 'not in a git project' };
+  // the project's own absolute path becomes relative; any other absolute path or home/temp folder stays here
+  const rel = path.relative(dir, root) || '.';
+  cmd = cmd.split(root + '/').join(rel + '/').split(root).join(rel);
+  if (/(^|[\s='"(<>:])(\/(?!dev\/(null|stdout|stderr)\b)|~)|\$(HOME|TMPDIR|\{HOME\}|\{TMPDIR\})/.test(cmd)) return { ok: false, reason: 'writes or reads outside the project' };
+  for (const f of ['pom.xml', 'build.gradle', 'build.gradle.kts']) {
+    try { if (NEEDS_GIT.test(fs.readFileSync(path.join(root, f), 'utf8'))) return { ok: false, reason: `the build reads .git (${f})` }; } catch { /* none */ }
+  }
+  return { ok: true, prefix, cmd, kind: hit.kind, root, cwd: dir };
+}
+
+// ------------------------------------------------------------------------------------------------ ssh to a build Mac
+const sshArgs = (h, timeout = 5) => ['-T', '-i', F.key, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', `UserKnownHostsFile=${F.known}`, '-o', 'StrictHostKeyChecking=yes',
+  '-o', 'AddressFamily=inet', '-o', `ConnectTimeout=${timeout}`, '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=3', '-o', 'LogLevel=ERROR', '-p', String(h.port ?? 22), `${h.user}@${h.address}`];
+function ssh(h, words, { input, timeout = 15000 } = {}) { // → { code, out, err }
+  return new Promise((resolve) => {
+    const p = spawn(SSH, [...sshArgs(h), words.join(' ')], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '', err = '', done = false;
+    const t = setTimeout(() => { if (!done) { err += 'timed out'; p.kill('SIGKILL'); } }, timeout);
+    p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { err += d; });
+    p.on('error', (e) => { err += e.message; });
+    p.on('close', (code) => { done = true; clearTimeout(t); resolve({ code: code ?? 255, out, err: err.trim() }); });
+    p.stdin.on('error', () => {});
+    p.stdin.end(input ?? '');
+  });
+}
+const hostKey = (h) => h.name || h.address;
+export async function ping(h, dir = '') {
+  const t0 = Date.now();
+  const r = await ssh(h, ['ping', dir].filter(Boolean), { timeout: 9000 });
+  let info = null; try { info = JSON.parse(r.out.trim().split('\n').pop()); } catch { /* below */ }
+  const res = r.code === 0 && info ? { ok: true, t: Date.now(), ms: Date.now() - t0, info } : { ok: false, t: Date.now(), err: r.err.split('\n').pop() || `exit ${r.code}`, unreachable: r.code === 255 };
+  const all = readJson(F.health, {}); all[hostKey(h)] = { ...res, info: res.info ? { ...res.info, id: undefined } : all[hostKey(h)]?.info ?? null, lastOk: res.ok ? res.t : all[hostKey(h)]?.lastOk ?? null };
+  try { writeJson(F.health, all); } catch { /* read-only state: still answered */ }
+  return res;
+}
+
+// ------------------------------------------------------------------------------------------------ run
+const javaMajor = () => {
+  const rel = (home) => { try { return fs.readFileSync(path.join(home, 'release'), 'utf8').match(/^JAVA_VERSION="(\d+)/m)?.[1] ?? null; } catch { return null; } };
+  if (process.env.JAVA_HOME) return rel(process.env.JAVA_HOME);
+  for (const d of (process.env.PATH ?? '').split(':')) {
+    try { const j = fs.realpathSync(path.join(d, 'java')); return rel(path.dirname(path.dirname(j))); } catch { /* next */ }
+  }
+  return null;
+};
+const dirName = (root) => `${path.basename(root).replace(/[^\w.-]/g, '_').slice(0, 60)}-${createHash('sha256').update(root).digest('hex').slice(0, 10)}`;
+const projectFiles = (root) => {
+  const r = spawnSync('git', ['-C', root, 'ls-files', '-co', '--exclude-standard', '-z'], { maxBuffer: 256 << 20 });
+  if (r.status !== 0) throw new Error('git ls-files failed');
+  return r.stdout.toString().split('\0').filter(Boolean).filter((p) => !/(^|\/)\.offload-ctl(\/|$)/.test(p));
+};
+function lockRoot(root) { // one offloaded build per project folder at a time
+  fs.mkdirSync(F.locks, { recursive: true, mode: 0o700 });
+  const f = path.join(F.locks, dirName(root));
+  try { fs.writeFileSync(f, String(process.pid), { flag: 'wx' }); return () => { try { fs.unlinkSync(f); } catch { /* gone */ } }; }
+  catch { const pid = Number(fs.readFileSync(f, 'utf8')); if (!alive(pid)) { fs.unlinkSync(f); return lockRoot(root); } return null; }
+}
+const logJob = (j) => { try { fs.mkdirSync(DIR, { recursive: true, mode: 0o700 }); fs.appendFileSync(F.jobs, JSON.stringify(j) + '\n'); } catch { /* no log, no harm */ } };
+const shortCmd = (s) => String(s).replace(/\s+/g, ' ').slice(0, 160);
+
+function local(command, why, meta) { // the command as it was, in this shell's folder
+  if (why) say(`${why} — running it here`);
+  const job = { ...meta, mode: why ? 'failover' : 'local', reason: why ?? null, t0: Date.now(), pid: process.pid };
+  const rf = path.join(F.running, `${process.pid}.json`);
+  try { writeJson(rf, job); } catch { /* fine */ }
+  return new Promise((resolve) => {
+    const p = spawn(process.env.SHELL || '/bin/zsh', ['-c', command], { stdio: 'inherit' });
+    const stop = (sig) => () => { p.kill(sig); };
+    for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, stop(s));
+    p.on('close', (code, sig) => {
+      try { fs.unlinkSync(rf); } catch { /* gone */ }
+      const c = code ?? (sig ? 128 + (os.constants.signals[sig] ?? 15) : 1);
+      logJob({ ...job, t1: Date.now(), code: c });
+      resolve(c);
+    });
+  });
+}
+
+async function pickHost(cfg, dir) { // → { host, info } | { why }
+  const until = Date.now() + (cfg.busyWaitSec ?? 180) * 1000;
+  for (let first = true; ; first = false) {
+    const isFree = (r) => r.ok && (r.info.running ?? 0) < (r.info.slots ?? 1);
+    const res = await new Promise((resolve) => { // the first free build Mac that answers wins; an unreachable one is not waited for
+      const out = []; let left = cfg.hosts.length;
+      cfg.hosts.forEach(async (h, i) => {
+        const c = readJson(F.health, {})[hostKey(h)];
+        const r = c && !c.ok && c.unreachable && Date.now() - c.t < 20e3 ? c : await ping(h, dir); // just failed: no second timeout
+        out[i] = { h, r };
+        if (isFree(r)) resolve([{ h, r }]);
+        if (--left === 0) resolve(out);
+      });
+    });
+    const up = res.filter((x) => x.r.ok);
+    const free = up.find((x) => isFree(x.r));
+    if (free) return { host: free.h, info: free.r.info };
+    if (!up.length) return { why: cfg.hosts.length === 1 ? `${hostKey(cfg.hosts[0])} is not reachable (${res[0].r.err})` : 'no build Mac is reachable' };
+    if (Date.now() > until) return { why: `${up.map((x) => hostKey(x.h)).join(', ')} still busy after ${cfg.busyWaitSec} s` };
+    if (first) say(`${up.map((x) => `${hostKey(x.h)} (${x.r.info.running} of ${x.r.info.slots} builds)`).join(', ')} busy — waiting for a free slot (at most ${cfg.busyWaitSec} s)`);
+    await new Promise((r) => setTimeout(r, 10e3));
+  }
+}
+
+function pipeInto(cmd, args, opts, feed) { // spawn with stdin fed from another child's stdout → exit code
+  return new Promise((resolve) => {
+    const p = spawn(cmd, args, { stdio: ['pipe', opts.stdout ?? 'ignore', 'pipe'], cwd: opts.cwd });
+    let err = '';
+    p.stderr.on('data', (d) => { err += d; });
+    p.on('error', (e) => { err += e.message; });
+    feed(p.stdin);
+    p.on('close', (code) => resolve({ code: code ?? 255, err: err.trim() }));
+  });
+}
+
+async function upload(h, info, root, dir) { // only what changed since the last upload to this Mac (the whole tree when it lost track)
+  const files = projectFiles(root);
+  const sentFile = path.join(F.sent, `${hostKey(h).replace(/[^\w.-]/g, '_')}-${dir}.json`);
+  const sent = readJson(sentFile, null);
+  const full = !sent || sent.id !== info.id || !info.id;
+  const now = {}, changed = [];
+  for (const p of files) {
+    let st; try { st = fs.lstatSync(path.join(root, p)); } catch { continue; } // listed but deleted meanwhile
+    if (!st.isFile() && !st.isSymbolicLink()) continue;
+    now[p] = `${st.size}:${Math.floor(st.mtimeMs)}`;
+    if (full || sent.files[p] !== now[p]) changed.push(p);
+  }
+  const id = randomBytes(8).toString('hex');
+  const ctl = fs.mkdtempSync(path.join(os.tmpdir(), 'osd-offload-'));
+  try {
+    fs.mkdirSync(path.join(ctl, '.offload-ctl'));
+    fs.writeFileSync(path.join(ctl, '.offload-ctl', 'list'), Object.keys(now).join('\0'));
+    fs.writeFileSync(path.join(ctl, '.offload-ctl', 'id'), id);
+    const list = path.join(ctl, 'tar-list'), ctlTar = path.join(ctl, 'ctl.tar');
+    fs.writeFileSync(list, changed.map((p) => p + '\0').join(''));
+    const c = spawnSync('/usr/bin/tar', ['-c', '-f', ctlTar, '-C', ctl, '.offload-ctl']);
+    if (c.status !== 0) return { code: 1, err: `tar: ${String(c.stderr).trim()}` };
+    // the changed files from the project folder, then the control files (file list, upload id) from their own archive
+    const tar = spawn('/usr/bin/tar', ['-c', '-f', '-', '--null', '-T', list, `@${ctlTar}`], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+    let tarErr = ''; tar.stderr.on('data', (d) => { tarErr += d; });
+    const r = await pipeInto(SSH, [...sshArgs(h), `put ${dir}`], {}, (stdin) => { stdin.on('error', () => {}); tar.stdout.pipe(stdin); });
+    const tarCode = await new Promise((res) => (tar.exitCode !== null ? res(tar.exitCode) : tar.on('close', res)));
+    if (r.code === 0 && tarCode !== 0) return { code: 1, err: `tar: ${tarErr.trim().split('\n').pop()}` };
+    if (r.code === 0) writeJson(sentFile, { id, t: Date.now(), files: now });
+    return { ...r, changed: changed.length, full };
+  } finally { fs.rmSync(ctl, { recursive: true, force: true }); }
+}
+
+export async function run(command) {
+  const cfg = config();
+  const p = plan(command, process.cwd(), cfg);
+  const meta = { cmd: shortCmd(command), root: p.root ?? findRoot(process.cwd()) ?? process.cwd(), kind: p.kind ?? null };
+  if (!p.ok) return local(command, null, meta);
+  if (!cfg.on || !cfg.hosts.length) return local(command, cfg.on ? 'no build Mac is set up' : null, meta);
+  if (!fs.existsSync(F.key)) return local(command, 'no key (node offload.mjs key)', meta);
+  const release = lockRoot(p.root);
+  if (!release) return local(command, 'this project is already building on a build Mac', meta);
+  const dir = dirName(p.root), job = randomBytes(6).toString('hex');
+  const rf = path.join(F.running, `${process.pid}.json`);
+  let host;
+  try {
+    const pick = await pickHost(cfg, dir);
+    if (!pick.host) return await local(command, pick.why, meta);
+    host = pick.host;
+    const t0 = Date.now();
+    const up = await upload(host, pick.info, p.root, dir);
+    if (up.code !== 0) return await local(command, up.code === 255 ? `${hostKey(host)} went away during the upload` : up.code === 75 ? `${hostKey(host)} became busy` : `upload to ${hostKey(host)} failed (${up.err})`, meta);
+    const jm = javaMajor();
+    say(`running on ${hostKey(host)}${up.full ? ' (first upload of this project there)' : ''}${up.changed ? ` · ${up.changed} file${up.changed === 1 ? '' : 's'} sent` : ''}${jm ? ` · JDK ${jm}` : ''}`);
+    const env = ENV_PASS.filter((k) => process.env[k] !== undefined && !/[\n\r]/.test(process.env[k])).map((k) => `${k}=${process.env[k]}`).join('\n');
+    const rel = path.relative(p.root, p.cwd);
+    const words = ['run', dir, b64(rel) || '-', jm ?? '-', b64(p.cmd), b64(env) || '-', job];
+    writeJson(rf, { ...meta, mode: 'remote', host: hostKey(host), t0, pid: process.pid });
+    let stopped = null; // stopped here (Esc, a timeout): the build Mac stops too, and nothing runs again here
+    const code = await new Promise((resolve) => {
+      const s = spawn(SSH, [...sshArgs(host), words.map((w) => (w === '' ? '-' : w)).join(' ')], { stdio: ['pipe', 'inherit', 'inherit'] });
+      s.stdin.on('error', () => {}); // kept open: when it closes, the build Mac stops the build
+      const stops = ['SIGTERM', 'SIGINT', 'SIGHUP'].map((sig) => [sig, () => { stopped = sig; s.kill('SIGTERM'); }]);
+      for (const [sig, f] of stops) process.on(sig, f);
+      s.on('close', (c) => { for (const [sig, f] of stops) process.off(sig, f); resolve(c ?? 255); });
+    });
+    try { fs.unlinkSync(rf); } catch { /* gone */ }
+    if (stopped) {
+      logJob({ ...meta, mode: 'remote', host: hostKey(host), t0, t1: Date.now(), code: 128 + (os.constants.signals[stopped] ?? 15), stopped: true });
+      return 128 + (os.constants.signals[stopped] ?? 15);
+    }
+    if (code === 255) {
+      logJob({ ...meta, mode: 'remote', host: hostKey(host), t0, t1: Date.now(), code, lost: true });
+      return await local(command, `lost ${hostKey(host)} during the build`, meta);
+    }
+    // what the build changed comes back; files edited here meanwhile stay (--keep-newer-files)
+    const back = await pipeInto('/usr/bin/tar', ['-x', '-p', '--keep-newer-files', '-f', '-'], { cwd: p.root }, (stdin) => {
+      const g = spawn(SSH, [...sshArgs(host, 8), `get ${dir} ${job} ${b64([...BACK_EXCLUDE, ...(cfg.backExclude ?? [])].join(' '))}`], { stdio: ['ignore', 'pipe', 'ignore'] });
+      stdin.on('error', () => {}); g.stdout.pipe(stdin);
+    });
+    if (back.code !== 0) say(`the results did not all come back from ${hostKey(host)} (${back.err.split('\n').pop() || 'connection'}): reports in target/ may be older`);
+    if (code === 0 && p.kind === 'image') await copyImages(host, p.cmd);
+    logJob({ ...meta, mode: 'remote', host: hostKey(host), t0, t1: Date.now(), code });
+    return code;
+  } finally { release(); try { fs.unlinkSync(rf); } catch { /* gone */ } }
+}
+
+async function copyImages(h, cmd) { // podman build -t x: the image lands here too
+  const tags = [...cmd.matchAll(/(?:^|\s)(?:-t|--tag)(?:\s+|=)('[^']+'|"[^"]+"|\S+)/g)].map((m) => unquote(m[1]));
+  const engine = /(^|\s)docker\s/.test(cmd) ? 'docker' : 'podman';
+  for (const t of tags) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/.test(t)) continue;
+    say(`copying the image ${t} from ${hostKey(h)}`);
+    const r = await pipeInto(engine, ['load'], {}, (stdin) => {
+      const g = spawn(SSH, [...sshArgs(h), `image ${t}`], { stdio: ['ignore', 'pipe', 'ignore'] });
+      stdin.on('error', () => {}); g.stdout.pipe(stdin);
+    });
+    if (r.code !== 0) say(`the image ${t} is on ${hostKey(h)} but did not load here (${r.err.split('\n').pop()})`);
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ the hook
+export function hookAnswer(input, cfg = config()) {
+  if (input?.tool_name !== 'Bash' || !cfg.on || !cfg.hosts.length) return null;
+  const ti = input.tool_input ?? {};
+  const p = plan(ti.command, input.cwd || process.cwd(), cfg);
+  if (!p.ok) return null;
+  return { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...ti, command: `${p.prefix}node ${q(SELF)} run -- ${q(p.cmd)}` } } };
+}
+async function runHook() {
+  let s = ''; for await (const c of process.stdin) s += c;
+  let input; try { input = JSON.parse(s); } catch { return; }
+  const a = hookAnswer(input);
+  if (a) process.stdout.write(JSON.stringify(a));
+}
+const isOurHook = (h) => (h.hooks ?? []).some((x) => String(x.command ?? '').includes('offload.mjs'));
+export function hookInstalled() { return (readJson(CLAUDE_SETTINGS, {})?.hooks?.PreToolUse ?? []).some(isOurHook); }
+export function setOn(on) { // the hook lives in the user settings: every project, every session started from now on
+  const s = readJson(CLAUDE_SETTINGS, {}) ?? {};
+  s.hooks ??= {};
+  const kept = (s.hooks.PreToolUse ?? []).filter((h) => !isOurHook(h));
+  if (on) kept.push({ matcher: 'Bash', hooks: [{ type: 'command', command: `node ${JSON.stringify(SELF)} hook`, timeout: 10 }] });
+  if (kept.length) s.hooks.PreToolUse = kept; else delete s.hooks.PreToolUse;
+  if (!Object.keys(s.hooks).length) delete s.hooks;
+  writeJson(CLAUDE_SETTINGS, s);
+  const c = config(); c.on = !!on; saveConfig(c);
+  return { on: c.on, hook: hookInstalled(), file: CLAUDE_SETTINGS };
+}
+
+// ------------------------------------------------------------------------------------------------ build Macs
+export function ensureKey() {
+  if (!fs.existsSync(F.key)) {
+    fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
+    const r = spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', `openspec-offload@${localName()}`, '-f', F.key]);
+    if (r.status !== 0) throw new Error(`ssh-keygen failed: ${r.stderr}`);
+  }
+  return fs.readFileSync(`${F.key}.pub`, 'utf8').trim();
+}
+const localName = () => spawnSync('scutil', ['--get', 'LocalHostName']).stdout?.toString().trim() || os.hostname().replace(/\.local$/, '');
+export function lanCidr() {
+  const ifc = spawnSync('route', ['-n', 'get', 'default']).stdout?.toString().match(/interface:\s*(\S+)/)?.[1];
+  const a = (os.networkInterfaces()[ifc] ?? []).find((x) => x.family === 'IPv4' && !x.internal);
+  if (!a) return null;
+  const ip = a.address.split('.').map(Number), m = a.netmask.split('.').map(Number);
+  return `${ip.map((o, i) => o & m[i]).join('.')}/${m.reduce((n, o) => n + o.toString(2).replace(/0/g, '').length, 0)}`;
+}
+export function setupScript(out = path.join(os.homedir(), 'Downloads', 'offload-setup.command')) {
+  const pub = ensureKey().split(/\s+/).slice(0, 2).join(' ');
+  const brew = spawnSync('brew', ['list', '--formula', '-1']).stdout?.toString() ?? '';
+  const jdks = brew.split('\n').filter((f) => /^openjdk(@\d+)?$/.test(f)).join(' ') || 'openjdk';
+  const imgs = (spawnSync('podman', ['images', '--format', '{{.Repository}}:{{.Tag}}']).stdout?.toString() ?? '').split('\n')
+    .filter((x) => x && !x.includes('<none>') && !x.startsWith('localhost/') && /^[\w.\-/:@]+$/.test(x)).slice(0, 30).join(' ');
+  const rootful = (spawnSync('podman', ['machine', 'inspect', '--format', '{{.Rootful}}']).stdout?.toString().trim().split('\n')[0]) === 'true' ? 'true' : '';
+  const fill = { OSO_PUBKEY: pub, OSO_LAN: lanCidr() ?? '', OSO_JDKS: jdks, OSO_IMAGES: imgs, OSO_ROOTFUL: rootful, OSO_FROM: localName() };
+  let s = fs.readFileSync(path.join(HERE, 'offload-remote.sh'), 'utf8');
+  for (const [k, v] of Object.entries(fill)) s = s.replace(new RegExp(`^${k}=''$`, 'm'), `${k}=${q(v)}`);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, s, { mode: 0o755 });
+  return { file: out, ...fill };
+}
+
+// a folder (and a zip of it) to take to a new build Mac: the filled-in setup script and a README with the steps
+export function bundle(dir = path.join(os.homedir(), 'Downloads', 'openspec-build-mac')) {
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const r = setupScript(path.join(dir, 'offload-setup.command'));
+  const fp = spawnSync('ssh-keygen', ['-l', '-f', `${F.key}.pub`]).stdout?.toString().split(/\s+/)[1] ?? '?';
+  const images = r.OSO_IMAGES ? r.OSO_IMAGES.split(' ') : [];
+  const readme = `# Set up a build Mac
+
+This folder turns another Mac in your LAN into a **build Mac** for **${r.OSO_FROM}**: from then on, builds and tests
+that sessions on ${r.OSO_FROM} start (\`./mvnw verify\`, \`./gradlew test\`, \`podman build\`, …) run on the build Mac
+while it is reachable, and on ${r.OSO_FROM} when it is not. The sources stay on ${r.OSO_FROM}; the build Mac only gets a
+copy to build.
+
+Made on ${new Date().toISOString().slice(0, 10)} on ${r.OSO_FROM}. The same folder sets up any number of build Macs.
+
+| File | What it is |
+| --- | --- |
+| \`offload-setup.command\` | The setup script (self-contained). Filled in: the public key of ${r.OSO_FROM}, the LAN ${r.OSO_LAN || '(detected there)'}, the JDKs (${r.OSO_JDKS}), ${images.length} container image${images.length === 1 ? '' : 's'} to pull once${r.OSO_ROOTFUL ? ', a rootful Podman VM' : ''}. |
+| \`README.md\` | This file. |
+
+The key in the script is only the **public** half (fingerprint \`${fp}\`); the private key never leaves ${r.OSO_FROM}.
+
+## Nothing to install beforehand
+
+The build Mac can be **fresh from a factory reset**. The script needs only what macOS itself has (bash, curl, ssh, tar)
+and installs everything else: the Command Line Tools and Homebrew, the JDK, Podman and its VM. **No Node.js, no
+OpenSpec, no Claude Code** on the build Mac: those stay on ${r.OSO_FROM}. (The \`node … offload.mjs\` commands in this
+README are typed on ${r.OSO_FROM}, never on the build Mac.)
+
+After a factory reset, in the Setup Assistant:
+
+- join the **same network** as ${r.OSO_FROM} (Wi-Fi or Ethernet; not a guest network),
+- create the **account the builds will run in** (the first account is an administrator, which is what the script
+  needs); its short name is the "account" you enter on ${r.OSO_FROM} later,
+- an Apple Account, Siri, Screen Time and so on are not needed; FileVault is fine (see "Later" below),
+- then install the macOS updates the Mac offers, so the setup does not get interrupted by a restart.
+
+## What the build Mac needs
+
+- Apple silicon, macOS 13 or newer, 16 GB memory or more, 60 GB free disk or more
+- the same network as ${r.OSO_FROM} (${r.OSO_LAN || 'the LAN'}), on power and the network while it should build
+- an **administrator account** that the builds run in (Homebrew, Podman and the JDKs are installed for it)
+- internet for the downloads (Homebrew, JDK, Podman, its VM image, the container images: a few GB)
+
+## 1. Copy this folder to the build Mac
+
+AirDrop, a USB stick or a shared folder; e.g. to \`~/Downloads/openspec-build-mac\` there.
+
+## 2. Run the setup there
+
+Log in with the account the builds should run in, open **Terminal** and run:
+
+\`\`\`sh
+bash ~/Downloads/openspec-build-mac/offload-setup.command
+\`\`\`
+
+(\`bash …\` works even if macOS refuses to open the file by a double-click because it came from another Mac.)
+
+What it does, in this order, and where it asks you:
+
+1. **Check before**: macOS, chip, memory, disk, administrator, LAN, the tools, the access rules. Nothing is changed yet.
+2. **Administrator password** (asked once, by \`sudo\`).
+3. **Homebrew**: if it is missing, it asks before it installs it with Homebrew's official installer.
+4. **JDKs and Podman** via Homebrew; the **Podman VM** (half the memory, at most 12 GB; all CPUs but two; 100 GB
+   disk); the container images (pulling can take a while; one that fails is pulled by the first build that needs it).
+5. **SSH access**: it explains and asks once. Yes means: SSH into this Mac only with a key, only for this account, only
+   from ${r.OSO_LAN || 'the LAN'}; the key of ${r.OSO_FROM} may run only the build commands (no shell, no forwarding).
+   If you reach this Mac over SSH with a password yourself, that stops working.
+   If Remote Login cannot be turned on from the script, it opens **System Settings › General › Sharing**: turn on
+   **Remote Login** there and press Return in Terminal.
+6. **Firewall**: SSH only from the LAN, no new connection from outside the LAN at all (packet filter, re-applied every
+   5 minutes), the application firewall and stealth mode on; wake for network access.
+7. **Bonjour**: the Mac announces itself as a build Mac, so ${r.OSO_FROM} finds it.
+8. **Check after**, with a self-test. At the end: **✓ Ready** and a line **Compare the fingerprint … SHA256:…**.
+   Write that fingerprint down (or take a photo of it).
+
+On a fresh Mac the first run takes a while: the Command Line Tools (via Homebrew's installer, several minutes),
+Homebrew, the JDK, Podman, the VM image (about 1 GB) and the container images. If macOS asks during the setup whether
+\`gvproxy\` or \`podman\` may accept incoming network connections, **Deny** is fine: the builds reach their containers
+on the Mac itself, which the firewall does not filter. If the Command Line Tools do not install through Homebrew, run
+\`xcode-select --install\`, wait until it is done, and run the setup again.
+
+If something is ✗, fix it and run the same command again: every step skips what is already done.
+
+## 3. Add it on ${r.OSO_FROM}
+
+In the OpenSpec dashboard on ${r.OSO_FROM}: **☰ › Builds on other Macs**, then
+
+1. **Look for Macs in the LAN**: the build Mac shows up as "build Mac" (or type its name, e.g. \`m4.local\`, and **Add…**),
+2. **Add**, compare the fingerprint with the one from step 2 (they must be the same), enter the account name if it
+   differs, **Trust and add**,
+3. tick **builds and tests of every project run on a build Mac**. Sessions started from now on use it (a running
+   session: after its restart).
+
+Or in Terminal on ${r.OSO_FROM}: \`node tools/openspec-dashboard/offload.mjs add <name>.local --user <account>\`, then
+\`node tools/openspec-dashboard/offload.mjs on\`; \`… offload.mjs doctor\` shows whether it answers.
+
+The icon with the arrow in the dashboard's header then shows where builds run: green = the build Mac is ready, blue = it
+is building, **amber = a build runs on ${r.OSO_FROM} as the failover**, grey = no build Mac reachable.
+
+## Later, on the build Mac
+
+- \`bash ~/.openspec-offload/bin/offload-remote.sh check\`: the same check again, changes nothing.
+- \`~/.openspec-offload/config\`: \`SLOTS=\` how many builds run at the same time (set from the memory: 1 with 16 GB, 2 with
+  24 GB, …). A build that finds all slots busy waits up to 3 minutes, then runs on ${r.OSO_FROM}.
+- \`~/.openspec-offload/work/\`: the copies of the projects and their build output (safe to delete; the next build sends
+  everything again). \`~/.openspec-offload/log/serve.log\`: every command ${r.OSO_FROM} sent.
+- Sleep: a build keeps the Mac awake while it runs. A sleeping Mac usually wakes for the connection (wake for network
+  access); if not, builds run on ${r.OSO_FROM} until it is awake again. After a restart with FileVault on, someone has to
+  log in once before it is reachable.
+- Remove it again: \`bash ~/.openspec-offload/bin/offload-remote.sh uninstall\` removes the key, the SSH and firewall
+  rules and the Bonjour entry (Homebrew, Podman, the JDKs and the build folders stay). On ${r.OSO_FROM}: **Remove** next
+  to it in the dashboard.
+
+## When it does not work
+
+- **Not found in the LAN**: both Macs in the same network (a guest Wi-Fi or "client isolation" keeps them apart); type
+  its name or IP address instead.
+- **"not reachable"** in the dashboard: is the build Mac on and awake, Remote Login on (System Settings › General ›
+  Sharing), its IP address still in ${r.OSO_LAN || 'the LAN'}? A Mac that moved to another network refuses SSH by design:
+  run the setup again there.
+- **"Permission denied (publickey)"**: the script was made with another key; make a new bundle on ${r.OSO_FROM}
+  (dashboard: **Create the setup bundle…**) and run it again on the build Mac.
+- **A build fails only there**: \`check\` on the build Mac (a missing JDK version shows up there); a build that reads
+  \`.git\` or files outside the project always runs on ${r.OSO_FROM}.
+`;
+  fs.writeFileSync(path.join(dir, 'README.md'), readme);
+  const zip = `${dir}.zip`;
+  fs.rmSync(zip, { force: true });
+  const z = spawnSync('ditto', ['-c', '-k', '--norsrc', '--noextattr', '--keepParent', dir, zip]);
+  return { dir, zip: z.status === 0 ? zip : null, file: r.file, lan: r.OSO_LAN, jdks: r.OSO_JDKS, images: images.length, fingerprint: fp, from: r.OSO_FROM };
+}
+export async function probe(address, port = 22) { // the build Mac's host key, to compare with what its setup printed
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(address)) throw new Error('Not a host name or IPv4 address.');
+  const r = spawnSync(KEYSCAN, ['-4', '-T', '5', '-t', 'ed25519', '-p', String(port), address], { timeout: 12000 });
+  const lines = (r.stdout?.toString() ?? '').split('\n').filter((l) => l && !l.startsWith('#'));
+  if (!lines.length) throw new Error(`${address} did not answer on port ${port} (is Remote Login on, and is this Mac in its LAN?)`);
+  const fp = spawnSync('ssh-keygen', ['-l', '-f', '-'], { input: lines[0] + '\n' }).stdout?.toString().split(/\s+/)[1];
+  return { address, port, fingerprint: fp, lines };
+}
+export async function addHost({ address, user = os.userInfo().username, name, port = 22, fingerprint }) {
+  const pr = await probe(address, port);
+  if (fingerprint && fingerprint !== pr.fingerprint) throw new Error(`The key of ${address} changed (${pr.fingerprint}); not added.`);
+  if (!/^[a-z_][a-z0-9_.-]*$/i.test(user)) throw new Error('Not a user name.');
+  ensureKey();
+  const known = (fs.existsSync(F.known) ? fs.readFileSync(F.known, 'utf8') : '').split('\n').filter((l) => l && !l.startsWith(`${port === 22 ? address : `[${address}]:${port}`} `));
+  fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(F.known, [...known, ...pr.lines.map((l) => (port === 22 ? l : l.replace(/^\S+/, `[${address}]:${port}`)))].join('\n') + '\n', { mode: 0o600 });
+  const h = { name: name || address.replace(/\.local$/, ''), address, user, port };
+  const c = config(); c.hosts = [...c.hosts.filter((x) => hostKey(x) !== hostKey(h)), h]; saveConfig(c);
+  const r = await ping(h);
+  return { host: h, fingerprint: pr.fingerprint, ping: r };
+}
+export function removeHost(name) {
+  const c = config(); const h = c.hosts.find((x) => hostKey(x) === name);
+  if (!h) throw new Error(`No build Mac ${name}.`);
+  c.hosts = c.hosts.filter((x) => x !== h); saveConfig(c);
+  const health = readJson(F.health, {}); delete health[name]; writeJson(F.health, health);
+  return { removed: name };
+}
+
+// Bonjour: build Macs announce _openspec-offload._tcp; other Macs with Remote Login on show up as _ssh._tcp
+export const browse = (type, ms) => new Promise((resolve) => {
+  const p = spawn('dns-sd', ['-B', type, 'local.'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  let out = ''; p.stdout.on('data', (d) => { out += d; });
+  p.on('error', () => resolve([]));
+  setTimeout(() => { p.kill(); const seen = new Map();
+    for (const l of out.split('\n')) { const m = l.match(/\s(Add|Rmv)\s+\d+\s+\d+\s+\S+\s+\S+\s+(.+)$/); if (m) { if (m[1] === 'Add') seen.set(m[2].trim(), true); else seen.delete(m[2].trim()); } }
+    resolve([...seen.keys()]); }, ms);
+});
+export const resolveSvc = (name, type, ms = 1500) => new Promise((resolve) => {
+  const p = spawn('dns-sd', ['-L', name, type, 'local.'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  let out = ''; p.stdout.on('data', (d) => { out += d; });
+  p.on('error', () => resolve(null));
+  setTimeout(() => { p.kill(); const m = out.match(/can be reached at (\S+?)\.?:(\d+)/); const txt = Object.fromEntries([...out.matchAll(/\b(user|v|rpMd)=([^\s"]+)/g)].map((x) => [x[1], x[2]]));
+    resolve(m ? { host: m[1].replace(/\.$/, ''), port: Number(m[2]), ...txt } : null); }, ms);
+});
+export async function discover() {
+  const me = localName().toLowerCase();
+  // every Apple device announces _companion-link._tcp (its model in rpMd): the Macs among them are listed even without Remote Login
+  const [build, sshs, macs] = await Promise.all([browse('_openspec-offload._tcp', 2500), browse('_ssh._tcp', 2500), browse('_companion-link._tcp', 2500)]);
+  const res = await Promise.all(build.map(async (n) => ({ name: n, kind: 'build', ...(await resolveSvc(n, '_openspec-offload._tcp')) })));
+  const other = await Promise.all(sshs.filter((n) => !build.includes(n)).map(async (n) => ({ name: n, kind: 'ssh', ...(await resolveSvc(n, '_ssh._tcp')) })));
+  const seen = new Set([...build, ...sshs].map((n) => n.toLowerCase()));
+  const rest = (await Promise.all(macs.filter((n) => !seen.has(n.toLowerCase())).map(async (n) => ({ name: n, kind: 'mac', ...(await resolveSvc(n, '_companion-link._tcp')) }))))
+    .filter((x) => !x.rpMd || /mac/i.test(x.rpMd));
+  const named = new Set([...res, ...other].map((x) => x.host?.toLowerCase()));
+  return [...res, ...other, ...rest.filter((x) => !named.has(x.host?.toLowerCase()))].filter((x) => x.host && x.host.toLowerCase().replace(/\.local$/, '') !== me);
+}
+
+// ------------------------------------------------------------------------------------------------ status (dashboard, CLI)
+export function recentJobs(n = 20) {
+  try { const lines = fs.readFileSync(F.jobs, 'utf8').trim().split('\n'); return lines.slice(-n).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).reverse(); } catch { return []; }
+}
+export function runningJobs() {
+  let names = []; try { names = fs.readdirSync(F.running); } catch { return []; }
+  return names.map((n) => { const j = readJson(path.join(F.running, n)); if (j && alive(j.pid)) return j; try { fs.unlinkSync(path.join(F.running, n)); } catch { /* gone */ } return null; }).filter(Boolean);
+}
+let refreshing = null;
+export async function view({ fresh = false, wait = false } = {}) {
+  const cfg = config();
+  const stale = cfg.hosts.filter((h) => fresh || !(Date.now() - (readJson(F.health, {})[hostKey(h)]?.t ?? 0) < HEALTH_TTL));
+  if (stale.length && !refreshing) refreshing = Promise.all(stale.map((h) => ping(h))).finally(() => { refreshing = null; });
+  if (wait && refreshing) await refreshing;
+  const health = readJson(F.health, {});
+  const hosts = cfg.hosts.map((h) => ({ ...h, health: health[hostKey(h)] ?? null }));
+  const running = runningJobs(), recent = recentJobs(20);
+  const last = recent.find((j) => j.mode !== 'local');
+  const up = hosts.filter((h) => h.health?.ok);
+  const state = !cfg.hosts.length ? 'none' : !cfg.on ? 'off'
+    : running.some((j) => j.mode === 'failover') || (last?.mode === 'failover' && Date.now() - last.t1 < 30 * 60e3) ? 'failover'
+    : !up.length && hosts.some((h) => h.health) ? 'offline' : running.some((j) => j.mode === 'remote') ? 'busy' : 'ok';
+  return { state, on: cfg.on, hook: hookInstalled(), key: fs.existsSync(F.key), hosts, running, recent, lan: lanCidr(), checking: !!refreshing };
+}
+
+// ------------------------------------------------------------------------------------------------ CLI
+async function main(argv) {
+  const [cmd, ...rest] = argv;
+  const flag = (n) => { const i = rest.indexOf(`--${n}`); return i >= 0 ? rest[i + 1] : undefined; };
+  switch (cmd) {
+    case 'hook': return runHook().catch(() => {}); // a hook must never break a session
+    case 'run': { const i = rest.indexOf('--'); process.exitCode = await run((i >= 0 ? rest.slice(i + 1) : rest).join(' ')); return; }
+    case 'on': case 'off': { const r = setOn(cmd === 'on'); console.log(`Offloading is ${r.on ? 'on' : 'off'} (hook ${r.hook ? 'in' : 'not in'} ${r.file}). Sessions started from now on pick it up.`); return; }
+    case 'key': console.log(ensureKey()); return;
+    case 'bundle': { const r = bundle(rest[0]); console.log(`Wrote ${r.dir}/ (offload-setup.command, README.md)${r.zip ? ` and ${r.zip}` : ''}\nTake it to the build Mac and follow README.md (LAN ${r.lan || '?'} · JDKs ${r.jdks} · ${r.images} image(s) · key ${r.fingerprint})`); return; }
+    case 'setup-script': { const r = setupScript(rest[0]); console.log(`Wrote ${r.file}\nCopy it to the build Mac and run there in Terminal:  bash ${path.basename(r.file)} setup\n(LAN ${r.OSO_LAN || '?'} · JDKs ${r.OSO_JDKS} · ${r.OSO_IMAGES ? r.OSO_IMAGES.split(' ').length : 0} image(s) to pull)`); return; }
+    case 'add': {
+      const address = rest.find((x) => !x.startsWith('--') && ![flag('user'), flag('name'), flag('port')].includes(x));
+      if (!address) throw new Error('add <host> [--user u] [--name n] [--port p] [--yes]');
+      const pr = await probe(address, Number(flag('port') ?? 22));
+      console.log(`${address}: host key ${pr.fingerprint}`);
+      if (!rest.includes('--yes')) {
+        process.stdout.write('Is this the fingerprint the setup script printed on that Mac? [y/N] ');
+        const a = await new Promise((r) => process.stdin.once('data', (d) => r(String(d).trim())));
+        if (!/^[yj]/i.test(a)) { console.log('Not added.'); process.exit(1); }
+      }
+      const r = await addHost({ address, user: flag('user'), name: flag('name'), port: Number(flag('port') ?? 22), fingerprint: pr.fingerprint });
+      console.log(r.ping.ok ? `Added ${r.host.name}: ${r.ping.info.cpus} CPUs, ${r.ping.info.memGB} GB, ${r.ping.info.slots} build(s) at a time, JDK ${r.ping.info.java.join(', ')}, Podman ${r.ping.info.podman} (${r.ping.ms} ms)` : `Added ${r.host.name}, but it does not answer yet: ${r.ping.err}`);
+      if (!config().on) console.log('Turn offloading on with: node offload.mjs on');
+      process.exit(0);
+    }
+    case 'remove': console.log(removeHost(rest[0]).removed, 'removed'); return;
+    case 'discover': for (const d of await discover()) console.log(`${d.kind === 'build' ? 'build Mac' : 'SSH     '}  ${d.name}  ${d.host}${d.user ? `  user=${d.user}` : ''}`); return;
+    case 'status': console.log(JSON.stringify(await view({ fresh: true, wait: true }), null, 2)); return;
+    case 'doctor': {
+      const v = await view({ fresh: true, wait: true }); const jm = javaMajor();
+      console.log(`offloading ${v.on ? 'on' : 'off'} · hook ${v.hook ? 'installed' : 'not installed'} · key ${v.key ? 'there' : 'missing'} · LAN ${v.lan} · JDK here ${jm ?? '?'}`);
+      for (const h of v.hosts) {
+        const x = h.health;
+        console.log(x?.ok ? `✓ ${hostKey(h)} (${h.user}@${h.address}) ${x.ms} ms · ${x.info.cpus} CPUs · ${x.info.memGB} GB · load ${x.info.load} · ${x.info.running}/${x.info.slots} builds · Podman ${x.info.podman} · JDK ${x.info.java.join(', ')}${jm && !x.info.java.includes(Number(jm)) ? `  ✗ no JDK ${jm} there` : ''}`
+          : `✗ ${hostKey(h)} (${h.user}@${h.address}): ${x?.err ?? 'not checked'}`);
+      }
+      if (!v.hosts.length) console.log('No build Mac yet: node offload.mjs setup-script, then add <host>.');
+      return;
+    }
+    default: console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(2, 20).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exitCode = cmd ? 1 : 0;
+  }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
+  main(process.argv.slice(2)).catch((e) => { console.error(`offload: ${e.message}`); process.exit(1); });
+}

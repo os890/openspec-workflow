@@ -29,7 +29,9 @@ The repository contains:
 
 - the workflow as diagrams ([Mermaid](diagrams/openspec-workflow.mmd), horizontal in
   [Mermaid](diagrams/openspec-workflow-horizontal.mmd) and [PlantUML](diagrams/openspec-workflow-horizontal-plantuml.puml),
-  each rendered to SVG and PNG),
+  each rendered to SVG and PNG), and the dashboard's build Macs as diagrams
+  ([overview](diagrams/build-macs-overview.mmd) for articles and slides, [concept](diagrams/build-macs-concept.mmd), [data flow](diagrams/build-macs-dataflow.mmd),
+  [setup](diagrams/build-macs-setup.mmd); rendered to SVG and PNG as well),
 - an agent skill, [`openspec-ticket-workflow`](skills/openspec-ticket-workflow/SKILL.md), that runs a ticket
   through the workflow and sets it up in a new project, and a second one,
   [`openspec-dashboard`](skills/openspec-dashboard/SKILL.md), that starts, sets up and explains the dashboard.
@@ -221,6 +223,10 @@ What makes it more than a status page:
   against the typical time, the cycle time of every change split into specify, implement and review, the
   dependency graph with the critical path, and when tasks get checked off. They are rebuilt from `git log` of
   `openspec/`, so they cover the whole project, not just the time the dashboard ran.
+- **Milestone review on staging** (optional branch strategy). A finished milestone goes to `staging`, not main. A
+  developer reviews it in the dashboard: all changes against main side by side (or ticket by ticket), with comments
+  on lines and files. **Approve** merges it into main with a review record. **Request changes** hands the reason
+  and the comments to a session, which plans and does a small rework milestone.
 - **Talk to the agent** (`--agent`). A chat with a read-only project assistant, Claude Code sessions started on a
   ticket from the dashboard, and messages to a session that is already working, also one in a terminal (through
   a hook). It runs your local `claude` command with its own login: no API key, same plan.

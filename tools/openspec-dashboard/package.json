@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "bin": { "openspec-dashboard": "server.mjs" },
-  "files": ["server.mjs", "index.html", "README.md"],
+  "files": ["*.mjs", "offload-remote.sh", "index.html", "README.md", "logo.svg", "icon-192.png", "icon-512.png"],
   "engines": { "node": ">=20" },
-  "scripts": { "start": "node server.mjs" }
+  "scripts": { "start": "node server.mjs", "test": "node --test test/" }
 }

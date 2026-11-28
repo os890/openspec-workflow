@@ -9,6 +9,7 @@
 <link rel="apple-touch-icon" href="/icon-512.png?v=2">
 <meta name="theme-color" content="#5865f2">
 <meta name="osd-agent" content="">
+<meta name="osd-texts" content="">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Patrick+Hand&family=Courier+Prime:wght@400;700&family=Permanent+Marker&family=Cabin+Sketch:wght@400;700&family=Architects+Daughter&family=Share+Tech+Mono&family=Bangers&family=VT323&family=Source+Serif+4:opsz,wght@8..60,400;8..60,500;8..60,600&display=swap">
 <style>
@@ -184,6 +185,14 @@ details.group.current > summary .num { color: var(--st-progress); background: co
 .btw-q .meta { font-size: 10.5px; opacity: .7; white-space: nowrap; }
 .btw-a.muted { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .btw-open { margin-top: 6px; font-size: 12.5px; }
+.set-tx h3 { margin: 16px 0 6px; font-size: 14px; }
+.tx-row { display: grid; grid-template-columns: 30px 1fr auto; gap: 8px; align-items: start; padding: 6px 0; border-top: 1px solid var(--line); }
+.tx-ic { font-size: 18px; line-height: 1; padding-top: 3px; text-align: center; }
+.tx-body { display: grid; gap: 4px; min-width: 0; }
+.tx-lbl { font-size: 12.5px; color: var(--muted); }
+.tx-own { color: var(--accent); font-weight: 600; }
+.tx-body textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; resize: vertical; min-height: 40px; }
+.tx-reset { white-space: nowrap; font-size: 12.5px; padding-top: 2px; }
 .btw-a.warn { color: var(--st-blocked); }
 .md h1, .md h2, .md h3, .md h4 { line-height: 1.3; margin: 1.2em 0 .4em; text-wrap: balance; font-weight: 800; }
 .md h1 { font-size: 18px; } .md h2 { font-size: 16px; } .md h3 { font-size: 14.5px; } .md h4 { font-size: 13.5px; color: var(--muted); }
@@ -244,6 +253,79 @@ svg text { fill: var(--muted); font-family: var(--font-sans); font-size: 10.5px;
 .ms-item:hover .ms-go, .ms-item:focus-within .ms-go { display: inline-flex; }
 .ms-go [data-ms-go] { width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; line-height: 1; cursor: pointer; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
 .ms-go [data-ms-go]:hover, .ms-go [data-ms-go]:focus-visible { background: var(--accent); color: var(--surface); outline: none; }
+.ms-warn { margin-top: 8px; font-size: 12px; color: var(--st-blocked); }
+.ms-warn summary { cursor: pointer; }
+.ms-warn pre { white-space: pre-wrap; font-size: 11.5px; margin: 6px 0 0; color: var(--muted); max-height: 180px; overflow: auto; }
+/* the milestone review on staging: the whole window */
+.rv { position: fixed; inset: 10px; z-index: 80; display: flex; flex-direction: column; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 18px 60px rgba(0,0,0,.28); overflow: hidden; }
+.rv[hidden] { display: none; }
+body.rv-on { overflow: hidden; }
+.rv-empty { padding: 24px; color: var(--muted); font-size: 13px; }
+.rv-head { display: flex; gap: 10px 14px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.rv-head h2 { margin: 0; font-size: 16px; white-space: nowrap; }
+.rv-what { flex: 1; min-width: 0; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-stale { font-size: 12.5px; color: var(--st-blocked); }
+.rv-bar { display: flex; gap: 8px 16px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; font-size: 12.5px; }
+.rv-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.rv-seg button { border: 0; background: none; color: inherit; font: inherit; padding: 4px 10px; cursor: pointer; }
+.rv-seg button + button { border-left: 1px solid var(--line); }
+.rv-seg button[aria-pressed="true"] { background: var(--accent); color: var(--surface); }
+.rv-chk { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.rv-keys { margin-left: auto; }
+.rv-body { flex: 1; min-height: 0; display: flex; }
+.rv-side { flex: 0 0 min(320px, 34%); overflow: auto; border-right: 1px solid var(--line); padding: 6px 0; font-size: 12.5px; }
+.rv-side ol, .rv-side ul { list-style: none; margin: 0; padding: 0; }
+.rv-commits { border-bottom: 1px solid var(--line); padding-bottom: 6px !important; margin-bottom: 6px !important; }
+.rv-f, .rv-c { display: flex; gap: 6px; align-items: center; width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 4px 12px; cursor: pointer; }
+.rv-c { flex-direction: column; align-items: flex-start; gap: 1px; }
+.rv-f:hover, .rv-c:hover { background: var(--surface-2); }
+.rv-f.sel, .rv-c.sel { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 3px 0 var(--accent); }
+.rv-p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.rv-cs { font-weight: 600; }
+.rv-ms { display: inline-block; padding: 0 5px; border-radius: 5px; background: var(--surface-2); color: var(--ink); font-size: 11px; }
+.rv-cn { font-size: 11px; }
+.rv-main { flex: 1; min-width: 0; overflow: auto; padding: 10px 14px 24px; outline: none; }
+.rv-fh { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 13px; position: sticky; top: -10px; background: var(--surface); padding: 6px 0; z-index: 1; }
+.rv-fp { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.rv-dt { width: 100%; border-collapse: collapse; font: 12px/1.5 var(--font-mono); table-layout: fixed; border: 1px solid var(--line); border-radius: 8px; }
+.rv-dt col.cn { width: 4.2em; }
+.rv-dt.rv-uni td.n { width: 4.2em; }
+.rv-dt td { vertical-align: top; }
+.rv-dt td.n { color: var(--muted); text-align: right; padding: 0 6px; white-space: nowrap; user-select: none; }
+.rv-dt td[data-rv-ln] { cursor: pointer; }
+.rv-dt td[data-rv-ln]:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.rv-dt td.c { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 8px; }
+.rv-dt.rv-split td.c + td.n { border-left: 1px solid var(--line); }
+.rv-dt td.c.add, .rv-dt tr.add td { background: color-mix(in srgb, var(--st-complete) 14%, transparent); }
+.rv-dt td.c.del, .rv-dt tr.del td { background: color-mix(in srgb, var(--st-blocked) 13%, transparent); }
+.rv-dt td.c.empty { background: color-mix(in srgb, var(--line) 35%, transparent); }
+.rv-dt .mk-add { background: color-mix(in srgb, var(--st-complete) 38%, transparent); border-radius: 2px; }
+.rv-dt .mk-del { background: color-mix(in srgb, var(--st-blocked) 34%, transparent); border-radius: 2px; }
+.rv-dt tr.fold td { background: var(--surface-2); text-align: center; }
+.rv-dt tr.fold button { border: 0; background: none; color: var(--st-specified); font: inherit; cursor: pointer; padding: 2px 8px; }
+.rv-dt tr.rv-cur td { box-shadow: inset 0 2px var(--accent); }
+.rv-dt tr.cm td { padding: 4px 8px 6px; background: var(--surface-2); font-family: var(--font-sans, inherit); }
+.rv-cm { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; margin: 4px 0; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--surface); font-size: 13px; }
+.rv-cm-t { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rv-ref { font-weight: 700; color: var(--accent); }
+.rv-ed { padding: 6px 0; font-size: 12.5px; }
+.rv-ed textarea, .rv-decide textarea, .rv-by { width: 100%; box-sizing: border-box; font: 13px/1.4 inherit; font-family: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.rv-ed-b { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.rv-foot { border-top: 1px solid var(--line); padding: 8px 16px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; max-height: 40vh; overflow: auto; }
+.rv-clist { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.rv-cref { border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: inherit; font: inherit; padding: 1px 8px; cursor: pointer; }
+.rv-decide { display: grid; grid-template-columns: 180px 1fr auto auto; gap: 8px; align-items: end; }
+.rv-decide .rv-by { align-self: end; }
+@media (max-width: 760px) { .rv-decide { grid-template-columns: 1fr 1fr; } .rv-decide textarea { grid-column: 1 / -1; order: -1; } .rv-side { flex-basis: 40%; } .rv-keys { display: none; } }
+.rv-rounds summary { cursor: pointer; color: var(--st-blocked); }
+.rv-round { padding: 4px 0 4px 12px; border-left: 2px solid var(--line); margin: 4px 0; white-space: pre-wrap; }
+.rv-res { padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--st-blocked) 10%, transparent); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.rv-res code { overflow-wrap: anywhere; }
+.rv-banner { display: flex; gap: 8px 10px; align-items: center; flex-wrap: wrap; padding: 8px 10px; margin: -2px 0 12px; border-radius: 10px; font-size: 13px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.rv-banner.rej { background: color-mix(in srgb, var(--st-blocked) 10%, transparent); border-color: color-mix(in srgb, var(--st-blocked) 40%, transparent); }
+.rv-banner-b { display: inline-flex; gap: 6px; margin-left: auto; }
+.rv-banner .btn { padding: 3px 10px; font-size: 12.5px; }
 /* ▶ of a milestone: its dialog above the session's thread (read mode) */
 .ask-detail { margin: 0 0 8px; padding: 6px 8px; max-height: 14em; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 12px/1.45 var(--mono, ui-monospace, Menlo, monospace); background: var(--surface-2); border-radius: 8px; }
 .ms-pick { border: 1px solid var(--accent); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; display: grid; gap: 6px; }
@@ -406,6 +488,8 @@ details.as-sec summary.as-l { cursor: pointer; } .as-task { white-space: pre-wra
 .ask-card.done { border-color: var(--line); background: var(--surface); opacity: .9; }
 .ask-h { font-weight: 700; font-size: 13px; color: #c2410c; } .ask-card.done .ask-h { color: var(--muted); }
 .ask-block { display: flex; flex-direction: column; gap: 6px; }
+.ask-block + .ask-block { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.ask-block.ask-now > .ask-q::after { content: ' · shown in its terminal now'; color: var(--muted); font-weight: 400; font-size: 12px; }
 .ask-tag { align-self: flex-start; font-size: 11px; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; color: var(--muted); }
 .ask-q { font-weight: 600; }
 .ask-opts { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -1741,6 +1825,33 @@ body.remote #folder-btn, body.remote #hm-install { display: none !important; }
 .term-setup p { margin: 6px 0 8px; color: var(--muted); line-height: 1.45; }
 #term-btn { position: relative; display: inline-flex; align-items: center; }
 #podman-btn { display: inline-flex; align-items: center; }
+#offload-btn { display: inline-flex; align-items: center; position: relative; }
+#offload-btn[hidden] { display: none; }
+#offload-btn::after { content: ''; position: absolute; right: 3px; bottom: 3px; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--surface); background: transparent; }
+#offload-btn.ol-ok::after { background: var(--st-complete); }
+#offload-btn.ol-busy::after { background: var(--accent, #5865f2); animation: pulse 2.4s infinite; }
+#offload-btn.ol-failover { color: #c2410c; border-color: color-mix(in srgb, #f08c2e 60%, var(--line)); background: color-mix(in srgb, #f08c2e 12%, var(--surface)); }
+#offload-btn.ol-failover::after { background: #f08c2e; }
+#offload-btn.ol-offline::after, #offload-btn.ol-off::after { background: var(--muted); }
+.ol-pop { width: min(460px, calc(100vw - 32px)); font-size: 13.5px; display: flex; flex-direction: column; gap: 6px; }
+.ol-pop .dot.warn { background: #f08c2e; } .ol-pop .dot.idle { background: var(--muted); } .ol-pop .dot.ok { background: var(--st-complete); }
+.ol-pop.bg-pop { max-height: calc(100vh - 90px); }
+.ol-pop .ol-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ol-pop .ol-list li { display: flex; flex-direction: column; gap: 1px; }
+.ol-pop .ol-list .ol-l1 { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.ol-pop .ol-sub { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.ol-pop code { font-size: 12px; }
+.ol-pop .ol-fp { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed var(--line); border-radius: 10px; }
+.ol-pop .ol-fp input { font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); min-width: 0; }
+.ol-pop .ol-addrow { display: flex; gap: 6px; } .ol-pop .ol-addrow input { flex: 1; }
+.ol-pop .ol-meters { display: grid; grid-template-columns: auto 72px 1fr; gap: 3px 8px; align-items: center; font-size: 12.5px; margin-top: 3px; }
+.ol-pop .ol-k { color: var(--muted); } .ol-pop .ol-wide { grid-column: 2 / -1; }
+.ol-pop .ol-bar { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--line) 70%, transparent); overflow: hidden; }
+.ol-pop .ol-bar > i { display: block; height: 100%; background: var(--st-complete); transition: width .4s; }
+.ol-pop .ol-bar.warn > i { background: #f08c2e; } .ol-pop .ol-bar.bad > i { background: var(--st-blocked); }
+.ol-pop .ol-jobs li { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: baseline; }
+.ol-pop .ol-jobs .ol-cmd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .ag-head h2 .ic-term { vertical-align: -2px; margin-right: 4px; }
 #term-btn .tb-n { position: absolute; top: -5px; right: -5px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--st-complete, #2e9d5b); color: #fff; font-size: 10px; line-height: 15px; font-weight: 600; }
 .term-pick { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
@@ -2101,6 +2212,7 @@ body.ag-max { overflow: hidden; }
       <button class="btn" id="git-btn" type="button" aria-label="Git history" aria-controls="githist" title="Git history: the commits, branches and tags, and what each commit changed" hidden>⎇</button>
       <button class="btn" id="awake-btn" type="button" aria-label="Keep the Mac awake" aria-haspopup="true" aria-expanded="false" title="Keep the Mac awake (caffeinate), and who keeps it awake now" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M16 11h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M8 3.5c0 1 1 1.5 1 2.5M12 3.5c0 1 1 1.5 1 2.5"/></svg></button>
       <button class="btn" id="usage-btn" type="button" aria-label="Usage" title="Usage of your Claude plan: the session and weekly limits, and what contributes to them" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4.5 17a8 8 0 1 1 15 0"/><path d="M12 13l3.5-4"/><circle cx="12" cy="13" r="1.2" fill="currentColor"/></svg></button>
+      <button class="btn" id="offload-btn" type="button" aria-label="Build Macs" aria-haspopup="true" aria-expanded="false" title="Build Macs: where builds and tests run" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="13" height="9" rx="1.5"/><path d="M7 17h5M9.5 13v4"/><path d="M15 17.5h6M18.5 15l2.5 2.5-2.5 2.5"/></svg></button>
       <button class="btn" id="podman-btn" type="button" aria-label="Podman" title="Podman: the VM and its containers (start, stop, restart)" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8l8.5 4.6v9.2L12 21.2l-8.5-4.6V7.4z"/><path d="M3.5 7.4L12 12l8.5-4.6M12 12v9.2"/></svg></button>
       <button class="btn" id="menu-btn" type="button" aria-label="Look and settings" aria-haspopup="true" aria-expanded="false" aria-controls="hdr-menu" title="Style, light or dark, settings">☰</button>
     </div>
@@ -2117,11 +2229,13 @@ body.ag-max { overflow: hidden; }
   <div class="hm-row" id="hm-install" hidden><span>As an app, with its own icon in the Dock</span><button class="btn primary" id="install-btn" type="button">Install…</button></div>
   <div class="hm-row" id="hm-lan" hidden><span>On a phone or tablet</span><button class="btn" id="lan-btn" type="button" title="Show the dashboard on a phone or tablet in the same network">QR code…</button></div>
   <div class="hm-row" id="hm-awake" hidden><span>Keep the Mac awake</span><button class="btn" id="awake-menu-btn" type="button">☕ …</button></div>
+  <div class="hm-row" id="hm-offload" hidden><span>Builds on other Macs</span><button class="btn" id="offload-menu-btn" type="button">⇄ …</button></div>
   <div class="hm-row" id="hm-usage" hidden><span>Usage of your Claude plan</span><button class="btn" id="usage-menu-btn" type="button">Usage…</button></div>
   <div class="hm-row hm-set"><span>Settings</span><button class="btn" id="settings-btn" type="button" aria-label="Settings" title="Settings: local models, Podman, write mode, file manager" hidden>⚙ Open…</button></div>
 </div>
 <div class="bg-pop" id="bg-pop" role="dialog" aria-label="Sessions in the background" hidden></div>
 <div class="bg-pop aw-pop" id="awake-pop" role="dialog" aria-label="Keep the Mac awake" hidden></div>
+<div class="bg-pop ol-pop" id="offload-pop" role="dialog" aria-label="Build Macs" hidden></div>
 <div class="tt-bar" id="tt-bar" role="status" hidden></div>
 <div class="wrap">
   <section class="overview" id="overview" aria-live="polite" hidden></section>
@@ -2140,6 +2254,7 @@ body.ag-max { overflow: hidden; }
 <dialog class="set-dialog onb-dialog" id="onbdlg" aria-labelledby="onb-title"></dialog>
 <aside class="drawer agent-panel" id="agent" aria-label="Agent" hidden></aside>
 <aside class="drawer agent-panel gh-panel" id="githist" aria-label="Git history" hidden></aside>
+<div class="rv" id="review" role="dialog" aria-label="Milestone review" hidden></div>
 
 <script>
 const STATUS = {
@@ -2841,7 +2956,7 @@ function renderMilestone(s) {
   const done = cs.filter(isDone).length;
   const next = msOf[idx + 1];
   const td = s.totals;
-  $('milestone').innerHTML = `
+  $('milestone').innerHTML = `${rvBanner(s)}
     <div class="label">Current milestone</div>
     <div class="ms-title"><span>${esc(m.id)}</span>${esc(m.title)}</div>
     <div class="muted num" style="font-size:12.5px;margin:2px 0 8px">${done} of ${cs.length} changes done</div>
@@ -2850,7 +2965,15 @@ function renderMilestone(s) {
       <span class="sw" style="--st:${stVar(c.status)}"></span><span class="n">${esc(title(c.name))}</span>
       <span class="s num">${c.tasks ? `${c.tasks.done}/${c.tasks.total}` : STATUS[c.status].label.toLowerCase()}</span></button></li>`).join('')}</ul>
     <div class="ms-next">${next ? `Then <b>${esc(next.m.id)}</b> ${esc(next.m.title)} · ${next.cs.length} changes` : 'Last milestone'}<br>
-      Overall <span class="num">${s.changes.filter(isDone).length}/${s.changes.filter(isTicket).length}</span> changes · <span class="num">${td.done}/${td.total}</span> tasks written so far</div>`;
+      Overall <span class="num">${s.changes.filter(isDone).length}/${s.changes.filter(isTicket).length}</span> changes · <span class="num">${td.done}/${td.total}</span> tasks written so far</div>
+    ${msWarnings(s)}`;
+}
+// what the board could not read in roadmap.md and tasks.md: shown, not silently left out
+function msWarnings(s) {
+  const w = s.warnings ?? [];
+  if (!w.length) return '';
+  const line = (x) => x.kind === 'task' ? `${x.change}/tasks.md: ${x.why}` : `roadmap.md${x.line ? ` line ${x.line}` : ''}: ${x.why}${x.text ? `\n  ${x.text}` : ''}`;
+  return `<details class="ms-warn"><summary>⚠ ${w.length === 1 ? '1 entry' : `${w.length} entries`} the board cannot read</summary><pre>${esc(w.map(line).join('\n'))}</pre></details>`;
 }
 
 // one entry of the activity feed (the board's, and the small one in the write-session header): what happened
@@ -3061,6 +3184,7 @@ function renderBoard(s) {
       ${max ? `<span class="board-live">${$('conn').innerHTML}</span>` : ''}
       <span class="muted num" style="font-size:12.5px">${s.changes.filter(isDone).length} of ${s.changes.filter(isTicket).length} changes done · ${s.totals.done}/${s.totals.total} tasks${focus && byCol.archived.length ? ` · ${byCol.archived.length} archived hidden` : ''}</span>
       ${s.changes.filter((c) => c.status === 'parking').map((c) => `<button type="button" class="btn" data-pick="${esc(c.name)}" title="Parking lot: deferred items, never archived">Parking lot · ${c.tasks ? `${c.tasks.total - c.tasks.done} open` : esc(c.name)}</button>`).join('')}
+      ${(() => { const n = s.changes.filter((c) => !c.inRoadmap && isTicket(c) && !isDone(c)).length; return n ? `<button type="button" class="btn" data-drafts title="Drafts in openspec/backlog without a row in the roadmap: no number, no milestone, so no milestone filter shows them. A row in openspec/roadmap.md plans one (ask the session, as when it plans a milestone)">📝 ${n} draft${n === 1 ? '' : 's'} not in the roadmap</button>` : ''; })()}
       ${(() => { const n = s.changes.filter((c) => c.status === 'idea').length; return n ? `<button type="button" class="btn" data-board-view="backlog" title="Ideas that still need refinement before they are planned">💡 ${n} idea${n > 1 ? 's' : ''}</button>` : ''; })()}
       <span class="ms-filter">${msBtn('', '<b>All</b>', s.changes.filter(isTicket))}${s.milestones.filter((m) => !focus || ui.ms === m.id || !msDone(s, m)).map((m) => msItem(m, msBtn(m.id, `<b>${esc(m.id)}</b><span class="ms-name">${esc(m.title)}</span>`, s.changes.filter((c) => c.milestone === m.id), m.title))).join('')}</span>
       <span class="board-actions">${AGENT_TOKEN ? '<button class="btn board-toggle" type="button" data-chat-btn aria-controls="agent">Chat</button>' : ''}
@@ -3626,7 +3750,7 @@ function backlogHtml(s, shown, picked) {
   // because the filter hides their tickets
   const groups = s.milestones.filter((m) => !ui.ms || m.id === ui.ms).map((m) => ({ id: m.id, title: m.title, cs: shown.filter((c) => c.milestone === m.id) }));
   const loose = shown.filter((c) => !c.milestone && isTicket(c));
-  if (loose.length) groups.push({ id: '', title: 'Not in a milestone', cs: loose });
+  if (loose.length) groups.push({ id: '', title: 'Drafts not in the roadmap', cs: loose, loose: true }); // no row yet: no number, no milestone
   const row = (c) => {
     const done = isDone(c);
     const movable = !!AGENT_TOKEN && c.inRoadmap && !!c.milestone && BL_MOVABLE.has(c.status);
@@ -3659,8 +3783,8 @@ function backlogHtml(s, shown, picked) {
     ${groups.map((g) => {
       const cs = g.cs.filter((c) => !(focus && c.status === 'archived')).sort((a, b) => a.seq - b.seq);
       const doneN = g.cs.filter(isDone).length;
-      return `<section class="bl-group">
-        <div class="bl-head"><b>${esc(g.id)}</b> ${esc(g.title)}<span class="muted num">${doneN}/${g.cs.length} done${focus && g.cs.some((c) => c.status === 'archived') ? ` · ${g.cs.filter((c) => c.status === 'archived').length} archived hidden` : ''}</span></div>
+      return `<section class="bl-group ${g.loose ? 'bl-loose' : ''}">
+        <div class="bl-head"><b>${esc(g.id)}</b> ${esc(g.title)}${g.loose ? '<span class="muted"> · no row in openspec/roadmap.md yet, so no number and no milestone</span>' : ''}<span class="muted num">${doneN}/${g.cs.length} done${focus && g.cs.some((c) => c.status === 'archived') ? ` · ${g.cs.filter((c) => c.status === 'archived').length} archived hidden` : ''}</span></div>
         <ol class="bl-list" data-blms="${esc(g.id)}">${cs.map(row).join('') || `<li class="bl-empty">${g.cs.length ? 'Nothing open here.' : 'No tickets planned yet.'}</li>`}</ol>
       </section>`;
     }).join('')}
@@ -3902,7 +4026,7 @@ function render() {
 
 // ------------------------------------------------------------ live data
 function accept(next) {
-  $('git-btn').hidden = false; ghOnState();
+  $('git-btn').hidden = false; ghOnState(); rvOnState();
   { // a dot on ⎇ while the repository has uncommitted changes
     const n = next.workspace?.uncommitted ?? 0, b = $('git-btn');
     b.classList.toggle('git-dirty', n > 0);
@@ -3974,14 +4098,16 @@ function pick(name) {
 // session's terminal (a slash command such as /goal only works typed, not through the hook). What was picked (the
 // session, the prompt with the milestone as {id} and {title}) is remembered per project for the next ▶
 const MS_GO = [
-  ['▶', 'Start / continue', '/goal start/continue with milestone {id} "{title}" until it is finished and merged into main as soon as all acceptance criteria are done and quality gates passed'],
+  ['▶', 'Start / continue', '/goal start/continue with milestone {id} "{title}" until it is finished and merged as soon as all acceptance criteria are done and quality gates passed (into main, or into staging for the milestone review when the project reviews milestones there)'],
+  // not a shortcut of its own: the board's "Rework" after a milestone review requested changes ({file}: the feedback)
+  ['🔁', 'Rework', '/goal rework milestone {id} "{title}" after its review on staging: the requested changes (the reason and the comments on files and lines) are in {file}. Plan the rework milestone as the ticket workflow says, do it, and merge it into staging for the next review as soon as all acceptance criteria are done and quality gates passed', true],
 ];
-const msFill = (tpl, m) => tpl.replaceAll('{id}', m.id).replaceAll('{title}', m.title);
+const msFill = (tpl, m, extra = {}) => Object.entries(extra).reduce((t, [k, v]) => t.replaceAll(`{${k}}`, v), tpl.replaceAll('{id}', m.id).replaceAll('{title}', m.title));
 // the prompt as a template again: the milestone's title and id become {title} and {id}, for the other milestones
-const msTpl = (text, m) => (m.title ? text.split(m.title).join('{title}') : text).split(m.id).join('{id}');
+const msTpl = (text, m, extra = {}) => { const t = Object.entries(extra).reduce((x, [k, v]) => (v ? x.split(v).join(`{${k}}`) : x), text); return (m.title ? t.split(m.title).join('{title}') : t).split(m.id).join('{id}'); };
 const msMemKey = (k) => `osd-msgo:${PROJECT ?? ''}:${k}`;
 const msMem = (k) => { try { return JSON.parse(localStorage.getItem(msMemKey(k)) ?? 'null') ?? {}; } catch { return {}; } };
-const msItem = (m, btn) => (AGENT_TOKEN ? `<span class="ms-item">${btn}<span class="ms-go">${MS_GO.map(([e, label], k) => `<span role="button" tabindex="0" data-ms-go="${esc(m.id)}" data-ms-act="${k}" aria-label="${esc(`${label} ${m.id}`)}" title="${esc(`${label}: hand ${m.id} to a Claude Code session (asks which one, and the prompt, first)`)}">${e}</span>`).join('')}</span></span>` : btn);
+const msItem = (m, btn) => (AGENT_TOKEN ? `<span class="ms-item">${btn}<span class="ms-go">${MS_GO.map(([e, label, , hidden], k) => hidden ? '' : `<span role="button" tabindex="0" data-ms-go="${esc(m.id)}" data-ms-act="${k}" aria-label="${esc(`${label} ${m.id}`)}" title="${esc(`${label}: hand ${m.id} to a Claude Code session (asks which one, and the prompt, first)`)}">${e}</span>`).join('')}</span></span>` : btn);
 // idle: it runs, can be typed into, and waits at its prompt (not working, not asking); the polled state is the newer one
 const termStateOf = (x) => termLog.get(x.sessionId)?.state ?? (x.asking ? 'asking' : x.waiting ? 'waiting' : 'working');
 const termIdle = (x) => !x.ended && x.typeable && termStateOf(x) === 'waiting';
@@ -3997,14 +4123,14 @@ async function msTypeTo(sid, text) {
   } catch (err) { ag.note = '✕ ' + err.message; }
   renderAgentLive();
 }
-async function msGo(id, k) {
+async function msGo(id, k, extra = {}) {
   const m = ui.state?.milestones.find((x) => x.id === id), act = MS_GO[k];
   if (!m || !act || !AGENT_TOKEN) return;
   try { ag.view = await (await fetch(withProject('/api/agent'))).json(); } catch { /* the last known sessions */ }
   const mem = msMem(k), ss = termSessions().filter((x) => !x.ended);
   // the remembered choice while it can still get it; else the latest idle session; else a new one
   const sel = mem.session === 'new' ? 'new' : ss.find((x) => x.sessionId === mem.session && !msWhyNot(x))?.sessionId ?? ss.find(termIdle)?.sessionId ?? 'new';
-  ag.msPick = { k, m, text: msFill(mem.prompt ?? act[2], m), sel, back: { term: ag.term, termWrite: ag.termWrite } };
+  ag.msPick = { k, m, extra, text: msFill(mem.prompt ?? act[2], m, extra), sel, back: { term: ag.term, termWrite: ag.termWrite } };
   Object.assign(ag, { term: sel === 'new' ? ag.term : sel, termWrite: false, termDetails: false, note: '', stick: true });
   openChat('terminal'); termPoll(true);
   setTimeout(() => document.querySelector('[data-msp-send]')?.focus(), 50);
@@ -4014,7 +4140,7 @@ function msPickHtml() {
   const p = ag.msPick, act = MS_GO[p.k], ss = termSessions().filter((x) => !x.ended).sort((a, b) => termIdle(b) - termIdle(a) || b.t - a.t);
   const x = ss.find((y) => y.sessionId === p.sel), why = x ? msWhyNot(x) : p.sel === 'new' ? '' : 'it has ended';
   const opt = (y) => { const w = msWhyNot(y); return `<option value="${esc(y.sessionId)}" ${y.sessionId === p.sel ? 'selected' : ''} ${w ? 'disabled' : ''}>${esc(termLabel(y))}${w ? ` · ${esc(w)}` : termIdle(y) ? ' · idle' : ''}</option>`; };
-  const changed = msTpl(p.text, p.m) !== act[2];
+  const changed = msTpl(p.text, p.m, p.extra) !== act[2];
   return `<div class="ms-pick" role="dialog" aria-label="${esc(`${act[1]} ${p.m.id}`)}">
     <div class="ag-row"><b>${act[0]} ${esc(act[1])} ${esc(p.m.id)} ${esc(p.m.title)}</b></div>
     <label class="ms-pick-l">Session
@@ -4029,9 +4155,9 @@ document.addEventListener('click', (e) => {
   const p = ag.msPick, t = e.target;
   if (!p || !t.closest?.('[data-msp-send], [data-msp-cancel], [data-msp-default]')) return;
   e.stopPropagation();
-  if (t.closest('[data-msp-default]')) { p.text = msFill(MS_GO[p.k][2], p.m); const ta = document.querySelector('[data-msp-text]'); if (ta) ta.value = p.text; return renderAgentLive(); }
+  if (t.closest('[data-msp-default]')) { p.text = msFill(MS_GO[p.k][2], p.m, p.extra); const ta = document.querySelector('[data-msp-text]'); if (ta) ta.value = p.text; return renderAgentLive(); }
   if (t.closest('[data-msp-cancel]')) { Object.assign(ag, { ...p.back, msPick: null }); return renderAgentLive(); }
-  const text = p.text.trim(), tpl = msTpl(text, p.m);
+  const text = p.text.trim(), tpl = msTpl(text, p.m, p.extra);
   try { localStorage.setItem(msMemKey(p.k), JSON.stringify({ session: p.sel, prompt: tpl === MS_GO[p.k][2] ? null : tpl })); } catch { /* not remembered */ }
   if (p.sel === 'new') { ag.msPick = null; return termNew(text, { milestone: p.m.id, title: p.m.title }); }
   msTypeTo(p.sel, text);
@@ -4064,6 +4190,12 @@ document.addEventListener('click', (e) => {
   if (bv) { ui.boardView = bv.dataset.boardView; try { localStorage.setItem('osd-board-view', ui.boardView); } catch {} return renderBoard(ui.state); }
   if (e.target.closest('[data-board-focus]')) { ui.boardFocus = !ui.boardFocus; try { localStorage.setItem('osd-board-focus', ui.boardFocus ? '1' : '0'); } catch {} return renderBoard(ui.state); }
   if (e.target.closest('[data-close-drawer]')) { ui.drawer = null; history.replaceState(null, '', '#board'); return renderBoard(ui.state); }
+  if (e.target.closest('[data-drafts]')) { // the drafts without a roadmap row: the Backlog with All, at their group
+    ui.boardView = 'backlog'; ui.ms = ''; ui.boardFocus = false;
+    try { localStorage.setItem('osd-board-view', 'backlog'); localStorage.setItem('osd-ms', ''); localStorage.setItem('osd-board-focus', '0'); } catch {}
+    renderBoard(ui.state);
+    return document.querySelector('.bl-loose')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   const p = e.target.closest('[data-pick]');
   if (p) return pick(p.dataset.pick);
   const tab = e.target.closest('[data-tab]');
@@ -4235,6 +4367,124 @@ document.addEventListener('change', (e) => {
   if (e.target.matches('[data-aw-lid]')) aw.lid = e.target.checked;
 });
 setTimeout(() => { if (AGENT_TOKEN && !REMOTE) { awakeFetch(); setInterval(() => { if (aw.view || aw.open) awakeFetch(); }, 60e3); } }, 0); // after the whole script (REMOTE comes later)
+// ---- build Macs (offload.mjs): builds and tests of every project run on a build Mac in the LAN while one answers,
+// here otherwise (the local failover). The icon: green = ready, blue = building there, amber = a build runs (or ran in
+// the last 30 minutes) here as the failover, grey = no build Mac reachable (or off).
+const ol = { view: null, open: false, busy: false, err: '', note: '', found: null, finding: false, probe: null, addr: '' };
+const secs = (ms) => (ms < 90e3 ? `${Math.max(1, Math.round(ms / 1000))} s` : dur(ms));
+const olProj = (root) => String(root ?? '').split('/').filter(Boolean).pop() ?? '';
+async function olFetch(body, query = '') {
+  ol.busy = !!body; ol.err = ''; if (ol.open) olRender();
+  try {
+    const r = await fetch('/api/offload' + query, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: body ? JSON.stringify(body) : undefined });
+    if (r.status === 403 && !body) { ol.view = null; return olButtons(); }
+    const d = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    if (body) { ol.busy = false; return d; }
+    ol.view = d; if (d.found) ol.found = d.found;
+  } catch (e) { ol.err = e.message; if (body) { ol.busy = false; olRender(); throw e; } }
+  ol.busy = false; olButtons(); if (ol.open) olRender();
+}
+const OL_TEXT = { ok: 'ready', busy: 'building there', failover: 'local failover in use', offline: 'no build Mac reachable: builds run here', off: 'off: builds run here', none: 'not set up' };
+function olButtons() {
+  const v = ol.view, b = $('offload-btn');
+  $('hm-offload').hidden = !v;
+  b.hidden = !v || v.state === 'none';
+  for (const k of Object.keys(OL_TEXT)) b.classList.toggle('ol-' + k, v?.state === k);
+  if (!v) return;
+  const run = v.running?.[0];
+  b.title = `Build Macs: ${OL_TEXT[v.state] ?? v.state}${run ? ` · now: ${run.mode === 'remote' ? `on ${run.host}` : 'here'} ${run.cmd}` : ''}`;
+}
+// one meter of a build Mac: a bar (green, amber from 70 %, red from 90 % or as told) and its words
+const olBar = (pct, words, level) => { const p = Math.max(0, Math.min(100, Math.round(pct))); const l = level ?? (p >= 90 ? 'bad' : p >= 70 ? 'warn' : ''); return `<span class="ol-bar ${l}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><i style="width:${p}%"></i></span><span>${words}</span>`; };
+const OL_PRESSURE = { 1: 'pressure normal', 2: 'pressure high', 4: 'pressure critical' };
+function olUsage(i) { // the resources of a build Mac now (its setup script v2 and newer)
+  if (i.cpuPct == null) return `<div class="ol-sub">${i.cpus} CPUs · ${i.memGB} GB · load ${esc(i.load)} · ${i.freeGB} GB free (update the build Mac: run its setup again for the details)</div>`;
+  const memPct = (i.memUsedGB / i.memGB) * 100, diskUsed = i.diskGB - i.freeGB;
+  const up = i.bootT ? dur(Date.now() - i.bootT * 1000) : null;
+  return `<div class="ol-sub">${[i.model && esc(i.model.replace(/^Apple /, '')), i.os && `macOS ${esc(i.os)}`, up && `up ${up}`, i.battery != null ? (i.ac ? `on power (battery ${i.battery} %)` : `<b>on battery ${i.battery} %</b>`) : null].filter(Boolean).join(' · ')}</div>
+    <div class="ol-meters">
+      <span class="ol-k">CPU</span>${olBar(i.cpuPct, `${i.cpuPct} % · load ${esc(i.load)} on ${i.cpus} cores`)}
+      <span class="ol-k">Memory</span>${olBar(memPct, `${i.memUsedGB} of ${i.memGB} GB${i.swapGB > 0.05 ? ` · swap ${i.swapGB} GB` : ''} · ${OL_PRESSURE[i.pressure] ?? 'pressure ?'}`, i.pressure >= 4 ? 'bad' : i.pressure >= 2 ? 'warn' : undefined)}
+      <span class="ol-k">Disk</span>${olBar((diskUsed / Math.max(1, i.diskGB)) * 100, `${i.freeGB} GB free of ${i.diskGB} GB`, i.freeGB < 15 ? 'bad' : i.freeGB < 40 ? 'warn' : undefined)}
+      <span class="ol-k">Podman</span><span class="ol-wide">${esc(i.podman)}${i.podman === 'running' ? ` · ${i.containers} container${i.containers === 1 ? '' : 's'} · VM ${i.vmCpus} CPUs, ${Math.round(i.vmMemMB / 1024)} GB (${i.vmUsedGB} GB in use)` : i.vmMemMB ? ` · VM ${i.vmCpus} CPUs, ${Math.round(i.vmMemMB / 1024)} GB (started by the next build)` : ''}</span>
+      <span class="ol-k">Builds</span><span class="ol-wide">${i.running} of ${i.slots} running · JDK ${esc((i.java ?? []).join(', ') || '—')}</span>
+    </div>`;
+}
+function olHost(h) {
+  const x = h.health, i = x?.info;
+  const dot = !x ? 'idle' : x.ok ? (i.running ? 'on' : 'ok') : 'off';
+  const body = x?.ok ? olUsage(i) : `<div class="ol-sub">${x ? `not reachable${x.lastOk ? ` (last seen ${hhmm(x.lastOk)})` : ''}: ${esc(x.err ?? '')}` : 'not checked yet'}</div>`;
+  return `<li><div class="ol-l1"><span><span class="dot ${dot}"></span><b>${esc(h.name)}</b> <span class="ol-sub">${esc(h.user)}@${esc(h.address)}${x?.ok ? ` · ${x.ms} ms · ${hhmm(x.t)}` : ''}</span></span><button class="link" type="button" data-ol-remove="${esc(h.name)}" title="This Mac no longer sends builds there (the build Mac keeps its setup; there: offload-remote.sh uninstall)">Remove</button></div>${body}</li>`;
+}
+function olJob(j, now) {
+  const where = j.mode === 'remote' ? `🖥&nbsp;${esc(j.host)}` : j.mode === 'failover' ? '⚠&nbsp;here' : 'here';
+  const res = now ? `since ${hhmm(j.t0)}` : `${j.stopped ? 'stopped' : j.lost ? 'lost' : j.code === 0 ? '✓' : `✗ ${j.code}`} · ${secs((j.t1 ?? Date.now()) - j.t0)}`;
+  return `<li title="${esc(j.reason ? `failover: ${j.reason}` : j.cmd)}"><span>${now ? '' : `<span class="ol-sub">${hhmm(j.t0)}</span> `}${where}</span><span class="ol-cmd"><span class="ol-sub">${esc(olProj(j.root))}</span> <code>${esc(j.cmd)}</code>${j.reason ? `<br><span class="ol-sub">${esc(j.reason)}</span>` : ''}</span><span class="ol-sub">${res}</span></li>`;
+}
+function olRender() {
+  const v = ol.view, pop = $('offload-pop');
+  pop.hidden = !ol.open; if (!ol.open) return;
+  const hosts = v?.hosts ?? [], known = new Set(hosts.map((h) => h.address.toLowerCase()));
+  const recent = (v?.recent ?? []).filter((j) => j.mode !== 'local').slice(0, 8);
+  const st = v?.state ?? 'none';
+  const pr = ol.probe;
+  pop.innerHTML = `<div class="bg-head"><b>⇄ Build Macs</b><button class="link" type="button" data-ol-close>Close ✕</button></div>
+    <div class="aw-state"><span class="dot ${st === 'ok' ? 'ok' : st === 'busy' ? 'on' : st === 'failover' ? 'warn' : 'idle'}"></span>${esc(OL_TEXT[st] ?? st)}${v?.checking ? ' <span class="ag-spin"></span>' : ''}</div>
+    <label class="aw-opt ${hosts.length ? '' : 'off'}"><input type="checkbox" data-ol-on ${v?.on ? 'checked' : ''} ${hosts.length && !ol.busy ? '' : 'disabled'}> builds and tests of every project run on a build Mac while one answers</label>
+    ${v && v.on !== v.hook ? `<div class="ag-note warn">The hook in ~/.claude/settings.json is ${v.hook ? 'there' : 'missing'}: switch it off and on again.</div>` : ''}
+    <div class="aw-h">Build Macs</div>
+    ${hosts.length ? `<ul class="ol-list">${hosts.map(olHost).join('')}</ul>` : '<div class="ag-note">None yet: set one up below, then add it here.</div>'}
+    ${v?.running?.length ? `<div class="aw-h">Now</div><ul class="ol-list ol-jobs">${v.running.map((j) => olJob(j, true)).join('')}</ul>` : ''}
+    ${recent.length ? `<div class="aw-h">Recent</div><ul class="ol-list ol-jobs">${recent.map((j) => olJob(j, false)).join('')}</ul>` : ''}
+    <div class="aw-h">In the LAN${v?.lan ? ` · ${esc(v.lan)}` : ''}</div>
+    ${ol.finding ? '<div class="aw-state"><span class="ag-spin"></span>Looking for Macs (Bonjour)…</div>'
+      : ol.found ? (ol.found.length ? `<ul class="ol-list">${ol.found.map((f) => `<li><div class="ol-l1"><span><span class="dot ${f.kind === 'build' ? '' : 'idle'}"></span><b>${esc(f.name)}</b> <span class="ol-sub">${esc(f.host)}</span></span>${known.has(f.host.toLowerCase()) ? '<span class="ol-sub">✓ added</span>' : f.kind === 'mac' ? '' : `<button class="link" type="button" data-ol-probe="${esc(f.host)}" data-user="${esc(f.user ?? '')}">${f.kind === 'build' ? 'Add' : 'Check'}</button>`}</div><div class="ol-sub">${f.kind === 'build' ? `build Mac${f.user ? ` · account ${esc(f.user)}` : ''}` : f.kind === 'ssh' ? 'Remote Login is on; not set up as a build Mac' : `${f.rpMd ? esc(f.rpMd) + ' · ' : ''}Remote Login is off; not set up as a build Mac`}</div></li>`).join('')}</ul>` : '<div class="ag-note">No other Mac answered.</div>')
+      : ''}
+    <div class="ag-row"><button class="btn" type="button" data-ol-find ${ol.finding ? 'disabled' : ''}>${ol.found ? 'Look again' : 'Look for Macs in the LAN'}</button></div>
+    ${pr ? `<div class="ol-fp"><div>Host key of <b>${esc(pr.address)}</b>:<br><code>${esc(pr.fingerprint)}</code></div>
+      <div class="ag-note">Trust it only if it is the fingerprint the setup script printed at its end on that Mac.</div>
+      <label class="ol-addrow">Account there <input type="text" data-ol-user value="${esc(pr.user ?? '')}" autocomplete="off" spellcheck="false"></label>
+      <div class="ag-row"><button class="btn primary" type="button" data-ol-add ${ol.busy ? 'disabled' : ''}>Trust and add</button><button class="link" type="button" data-ol-cancel>Cancel</button></div></div>`
+    : `<div class="ol-addrow"><input type="text" data-ol-addr placeholder="other-mac.local or 192.168.…" value="${esc(ol.addr)}" autocomplete="off" spellcheck="false" aria-label="Host name or address"><button class="btn" type="button" data-ol-probe-input ${ol.busy ? 'disabled' : ''}>Add…</button></div>`}
+    <div class="aw-h">New build Mac</div>
+    <div class="ag-row"><button class="btn" type="button" data-ol-script ${ol.busy ? 'disabled' : ''}>Create the setup bundle…</button></div>
+    <p class="ag-note">Creates <code>openspec-build-mac</code> (folder and zip) in Downloads: the setup script with this Mac's key, LAN, JDKs and images, and a README with the steps. Take it to the other Mac and run <code>bash offload-setup.command</code> in Terminal there: it checks the Mac, installs what is missing (Homebrew, JDK, Podman), allows only this Mac's key from the LAN, and checks again.</p>
+    ${ol.note ? `<div class="ag-note">${ol.note}</div>` : ''}${ol.err ? `<div class="ag-note warn">✕ ${esc(ol.err)}</div>` : ''}`;
+}
+async function olAct(body, done) { try { const r = await olFetch(body); ol.note = done ? done(r) : ''; } catch { /* ol.err shown */ } await olFetch(undefined, '?fresh'); }
+$('offload-btn').addEventListener('click', (e) => { e.stopPropagation(); ol.open = !ol.open; $('offload-btn').setAttribute('aria-expanded', String(ol.open)); olRender(); if (ol.open) olFetch(undefined, '?fresh'); });
+$('offload-menu-btn').addEventListener('click', (e) => { e.stopPropagation(); hdrMenu(false); ol.open = true; olRender(); olFetch(undefined, '?fresh'); });
+document.addEventListener('click', async (e) => {
+  const t = e.target;
+  if (!ol.open) return;
+  if (!t.closest?.('#offload-pop')) { if (!t.closest?.('#offload-btn') && !t.closest?.('#offload-menu-btn')) { ol.open = false; olRender(); } return; }
+  if (t.closest('[data-ol-close]')) { ol.open = false; return olRender(); }
+  if (t.closest('[data-ol-find]')) { ol.finding = true; olRender(); await olFetch(undefined, '?discover'); ol.finding = false; return olRender(); }
+  const pb = t.closest('[data-ol-probe]') || (t.closest('[data-ol-probe-input]') && { dataset: { olProbe: ol.addr.trim(), user: '' } });
+  if (pb) {
+    if (!pb.dataset.olProbe) return;
+    try { const r = await olFetch({ action: 'probe', address: pb.dataset.olProbe }); ol.probe = { ...r, user: pb.dataset.user || ol.view?.hosts?.[0]?.user || '' }; } catch { /* shown */ }
+    return olRender();
+  }
+  if (t.closest('[data-ol-cancel]')) { ol.probe = null; return olRender(); }
+  if (t.closest('[data-ol-add]')) {
+    const pr = ol.probe, user = pop$('[data-ol-user]')?.value.trim();
+    return olAct({ action: 'add', address: pr.address, port: pr.port, fingerprint: pr.fingerprint, user: user || undefined }, (r) => { ol.probe = null; ol.addr = ''; return r.ping?.ok ? `✓ ${esc(r.host.name)} added${ol.view?.on ? '' : ' — switch offloading on above'}` : `${esc(r.host.name)} added, but it does not answer yet: ${esc(r.ping?.err ?? '')}`; });
+  }
+  const rm = t.closest('[data-ol-remove]');
+  if (rm && confirm(`Remove ${rm.dataset.olRemove}? Builds no longer go there (its setup stays on that Mac).`)) return olAct({ action: 'remove', name: rm.dataset.olRemove });
+  if (t.closest('[data-ol-script]')) return olAct({ action: 'bundle' }, (r) => `✓ ${esc((r.zip ?? r.dir).replace(/^\/Users\/[^/]+/, '~'))} (shown in the Finder) · LAN ${esc(r.lan || '?')} · ${esc(r.jdks)} · key ${esc(r.fingerprint)}`);
+});
+const pop$ = (sel) => $('offload-pop').querySelector(sel);
+document.addEventListener('change', (e) => {
+  if (!e.target.closest?.('#offload-pop')) return;
+  if (e.target.matches('[data-ol-on]')) olAct({ action: e.target.checked ? 'on' : 'off' }, (r) => (r.on ? '✓ On: sessions started from now on send their builds to a build Mac (a running session: after its restart).' : 'Off: builds run here again (sessions started from now on).'));
+});
+document.addEventListener('input', (e) => { if (e.target.matches?.('[data-ol-addr]')) ol.addr = e.target.value; if (e.target.matches?.('[data-ol-user]') && ol.probe) ol.probe.user = e.target.value; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches?.('[data-ol-addr]')) pop$('[data-ol-probe-input]')?.click(); });
+// open: the build Macs asked every 10 s (their usage); closed: every 30 s what the server knows (it asks them every minute)
+setTimeout(() => { if (AGENT_TOKEN && !REMOTE) { olFetch(); let n = 0; setInterval(() => { n++; if (ol.busy || (ol.open && $('offload-pop').contains(document.activeElement))) return; if (ol.open && ol.view?.hosts?.length) olFetch(undefined, '?fresh'); else if (n % 3 === 0) olFetch(); }, 10e3); } }, 0); // not while typing in it
 $('usage-menu-btn').addEventListener('click', () => { hdrMenu(false); openUsage(false); });
 $('usage').addEventListener('click', (e) => {
   if (e.target === $('usage') || e.target.closest('[data-us-close]')) return $('usage').close();
@@ -4532,13 +4782,53 @@ function askDoneHtml(e, res, byMessage) {
   return `<div class="ask-card done"><div class="ask-h">❓ Claude asked</div>${e.questions.map((q) => `<div class="ask-q">${esc(q.question)}</div>`).join('')}<div class="ask-ans">${res.kind === 'error' ? '<span class="muted">' : '→ '}${esc(said.slice(0, 400))}${res.kind === 'error' ? '</span>' : ''}</div></div>`;
 }
 const askReady = (q) => { const a = askOf(q.id); return (a.text.trim() || a.picks.size) && (q.tabs.length < 2 || a.rest.trim()); };
+// a question card with all its questions (from the transcript; the terminal shows one at a time): each with its
+// options and a field for an own answer; sent together, answered in the terminal one after the other
+const askAllOf = (q) => { const a = askOf(q.id); if (!a.per || a.per.length !== q.all.length) a.per = q.all.map(() => ({ picks: new Set(), text: '' })); return a.per; };
+const askAllReady = (q) => askAllOf(q).every((p) => p.text.trim() || p.picks.size);
+const REC_RE = /\(recommended\)/i;
+function askAllHtml(q, canAnswer) {
+  const st = askState.get(q.id) ?? {}, per = askAllOf(q), off = !canAnswer || st.sent || st.busy;
+  const shown = (x) => x.replace(/\s+/g, ' ').trim().slice(0, 40);
+  const anyRec = q.all.some((x) => x.options.some((o) => REC_RE.test(o.label)));
+  return `<div class="ask-card" data-ask="${esc(q.id)}"><div class="ask-h">❓ Claude asks you${q.all.length > 1 ? ` (${q.all.length} questions)` : ''}</div>
+    ${q.all.map((x, i) => `<div class="ask-block ${shown(x.question) === shown(q.question) ? 'ask-now' : ''}">${x.header ? `<span class="ask-tag">${esc(x.header)}</span>` : ''}<div class="ask-q">${q.all.length > 1 ? `${i + 1}. ` : ''}${esc(x.question)}${x.multi ? ' <span class="muted">(several possible)</span>' : ''}</div>
+      <div class="ask-opts">${x.options.map((o, k) => { const rec = REC_RE.test(o.label); return `<button type="button" class="ask-opt ${rec ? 'rec' : ''}" data-ask-qopt="${i}:${k}" aria-pressed="${per[i].picks.has(k)}" ${off ? 'disabled' : ''}><b>${k + 1}. ${esc(o.label.replace(/\s*\(recommended\)/i, ''))}${rec ? ' <i class="ask-rec">recommended</i>' : ''}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</button>`; }).join('')}</div>
+      <input class="ask-text" data-ask-qtext="${i}" value="${esc(per[i].text)}" placeholder="…or your own answer" ${off ? 'disabled' : ''}></div>`).join('')}
+    ${canAnswer ? `<div class="ag-row">${anyRec ? `<button class="btn" type="button" data-ask-allrec ${off ? 'disabled' : ''} title="Its recommended option where it has one; the other questions you answer yourself">👍 Recommended</button>` : ''}<button class="btn primary" type="button" data-ask-allsend ${askAllReady(q) && !off ? '' : 'disabled'}>${st.busy ? '<span class="ag-spin"></span>Answering…' : st.sent ? '✓ Sent' : q.all.length > 1 ? 'Send answers' : 'Send answer'}</button>${st.err ? `<span class="ag-note warn">✕ ${esc(st.err)}</span>` : `<span class="ag-note">${q.all.length > 1 ? 'answered in its terminal one after the other, as if you picked them there' : 'goes to its terminal as if you answered it there'}</span>`}</div>`
+      : '<div class="ag-note">Answer it in its terminal, or <b>✎ Write to it</b> to answer here.</div>'}</div>`;
+}
+document.addEventListener('click', async (e) => {
+  const opt = e.target.closest?.('[data-ask-qopt]'), send = e.target.closest?.('[data-ask-allsend]'), recb = e.target.closest?.('[data-ask-allrec]');
+  if (!opt && !send && !recb) return;
+  const q = termLog.get(ag.term)?.ask, id = e.target.closest('[data-ask]')?.dataset.ask;
+  if (!q?.all || q.id !== id) return;
+  const per = askAllOf(q);
+  if (opt) { const [i, k] = opt.dataset.askQopt.split(':').map(Number), p = per[i]; if (q.all[i].multi) { if (p.picks.has(k)) p.picks.delete(k); else p.picks.add(k); } else p.picks = new Set([k]); p.text = ''; return renderAgentLive(); }
+  if (recb) { q.all.forEach((x, i) => { const r = x.options.map((o, k) => (REC_RE.test(o.label) ? k : -1)).filter((k) => k >= 0); if (r.length) { per[i].picks = new Set(x.multi ? r : [r[0]]); per[i].text = ''; } }); if (!askAllReady(q)) return renderAgentLive(); } // the rest: still to answer
+  const answers = per.map((p, i) => (p.text.trim() ? { text: p.text.trim() } : q.all[i].multi ? { choices: [...p.picks] } : { choice: [...p.picks][0] }));
+  askState.set(id, { busy: true }); renderAgentLive();
+  try { await agentPost('answer', { session: ag.term, id, answer: { answers } }); askState.set(id, { sent: true }); const L = termLog.get(ag.term); if (L) { L.sentAt = Date.now(); L.waitStart = L.sentAt; } }
+  catch (err) { askState.set(id, { err: err.message }); ag.note = '✕ ' + err.message; }
+  ag.stick = true; renderAgentLive(); termPoll(true);
+});
+document.addEventListener('input', (e) => {
+  const t = e.target.closest?.('[data-ask-qtext]'); if (!t) return;
+  const q = termLog.get(ag.term)?.ask, card = t.closest('[data-ask]');
+  if (!q?.all || q.id !== card?.dataset.ask) return;
+  const p = askAllOf(q)[Number(t.dataset.askQtext)]; p.text = t.value;
+  if (p.text) { p.picks.clear(); for (const b of card.querySelectorAll(`[data-ask-qopt^="${t.dataset.askQtext}:"]`)) b.setAttribute('aria-pressed', 'false'); }
+  const btn = card.querySelector('[data-ask-allsend]'); if (btn) btn.disabled = !askAllReady(q);
+});
 function askCardHtml(q, canAnswer) {
+  if (q.all?.length && q.kind !== 'permission') return askAllHtml(q, canAnswer);
   const st = askState.get(q.id) ?? {}, a = askOf(q.id), off = !canAnswer || st.sent || st.busy;
   const perm = q.kind === 'permission'; // a permission prompt (a command, an edit, …), maybe of a sub-agent: what it wants to do, then its options
   return `<div class="ask-card" data-ask="${esc(q.id)}"><div class="ask-h">${perm ? `🔐 It asks for permission${q.title ? `: ${esc(q.title)}` : ''}` : `❓ Claude asks you${q.tabs.length > 1 ? ` (${q.tabs.length} questions)` : ''}`}</div>
     <div class="ask-block">${perm && q.detail ? `<pre class="ask-detail">${esc(q.detail)}</pre>` : ''}${q.tabs[0] ? `<span class="ask-tag">${esc(q.tabs[0])}</span>` : ''}<div class="ask-q">${esc(q.question)}${q.multi ? ' <span class="muted">(several possible)</span>' : ''}</div>
       <div class="ask-opts">${q.options.map((o, k) => { const rec = /\(recommended\)/i.test(o.label); return `<button type="button" class="ask-opt ${rec ? 'rec' : ''}" data-ask-opt="${k}" aria-pressed="${a.picks.has(k)}" ${off ? 'disabled' : ''}><b>${k + 1}. ${esc(o.label.replace(/\s*\(recommended\)/i, ''))}${rec ? ' <i class="ask-rec">recommended</i>' : ''}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</button>`; }).join('')}</div>
       ${!perm || q.chat ? `<input class="ask-text" data-ask-text value="${esc(a.text)}" placeholder="${perm ? '…or decline and tell it what to do instead' : '…or your own answer'}" ${off ? 'disabled' : ''}>` : ''}</div>
+    ${q.tabs.length > 1 && q.hookOld ? `<div class="ag-note warn">Only the question its terminal shows can be read here: every question of a card needs the dashboard's hook in this project (it is not set up, or older). It takes effect for sessions started afterwards. <button class="link" type="button" data-ag-hook>Set up the hook</button></div>` : ''}
     ${q.tabs.length > 1 ? `<div class="ask-block"><div class="ask-q">${esc(q.tabs.slice(1).join(', '))} <span class="muted">· the terminal shows one question at a time; your answers to the others go along as text</span></div><input class="ask-text" data-ask-rest value="${esc(a.rest)}" placeholder="Your answers to ${esc(q.tabs.slice(1).join(', '))}" ${off ? 'disabled' : ''}></div>` : ''}
     ${canAnswer ? `<div class="ag-row">${q.options.some((o) => /\(recommended\)/i.test(o.label)) || q.tabs.length > 1 ? `<button class="btn" type="button" data-ask-rec ${off ? 'disabled' : ''} title="${q.tabs.length > 1 ? 'Take its recommended option for every question' : q.multi ? 'Take all the options it recommends' : 'Take the option it recommends'}">👍 Recommended</button>` : ''}<button class="btn primary" type="button" data-ask-send ${askReady(q) && !off ? '' : 'disabled'}>${st.busy ? '<span class="ag-spin"></span>Answering…' : st.sent ? '✓ Sent' : 'Send answer'}</button>${st.err ? `<span class="ag-note warn">✕ ${esc(st.err)}</span>` : '<span class="ag-note">goes to its terminal as if you answered it there</span>'}</div>`
       : '<div class="ag-note">Answer it in its terminal, or <b>✎ Write to it</b> to answer here.</div>'}</div>`;
@@ -4562,7 +4852,7 @@ document.addEventListener('click', async (e) => {
   const answer = recb ? { recommended: true } : a.text.trim() ? { text: a.text.trim() } : q.multi ? { choices: [...a.picks] } : { choice: [...a.picks][0] };
   askState.set(id, { busy: true }); renderAgentLive();
   try { await agentPost('answer', { session: ag.term, id, answer, rest: a.rest }); askState.set(id, { sent: true }); const L = termLog.get(ag.term); if (L) { L.sentAt = Date.now(); L.waitStart = L.sentAt; } }
-  catch (err) { askState.set(id, { err: err.message }); }
+  catch (err) { askState.set(id, { err: err.message }); ag.note = '✕ ' + err.message; } // also in the panel's note: the card goes away once the question has closed
   ag.stick = true; renderAgentLive(); termPoll(true);
 });
 document.addEventListener('input', (e) => {
@@ -5069,6 +5359,13 @@ const QUICK = [
   ...QUICK_GIT,
 ];
 const quick = { open: false };
+// own texts for the emoji shortcuts (Settings › Emoji texts, kept in the dashboard's settings file for every browser):
+// emoji -> text; the server puts them into the page. A missing one keeps its default
+const TEXT_DEFAULTS = new Map([...REACTIONS, ...REQUESTS, ...QUICK.filter(Boolean)].map((q) => [q[0], q[1]]));
+function applyTexts(map) {
+  for (const q of [...REACTIONS, ...REQUESTS, ...QUICK.filter(Boolean)]) q[1] = (typeof map?.[q[0]] === 'string' && map[q[0]].trim()) ? map[q[0]].trim() : TEXT_DEFAULTS.get(q[0]);
+}
+try { applyTexts(JSON.parse(document.querySelector('meta[name="osd-texts"]')?.content || '{}')); } catch { /* the defaults */ }
 // the app an answer started (▶️ asks for a last line "App: <URL or command>"; without it, the first local URL of the
 // answer to ▶️): a button to open it. On a phone or tablet, localhost means this computer's address
 const APP_RE = /^[ \t>*_]*App:[ \t*_`]*([^\n]+)/m, LOCAL_URL = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?[^\s)*`'"<>]*/;
@@ -5124,7 +5421,7 @@ function reactionsIn(jobs) {
   }
   return m;
 }
-const quickOf = (text) => QUICK.find((q) => q && String(text).trim() === `${q[0]} ${q[1]}`);
+const quickOf = (text) => QUICK.find((q) => q && [q[1], TEXT_DEFAULTS.get(q[0])].some((x) => String(text).trim() === `${q[0]} ${x}`)); // also sent before its text was changed
 function userMsgHtml(l) {
   const qk = quickOf(l.text); // a quick message (⋯ under the input box): short, the whole text as its tooltip
   if (qk) return `<div class="msg me rx-sent" title="${esc(l.text)}"><span>${qkIcon(qk)} ${esc(qk[2])}</span><span class="meta">${hhmm(l.t)}</span></div>`;
@@ -6015,7 +6312,7 @@ document.addEventListener('click', (e) => {
 // Which model rephrases drafts (a container, a local OpenAI-compatible server such as Ollama or LM Studio, Apple's
 // on-device model on macOS 26, or none) and which image transcribes speech. Saved by the server; applies at once.
 const st = { view: null, busy: false, note: '', test: null, tab: 'models', pm: null, pmNote: '', pmTimer: null, pmAll: false };
-const setTabs = () => `<div class="set-tabs" role="tablist"><button type="button" class="tab" role="tab" data-set-tab="models" aria-selected="${st.tab === 'models'}">Local models</button><button type="button" class="tab" role="tab" data-set-tab="podman" aria-selected="${st.tab === 'podman'}">Podman</button><button type="button" class="tab" role="tab" data-set-tab="write" aria-selected="${st.tab === 'write'}">Write mode</button><button type="button" class="tab" role="tab" data-set-tab="general" aria-selected="${st.tab === 'general'}">General</button><button type="button" class="tab" role="tab" data-set-tab="lan" aria-selected="${st.tab === 'lan'}">Phone &amp; tablet</button></div>`;
+const setTabs = () => `<div class="set-tabs" role="tablist"><button type="button" class="tab" role="tab" data-set-tab="models" aria-selected="${st.tab === 'models'}">Local models</button><button type="button" class="tab" role="tab" data-set-tab="podman" aria-selected="${st.tab === 'podman'}">Podman</button><button type="button" class="tab" role="tab" data-set-tab="write" aria-selected="${st.tab === 'write'}">Write mode</button><button type="button" class="tab" role="tab" data-set-tab="texts" aria-selected="${st.tab === 'texts'}">Emoji texts</button><button type="button" class="tab" role="tab" data-set-tab="general" aria-selected="${st.tab === 'general'}">General</button><button type="button" class="tab" role="tab" data-set-tab="lan" aria-selected="${st.tab === 'lan'}">Phone &amp; tablet</button></div>`;
 // settings › General: the file manager for the folder button in the header (kept in the dashboard's settings file)
 async function renderGeneralSettings() {
   if (!st.view) { try { st.view = await settingsFetch('GET'); } catch (e) { st.note = '✕ ' + e.message; } }
@@ -6029,6 +6326,32 @@ async function renderGeneralSettings() {
     <p class="ag-note">Optional, for the ☕ popover: an app that keeps the screen from locking (e.g. by nudging the pointer), as the path of a macOS <code>.app</code> or a command. It has to take <code>-n &lt;duration&gt;</code> (e.g. <code>-n 90m</code>) to start in the background, <code>--status</code> (saying "… until HH:MM" while it runs) and <code>--stop</code>.</p>
     <div class="ag-row set-actions"><button class="btn primary" type="button" data-set-fm-save>Save</button><span class="ag-note" id="set-fm-note">${esc(st.fmNote ?? '')}</span></div></div>`;
 }
+// ---- settings › Emoji texts: what the emoji shortcuts send (reactions and requests on an answer, the quick messages
+// under the input box), for every browser of this dashboard. Empty: the default again
+function renderTextSettings() {
+  const row = (q, label) => { const def = TEXT_DEFAULTS.get(q[0]), own = q[1] !== def; return `<div class="tx-row"><span class="tx-ic" aria-hidden="true">${q[3] ? qkIcon(q) : q[0]}</span>
+    <label class="tx-body"><span class="tx-lbl">${esc(label)}${own ? ' <span class="tx-own">changed</span>' : ''}</span><textarea data-tx="${esc(q[0])}" rows="2" placeholder="${esc(def)}" spellcheck="true">${esc(q[1])}</textarea></label>
+    <button class="link tx-reset" type="button" data-tx-reset="${esc(q[0])}" ${own ? '' : 'hidden'} title="${esc('Back to: ' + def)}">↺ Default</button></div>`; };
+  const REACT_LBL = { '👍': 'Agree', '✅': 'Go ahead', '🌿': 'Go ahead on a new branch', '🙏': 'Thanks', '🎉': 'Exactly right', '💡': 'Keep the idea' };
+  $('settings').innerHTML = `<div class="set-head"><h2 id="set-title">Settings</h2><button class="link" type="button" data-set-close>Close ✕</button></div>${setTabs()}
+    <div class="set-tx">
+      <p class="ag-note">What a click on an emoji sends, for every browser of this dashboard. A reaction or request on an answer goes out as <code>[Reaction 👍 to your message: "…"] &lt;text&gt;</code>, a quick message as <code>👀 &lt;text&gt;</code>. Empty: the default again.</p>
+      <h3>Reactions on an answer</h3>${REACTIONS.map((q) => row(q, REACT_LBL[q[0]] ?? '')).join('')}
+      <h3>Requests on an answer</h3>${REQUESTS.map((q) => row(q, q[2])).join('')}
+      <h3>Quick messages (⋯ under the input box)</h3>${QUICK.filter(Boolean).map((q) => row(q, q[2] + (['▶️', '🔃'].includes(q[0]) ? ' · keep the last line "App: <URL or command>": the button to open the app comes from it' : ''))).join('')}
+      <div class="ag-row set-actions"><button class="btn primary" type="button" data-tx-save>Save</button><span class="ag-note">${esc(st.txNote ?? '')}</span></div>
+    </div>`;
+}
+$('settings').addEventListener('click', async (e) => {
+  const reset = e.target.closest('[data-tx-reset]');
+  if (reset) { const ta = $('settings').querySelector(`[data-tx="${CSS.escape(reset.dataset.txReset)}"]`); if (ta) ta.value = TEXT_DEFAULTS.get(reset.dataset.txReset) ?? ''; reset.hidden = true; return; }
+  if (!e.target.closest('[data-tx-save]')) return;
+  const texts = {};
+  for (const ta of $('settings').querySelectorAll('[data-tx]')) { const v = ta.value.trim(); if (v && v !== TEXT_DEFAULTS.get(ta.dataset.tx)) texts[ta.dataset.tx] = v; } // only what differs from the default
+  try { const v = await settingsFetch('POST', { texts }); st.view = v; applyTexts(v.settings.texts); st.txNote = '✓ Saved: used from now on (other open tabs after a reload)'; }
+  catch (err) { st.txNote = '✕ ' + err.message; }
+  renderTextSettings(); quick.open && renderAgentLive();
+});
 // ---- settings › Phone and tablet: the dashboard in the local network, for paired devices (QR code with a secret key)
 // A QR code as SVG (byte mode, error correction M, versions 1-10: up to 213 bytes), after Project Nayuki's encoder
 function qrSvg(text, scale = 6) {
@@ -6217,6 +6540,7 @@ async function openSettings(fresh) {
   const dlg = $('settings');
   if (!dlg.open) dlg.showModal();
   if (st.tab === 'podman') return openPodman();
+  if (st.tab === 'texts') return renderTextSettings();
   if (st.tab === 'write') return renderWriteSettings();
   if (st.tab === 'general') return renderGeneralSettings();
   if (st.tab === 'lan') return renderLanSettings();
@@ -6244,6 +6568,7 @@ function renderSettings() {
   const v = st.view;
   const dlg = $('settings');
   if (st.tab === 'podman') return renderPodman();
+  if (st.tab === 'texts') return renderTextSettings();
   if (st.tab === 'write') return renderWriteSettings();
   if (st.tab === 'general') return renderGeneralSettings();
   if (st.tab === 'lan') return renderLanSettings();
@@ -6387,7 +6712,7 @@ $('settings').addEventListener('click', async (e) => {
   const t = e.target;
   if (t === $('settings') || t.closest('[data-set-close]')) return $('settings').close();
   const tab = t.closest('[data-set-tab]');
-  if (tab) { clearTimeout(st.pmTimer); st.tab = tab.dataset.setTab; return st.tab === 'podman' ? openPodman() : st.tab === 'write' ? renderWriteSettings() : st.tab === 'general' ? renderGeneralSettings() : st.tab === 'lan' ? renderLanSettings() : st.view ? renderSettings() : openSettings(false); }
+  if (tab) { clearTimeout(st.pmTimer); st.tab = tab.dataset.setTab; return st.tab === 'podman' ? openPodman() : st.tab === 'texts' ? renderTextSettings() : st.tab === 'write' ? renderWriteSettings() : st.tab === 'general' ? renderGeneralSettings() : st.tab === 'lan' ? renderLanSettings() : st.view ? renderSettings() : openSettings(false); }
   if (t.closest('[data-set-fm-save]')) {
     try { st.view = await settingsFetch('POST', { files: { open: $('set-fm').value }, terminal: { open: $('set-term').value } }); st.view = await settingsFetch('POST', { awake: { helper: $('set-helper').value } }); st.fmNote = '✓ Saved'; } catch (err) { st.fmNote = '✕ ' + err.message; }
     return renderGeneralSettings();
@@ -6572,6 +6897,287 @@ function ghDetailHtml(d) {
     ${d.diffs.map((x, i) => `<details class="gh-diff" id="gh-d-${i}" ${i < 6 ? 'open' : ''}><summary><span class="p" title="${esc(x.path)}">${esc(x.path)}</span></summary><table class="gh-dt">${x.lines.map(row).join('')}</table>${x.cut ? '<div class="ag-note" style="padding:4px 10px">… the rest of this file’s diff is not shown</div>' : ''}</details>`).join('')}
     ${d.cut ? '<div class="ag-note">The diff is too large; the rest is not shown.</div>' : ''}`;
 }
+// ---- the milestone review on staging (review.mjs): everything staging has that main has not, as one diff (default)
+// or commit by commit; comments on files and lines; approve (the dashboard merges into main, then shows the history)
+// or request changes with a reason (the comments go with it; a session plans the rework milestone from them)
+const rv = { open: false, branch: null, v: null, mode: 'all', commit: null, cfiles: null, file: null, data: null, layout: 'split', fold: true, unfold: new Set(), edit: null, note: '', busy: false, stale: false, seq: 0, result: null };
+try { rv.layout = localStorage.getItem('osd-rv-layout') === 'unified' ? 'unified' : 'split'; rv.fold = localStorage.getItem('osd-rv-fold') !== '0'; } catch {}
+const rvBy = () => { try { return localStorage.getItem('osd-rv-by') ?? ''; } catch { return ''; } };
+const RV_ST = { A: 'added', D: 'deleted', M: 'modified', R: 'renamed', C: 'copied', T: 'type changed' };
+async function rvPost(what, body) {
+  const r = await fetch(withProject(`/api/review/${what}`), { method: 'POST', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+  return j;
+}
+async function rvOpen(branch) {
+  if (gh.open) ghClose();
+  Object.assign(rv, { open: true, reason: rv.branch === (branch ?? rv.branch) ? rv.reason : '', branch: branch ?? rv.branch, mode: 'all', commit: null, cfiles: null, file: null, data: null, edit: null, note: '', stale: false, result: null });
+  $('review').hidden = false; document.body.classList.add('rv-on');
+  $('review').innerHTML = '<div class="rv-empty">Loading the review…</div>';
+  await rvLoad();
+}
+function rvClose() { if (!rv.open) return; rv.open = false; $('review').hidden = true; $('review').innerHTML = ''; document.body.classList.remove('rv-on'); }
+async function rvLoad() {
+  const seq = ++rv.seq;
+  try {
+    const r = await fetch(withProject(`/api/review${rv.branch ? `?branch=${encodeURIComponent(rv.branch)}` : ''}`));
+    const v = await r.json();
+    if (seq !== rv.seq || !rv.open) return;
+    if (!r.ok) throw new Error(v.error ?? `HTTP ${r.status}`);
+    rv.v = v; rv.branch = v.branch; rv.stale = false;
+    rvRender();
+    const f = rvFiles()[0];
+    if (f) rvPick(f.path); else rvMain();
+  } catch (e) { if (seq === rv.seq) $('review').innerHTML = `<div class="rv-empty">✕ ${esc(e.message)} <button class="link" type="button" data-rv-close>Close</button></div>`; }
+}
+const rvFiles = () => (rv.mode === 'all' ? rv.v?.files ?? [] : rv.cfiles ?? []);
+const rvCtx = () => (rv.mode === 'all' ? { base: rv.v.base, head: rv.v.head, commit: null } : (() => { const c = rv.v.commits.find((x) => x.h === rv.commit); return c ? { base: c.p[0], head: c.h, commit: c.h } : null; })());
+const rvComments = () => rv.v?.comments ?? [];
+const rvHere = (path) => rvComments().filter((c) => c.path === path && (c.commit ?? null) === (rvCtx()?.commit ?? null));
+async function rvPickCommit(h) {
+  rv.commit = h; rv.cfiles = null; rv.file = null; rv.data = null; rv.edit = null; rvRender(); rvMain();
+  const d = await fetch(withProject(`/api/git/commit?h=${encodeURIComponent(h)}`)).then((x) => x.json()).catch(() => null);
+  if (!rv.open || rv.commit !== h) return;
+  rv.cfiles = d?.files ?? [];
+  rvRender();
+  if (rv.cfiles[0]) rvPick(rv.cfiles[0].path);
+}
+async function rvPick(path) {
+  const f = rvFiles().find((x) => x.path === path), ctx = rvCtx();
+  if (!f || !ctx) return;
+  rv.file = f; rv.data = null; rv.unfold = new Set(); rv.edit = null; rv.chg = -1;
+  rvSide(); rvMain();
+  const seq = ++rv.seq;
+  const q = new URLSearchParams({ base: ctx.base, head: ctx.head, path: f.path, ...(f.from ? { from: f.from } : {}) });
+  const r = await fetch(withProject(`/api/review/file?${q}`)).then((x) => x.json()).catch((e) => ({ error: e.message }));
+  if (seq !== rv.seq || rv.file !== f) return;
+  rv.data = f.st === 'D' && !r.error && !r.rows?.length ? { ...r, deleted: true } : r;
+  rvMain();
+}
+function rvRender() {
+  const v = rv.v; if (!v || !rv.open) return;
+  const ms = v.milestones.map((id) => { const m = ui.state?.milestones?.find((x) => x.id === id); return `<b>${esc(id)}</b>${m ? ` ${esc(m.title)}` : ''}`; }).join(', ');
+  const add = v.files.reduce((a, f) => a + (f.add ?? 0), 0), del = v.files.reduce((a, f) => a + (f.del ?? 0), 0);
+  const seg = (attr, cur, opts) => `<span class="rv-seg">${opts.map(([val, label]) => `<button type="button" ${attr}="${val}" aria-pressed="${cur === val}">${label}</button>`).join('')}</span>`;
+  $('review').innerHTML = `<div class="rv-head"><h2>🔍 Review</h2><span class="rv-what">${ms || `${v.commits.length} commits`} <span class="muted">· ${esc(v.branch)} → ${esc(v.main)}</span></span>
+      ${v.branches.length > 1 ? `<select class="style-select" data-rv-branch aria-label="Staging branch">${v.branches.map((b) => `<option ${b === v.branch ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>` : ''}
+      <span class="rv-stale" id="rv-stale">${rv.stale ? `${esc(v.branch)} has new commits · <button class="link" type="button" data-rv-reload>Reload</button>` : ''}</span>
+      <button class="link" type="button" data-rv-close>Close ✕</button></div>
+    <div class="rv-bar">${seg('data-rv-mode', rv.mode, [['all', 'All changes'], ['steps', `Step by step · ${v.commits.length} commit${v.commits.length === 1 ? '' : 's'}`]])}
+      ${seg('data-rv-layout', rv.layout, [['split', 'Side by side'], ['unified', 'Unified']])}
+      <label class="rv-chk"><input type="checkbox" data-rv-fold ${rv.fold ? 'checked' : ''}> Collapse unchanged</label>
+      <span class="muted">${v.files.length} file${v.files.length === 1 ? '' : 's'} · <span class="gh-add">+${add}</span> <span class="gh-del">−${del}</span> against ${esc(v.main)}</span>
+      <span class="muted rv-keys">n / p change · ] / [ file · Esc close</span></div>
+    <div class="rv-body"><nav class="rv-side" id="rv-side"></nav><section class="rv-main" id="rv-main" tabindex="-1"></section></div>
+    <footer class="rv-foot" id="rv-foot"></footer>`;
+  rvSide(); rvFoot();
+}
+function rvSide() {
+  const v = rv.v, el = $('rv-side'); if (!el) return;
+  const split = (p) => { const i = p.lastIndexOf('/'); return i < 0 ? `<b>${esc(p)}</b>` : `<span class="muted">${esc(p.slice(0, i + 1))}</span><b>${esc(p.slice(i + 1))}</b>`; };
+  const fileLi = (f) => { const n = rvHere(f.path).length; return `<li><button type="button" class="rv-f ${rv.file?.path === f.path ? 'sel' : ''}" data-rv-file="${esc(f.path)}" title="${esc(f.from ? `${f.from} → ${f.path}` : f.path)} (${RV_ST[f.st] ?? f.st})"><span class="gh-st ${f.st}">${esc(f.st)}</span><span class="rv-p">${split(f.path)}</span>${n ? `<span class="rv-cn">💬${n}</span>` : ''}${f.bin ? '<span class="muted">bin</span>' : `<span class="gh-stat"><span class="gh-add">+${f.add}</span> <span class="gh-del">−${f.del}</span></span>`}</button></li>`; };
+  const commits = rv.mode === 'steps' ? `<ol class="rv-commits">${v.commits.map((c) => `<li><button type="button" class="rv-c ${c.h === rv.commit ? 'sel' : ''}" data-rv-commit="${c.h}" title="${esc(c.an)} · ${esc(ghFull(c.t))}"><span class="rv-cs">${esc(c.s)}</span><span class="muted">${c.milestone ? `<span class="rv-ms">${esc(c.milestone)}</span> ` : ''}${c.h.slice(0, 8)} · ${esc(ghDate(c.t))}</span></button></li>`).join('')}</ol>` : '';
+  const files = rvFiles();
+  el.innerHTML = commits + (rv.mode === 'steps' && !rv.commit ? '<div class="rv-empty">Pick a commit: its files and their diff.</div>' : rv.mode === 'steps' && !rv.cfiles ? '<div class="rv-empty">Loading…</div>' : `<ul class="rv-files">${files.map(fileLi).join('')}</ul>`);
+  el.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+}
+// a line of code with the words that changed marked
+function rvText(t, marks, cls) {
+  if (t == null) return '';
+  if (!marks?.length) return esc(t);
+  let out = '', at = 0;
+  for (const [s, e] of marks) { out += esc(t.slice(at, s)) + `<span class="${cls}">${esc(t.slice(s, e))}</span>`; at = e; }
+  return out + esc(t.slice(at));
+}
+function rvCommentHtml(c) {
+  const k = rvComments().indexOf(c) + 1;
+  if (rv.edit?.id === c.id) return rvEditor(rv.edit);
+  return `<div class="rv-cm" id="rv-cm-${c.id}"><span class="rv-ref">[${k}]</span><div class="rv-cm-t">${esc(c.text)}</div><span class="muted">${esc(c.by || '')}</span>${AGENT_TOKEN ? `<button class="link" type="button" data-rv-cedit="${c.id}">Edit</button><button class="link" type="button" data-rv-cdel="${c.id}" title="Remove the comment">✕</button>` : ''}</div>`;
+}
+function rvEditor(ed) {
+  return `<div class="rv-ed"><div class="muted">${ed.id ? 'Edit the comment' : ed.line ? `Comment on line ${ed.line}${ed.side === 'old' ? ' (before)' : ''}` : 'Comment on the whole file'}</div>
+    <textarea data-rv-etext rows="3" placeholder="What should change, and why">${esc(ed.text ?? '')}</textarea>
+    <div class="rv-ed-b"><button class="btn primary" type="button" data-rv-esave>Save</button><button class="btn" type="button" data-rv-ecancel>Cancel</button><span class="muted">⌘↩ saves · Esc cancels</span></div></div>`;
+}
+function rvMain() {
+  const el = $('rv-main'); if (!el) return;
+  const f = rv.file, d = rv.data;
+  if (!f) { el.innerHTML = `<div class="rv-empty">${rv.mode === 'steps' ? '' : 'No changes against main.'}</div>`; return; }
+  const cmFile = rvHere(f.path).filter((c) => !c.line);
+  const head = `<div class="rv-fh"><span class="gh-st ${f.st}">${esc(f.st)}</span><span class="rv-fp">${f.from ? `${esc(f.from)} → ` : ''}<b>${esc(f.path)}</b></span>
+    ${AGENT_TOKEN ? '<button class="link" type="button" data-rv-fcomment>💬 Comment on the file</button>' : ''}</div>
+    ${cmFile.map(rvCommentHtml).join('')}${rv.edit && !rv.edit.line && !rv.edit.id ? rvEditor(rv.edit) : ''}`;
+  if (!d) { el.innerHTML = head + '<div class="rv-empty">Loading…</div>'; return; }
+  if (d.error) { el.innerHTML = head + `<div class="rv-empty">✕ ${esc(d.error)}</div>`; return; }
+  if (d.binary) { el.innerHTML = head + '<div class="rv-empty">A binary file: no text diff.</div>'; return; }
+  if (d.big) { el.innerHTML = head + '<div class="rv-empty">This file\'s diff is too large to show here.</div>'; return; }
+  const rows = d.rows, n = rows.length, split = rv.layout === 'split', cols = split ? 4 : 3;
+  // which rows stay visible: the changes and 3 lines around each; a run of 4 or more other lines folds away
+  const keep = new Array(n).fill(!rv.fold);
+  if (rv.fold && !d.same) rows.forEach((r, i) => { if (r[0] !== ' ') for (let k = Math.max(0, i - 3); k <= Math.min(n - 1, i + 3); k++) keep[k] = true; });
+  const lineCm = rvHere(f.path).filter((c) => c.line);
+  for (const c of lineCm) { const i = rows.findIndex((r) => (c.side === 'old' ? r[1] : r[2]) === c.line); if (i >= 0) keep[i] = true; }
+  if (rv.edit?.line) { const i = rows.findIndex((r) => (rv.edit.side === 'old' ? r[1] : r[2]) === rv.edit.line); if (i >= 0) keep[i] = true; }
+  const ln = (side, no) => no == null ? '<td class="n"></td>' : `<td class="n" ${AGENT_TOKEN ? `data-rv-ln="${side}:${no}" title="Comment on this line"` : ''}>${no}</td>`;
+  const out = [];
+  let prev = ' ';
+  for (let i = 0; i < n; i++) {
+    if (!keep[i]) {
+      let j = i; while (j < n && !keep[j]) j++;
+      if (j - i >= 4 && !rv.unfold.has(i)) { out.push(`<tr class="fold"><td colspan="${cols}"><button type="button" data-rv-unfold="${i}">⋯ ${j - i} unchanged line${j - i === 1 ? '' : 's'}</button></td></tr>`); i = j - 1; prev = ' '; continue; }
+      for (let k = i; k < j; k++) keep[k] = true;
+    }
+    const [k, o, nn, ot, nt, om, nm] = rows[i];
+    const first = k !== ' ' && prev === ' ' ? ' data-chg' : '';
+    prev = k;
+    if (split) {
+      const L = k === '+' ? '<td class="n"></td><td class="c empty"></td>' : `${ln('old', o)}<td class="c ${k === '-' || k === '~' ? 'del' : ''}">${rvText(ot, om, 'mk-del')}</td>`;
+      const R = k === '-' ? '<td class="n"></td><td class="c empty"></td>' : `${ln('new', nn)}<td class="c ${k === '+' || k === '~' ? 'add' : ''}">${rvText(nt, nm, 'mk-add')}</td>`;
+      out.push(`<tr${first}>${L}${R}</tr>`);
+    } else if (k === '~') {
+      out.push(`<tr class="del"${first}>${ln('old', o)}<td class="n"></td><td class="c">−${rvText(ot, om, 'mk-del')}</td></tr>`);
+      out.push(`<tr class="add">${'<td class="n"></td>'}${ln('new', nn)}<td class="c">+${rvText(nt, nm, 'mk-add')}</td></tr>`);
+    } else out.push(`<tr class="${k === '+' ? 'add' : k === '-' ? 'del' : ''}"${first}>${ln('old', o)}${ln('new', nn)}<td class="c">${k === '+' ? '+' : k === '-' ? '−' : ' '}${esc(k === '+' ? nt : ot)}</td></tr>`);
+    const here = lineCm.filter((c) => (c.side === 'old' ? k !== '+' && c.line === o : k !== '-' && c.line === nn));
+    const ed = rv.edit?.line && !rv.edit.id && ((rv.edit.side === 'old' && rv.edit.line === o && k !== '+') || (rv.edit.side === 'new' && rv.edit.line === nn && k !== '-'));
+    if (here.length || ed) out.push(`<tr class="cm"><td colspan="${cols}">${here.map(rvCommentHtml).join('')}${ed ? rvEditor(rv.edit) : ''}</td></tr>`);
+  }
+  el.innerHTML = head + (d.same ? `<div class="rv-empty" style="padding:6px 0">${f.from ? `Only renamed from ${esc(f.from)}: the content is the same.` : 'The content is the same.'}</div>` : '')
+    + `<table class="rv-dt ${split ? 'rv-split' : 'rv-uni'}">${split ? '<colgroup><col class="cn"><col><col class="cn"><col></colgroup>' : ''}${out.join('')}</table>`;
+  el.querySelector('[data-rv-etext]')?.focus();
+}
+function rvFoot() {
+  const v = rv.v, el = $('rv-foot'); if (!el || !v) return;
+  const cs = rvComments();
+  const where = (c) => `${c.path.split('/').pop()}${c.line ? `:${c.line}${c.side === 'old' ? ' (before)' : ''}` : ''}${c.commit ? ` · ${c.commit.slice(0, 7)}` : ''}`;
+  const rounds = v.log.slice(v.log.findLastIndex((x) => x.decision === 'approve') + 1).filter((x) => x.decision === 'reject');
+  const res = rv.result;
+  el.innerHTML = `${rounds.length ? `<details class="rv-rounds"><summary>${rounds.length === 1 ? 'An earlier round' : `${rounds.length} earlier rounds`} requested changes</summary>${rounds.map((x) => `<div class="rv-round"><b>${esc(x.by || 'A reviewer')}</b> <span class="muted">${esc(ghFull(x.at))} · ${x.comments.length} comment${x.comments.length === 1 ? '' : 's'}</span><div>${esc(x.reason)}</div></div>`).join('')}</details>` : ''}
+    ${cs.length ? `<div class="rv-clist"><span class="muted">Comments</span>${cs.map((c, i) => `<button type="button" class="rv-cref" data-rv-goto="${c.id}" title="${esc(c.text)}">[${i + 1}] ${esc(where(c))}</button>`).join('')}</div>` : ''}
+    ${res ? `<div class="rv-res">${res}</div>` : AGENT_TOKEN ? `<div class="rv-decide">
+      <input class="rv-by" data-rv-by placeholder="Your name" value="${esc(rvBy() || v.me || '')}" aria-label="Your name (in the review record)">
+      <textarea data-rv-reason rows="2" placeholder="${cs.length ? `The reason, or a note for the approval; the comments [1]–[${cs.length}] go with it` : 'The reason (needed to request changes), or a note for the approval'}">${esc(rv.reason ?? '')}</textarea>
+      <button class="btn" type="button" data-rv-reject ${rv.busy ? 'disabled' : ''}>Request changes</button>
+      <button class="btn primary" type="button" data-rv-approve ${rv.busy || rv.stale ? 'disabled' : ''} title="Merge ${esc(v.branch)} (${esc(v.head.slice(0, 8))}) into ${esc(v.main)}, with the review record">Approve and merge into ${esc(v.main)}</button></div>`
+      : '<div class="muted">Read-only here: the review can be looked at, not decided.</div>'}
+    <div class="ag-note" id="rv-note">${esc(rv.note)}</div>`;
+}
+async function rvDecide(decision) {
+  const v = rv.v, reason = document.querySelector('[data-rv-reason]')?.value.trim() ?? '', by = document.querySelector('[data-rv-by]')?.value.trim() ?? '';
+  try { localStorage.setItem('osd-rv-by', by); } catch {}
+  if (decision === 'reject' && !reason) { rv.note = 'Say why: the reason goes to the rework, together with the comments.'; rvFoot(); return document.querySelector('[data-rv-reason]')?.focus(); }
+  if (decision === 'approve' && !confirm(`Merge ${v.branch} (${v.commits.length} commit${v.commits.length === 1 ? '' : 's'}, ${v.files.length} file${v.files.length === 1 ? '' : 's'}) into ${v.main}?`)) return;
+  rv.busy = true; rv.note = decision === 'approve' ? 'Merging…' : 'Saving…'; rvFoot();
+  try {
+    const r = await rvPost('decide', { branch: v.branch, head: v.head, decision, reason, by });
+    rv.busy = false; rv.note = ''; rv.reason = '';
+    if (decision === 'approve') { rvClose(); gh.sel = r.merge; ghOpen(); return; }
+    const mid = v.milestones[0], m = ui.state?.milestones?.find((x) => x.id === mid);
+    rv.result = `✎ Changes requested. The reason and the comments are in <code title="${esc(r.file)}">${esc(r.file.replace(/^.*\/(\.git\/)/, '$1'))}</code>.${m ? ` <button class="btn primary" type="button" data-rv-rework="${esc(mid)}" data-rv-file="${esc(r.file)}">🔁 Rework ${esc(mid)}…</button>` : ''}`;
+    rv.v.comments = []; rvFoot(); rvSide(); rvMain();
+  } catch (e) { rv.busy = false; rv.note = '✕ ' + e.message; rvFoot(); }
+}
+async function rvSaveComment() {
+  const ed = rv.edit, text = document.querySelector('[data-rv-etext]')?.value.trim();
+  if (!ed || !text) return;
+  const ctx = rvCtx();
+  try {
+    const r = ed.id ? await rvPost('comment', { branch: rv.branch, op: 'edit', id: ed.id, text })
+      : await rvPost('comment', { branch: rv.branch, op: 'add', path: rv.file.path, side: ed.side, line: ed.line, commit: ctx?.commit, quote: ed.quote, text, by: document.querySelector('[data-rv-by]')?.value.trim() || rvBy() || rv.v.me });
+    rv.v.comments = r.comments; rv.edit = null; rvSide(); rvMain(); rvFoot();
+  } catch (e) { rv.note = '✕ ' + e.message; rvFoot(); }
+}
+function rvStep(kind, dir) {
+  if (kind === 'file') {
+    const fs = rvFiles(), i = fs.findIndex((f) => f.path === rv.file?.path), f = fs[i + dir];
+    if (f) rvPick(f.path);
+    return;
+  }
+  const cs = [...document.querySelectorAll('#rv-main [data-chg]')];
+  if (!cs.length) return rvStep('file', dir);
+  rv.chg = Math.max(-1, Math.min(cs.length, (rv.chg ?? -1) + dir));
+  if (rv.chg >= cs.length || rv.chg < 0) return rvStep('file', dir);
+  cs.forEach((x, i) => x.classList.toggle('rv-cur', i === rv.chg));
+  cs[rv.chg].scrollIntoView({ block: 'center' });
+}
+// the board's state changed: the staging branch got new commits while the review is open
+function rvOnState() {
+  if (!rv.open || !rv.v) return;
+  const b = ui.state?.review?.branches?.find((x) => x.name === rv.v.branch);
+  const stale = !!b && b.head !== rv.v.head && b.ahead > 0;
+  if (stale !== rv.stale) { rv.stale = stale; const s = $('rv-stale'); if (s) s.innerHTML = stale ? `${esc(rv.v.branch)} has new commits · <button class="link" type="button" data-rv-reload>Reload</button>` : ''; rvFoot(); }
+}
+$('review').addEventListener('click', (e) => {
+  const t = e.target;
+  if (t.closest('[data-rv-close]')) return rvClose();
+  if (t.closest('[data-rv-reload]')) return rvLoad();
+  const md = t.closest('[data-rv-mode]');
+  if (md) { if (md.dataset.rvMode === rv.mode) return; rv.mode = md.dataset.rvMode; rv.file = null; rv.data = null; rv.edit = null; rvRender(); if (rv.mode === 'all') { const f = rvFiles()[0]; if (f) rvPick(f.path); } else if (rv.v.commits[0]) rvPickCommit(rv.commit ?? rv.v.commits[0].h); else rvMain(); return; }
+  const ly = t.closest('[data-rv-layout]');
+  if (ly) { rv.layout = ly.dataset.rvLayout; try { localStorage.setItem('osd-rv-layout', rv.layout); } catch {} for (const b of document.querySelectorAll('[data-rv-layout]')) b.setAttribute('aria-pressed', String(b === ly)); return rvMain(); }
+  const c = t.closest('[data-rv-commit]'); if (c) return rvPickCommit(c.dataset.rvCommit);
+  const f = t.closest('[data-rv-file]'); if (f && f.closest('#rv-side')) return rvPick(f.dataset.rvFile);
+  const u = t.closest('[data-rv-unfold]'); if (u) { rv.unfold.add(Number(u.dataset.rvUnfold)); return rvMain(); }
+  const l = t.closest('[data-rv-ln]');
+  if (l && AGENT_TOKEN) {
+    const [side, no] = l.dataset.rvLn.split(':'), line = Number(no);
+    const row = rv.data?.rows?.find((r) => (side === 'old' ? r[1] : r[2]) === line);
+    rv.edit = { side, line, quote: row ? (side === 'old' ? row[3] : row[4]) : null, text: '' };
+    return rvMain();
+  }
+  if (t.closest('[data-rv-fcomment]')) { rv.edit = { side: null, line: null, text: '' }; return rvMain(); }
+  if (t.closest('[data-rv-ecancel]')) { rv.edit = null; return rvMain(); }
+  if (t.closest('[data-rv-esave]')) return rvSaveComment();
+  const ce = t.closest('[data-rv-cedit]'); if (ce) { const cm = rvComments().find((x) => x.id === ce.dataset.rvCedit); if (cm) { rv.edit = { id: cm.id, side: cm.side, line: cm.line, text: cm.text }; rvMain(); } return; }
+  const cd = t.closest('[data-rv-cdel]');
+  if (cd) { rvPost('comment', { branch: rv.branch, op: 'remove', id: cd.dataset.rvCdel }).then((r) => { rv.v.comments = r.comments; rvSide(); rvMain(); rvFoot(); }).catch((err) => { rv.note = '✕ ' + err.message; rvFoot(); }); return; }
+  const g = t.closest('[data-rv-goto]');
+  if (g) {
+    const cm = rvComments().find((x) => x.id === g.dataset.rvGoto); if (!cm) return;
+    const go = () => setTimeout(() => document.getElementById(`rv-cm-${cm.id}`)?.scrollIntoView({ block: 'center' }), 60);
+    if (cm.commit && (rv.mode !== 'steps' || rv.commit !== cm.commit)) { rv.mode = 'steps'; rvRender(); rvPickCommit(cm.commit).then(() => rvPick(cm.path)).then(go); return; }
+    if (!cm.commit && rv.mode !== 'all') { rv.mode = 'all'; rvRender(); }
+    if (rv.file?.path !== cm.path) rvPick(cm.path).then(go); else go();
+    return;
+  }
+  if (t.closest('[data-rv-approve]')) return rvDecide('approve');
+  if (t.closest('[data-rv-reject]')) return rvDecide('reject');
+  const rw = t.closest('[data-rv-rework]'); if (rw) { const id = rw.dataset.rvRework, file = rw.dataset.rvFile; rvClose(); return msGo(id, MS_GO.findIndex((a) => a[1] === 'Rework'), { file }); }
+});
+$('review').addEventListener('input', (e) => {
+  if (e.target.matches('[data-rv-by]')) { try { localStorage.setItem('osd-rv-by', e.target.value.trim()); } catch {} }
+  if (e.target.matches('[data-rv-reason]')) rv.reason = e.target.value;
+});
+$('review').addEventListener('change', (e) => {
+  if (e.target.matches('[data-rv-fold]')) { rv.fold = e.target.checked; try { localStorage.setItem('osd-rv-fold', rv.fold ? '1' : '0'); } catch {} rv.unfold = new Set(); return rvMain(); }
+  if (e.target.matches('[data-rv-branch]')) { rv.branch = e.target.value; rvLoad(); }
+});
+document.addEventListener('keydown', (e) => {
+  if (!rv.open) return;
+  if (e.target.matches?.('[data-rv-etext]')) {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); rvSaveComment(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); rv.edit = null; rvMain(); }
+    return;
+  }
+  if (e.target.matches?.('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return rvClose(); }
+  const k = { n: ['chg', 1], j: ['chg', 1], p: ['chg', -1], k: ['chg', -1], ']': ['file', 1], '[': ['file', -1] }[e.key];
+  if (k) { e.preventDefault(); rvStep(k[0], k[1]); }
+}, true);
+// the board: what waits for a review on staging, and what came back with requested changes
+function rvBanner(s) {
+  return (s.review?.branches ?? []).filter((b) => b.state !== 'none').map((b) => {
+    const ids = b.milestones.length ? b.milestones.map((x) => `<b>${esc(x)}</b>`).join(', ') : `${b.ahead} commit${b.ahead === 1 ? '' : 's'}`;
+    const rej = b.state === 'changes-requested' && b.lastReject;
+    return `<div class="rv-banner ${rej ? 'rej' : ''}">${rej ? `✎ Changes requested for ${ids}${b.lastReject.by ? ` by ${esc(b.lastReject.by)}` : ''}` : `🔍 ${ids} ${b.milestones.length === 1 ? 'waits' : 'wait'} for the review on ${esc(b.name)}`}
+      <span class="rv-banner-b">${rej && AGENT_TOKEN && b.milestones[0] ? `<button class="btn" type="button" data-rv-rework="${esc(b.milestones[0])}" data-rv-file="${esc(b.lastReject.file ?? '')}">🔁 Rework…</button>` : ''}<button class="btn ${rej ? '' : 'primary'}" type="button" data-rv-open="${esc(b.name)}">Review…</button></span></div>`;
+  }).join('');
+}
+document.addEventListener('click', (e) => {
+  const o = e.target.closest?.('[data-rv-open]'); if (o) { e.stopPropagation(); return rvOpen(o.dataset.rvOpen); }
+  const rw = e.target.closest?.('[data-rv-rework]'); if (rw && !rw.closest('#review')) { e.stopPropagation(); return msGo(rw.dataset.rvRework, MS_GO.findIndex((a) => a[1] === 'Rework'), { file: rw.dataset.rvFile }); }
+}, true);
 // ---- time travel: the page at a commit or at the tip of a branch (double-click in the history, the branch picker,
 // ↑/↓ while looking), read-only, until "Back to now" or the history closes; the live state waits in the meantime
 const tt = { rev: null, h: null, info: null, live: null, busy: false, err: '', seq: 0 };
@@ -7071,7 +7677,7 @@ const EXPERT = [
   ['diagramTypes', 'Diagram types', [['System context (C4 level 1)', 1], ['Containers (C4 level 2)', 1], ['Components (C4 level 3)', 0], ['Sequence diagrams of the main flows', 1], ['Data model (ER)', 1], ['State machines', 0], ['Activity / flow charts', 0], ['Deployment', 0], ['Class diagrams', 0]]],
   ['engine', 'Container engine', [['Podman', 1], ['Docker', 0], ['None: install on the host', 0]], ONE],
   ['services', 'Tools and services', [['Tools not installed on the host run in a container', 1], [XP_CHECK, 1], ['Dev services (database, mail, …) in a compose file', 0], ['Pinned image versions', 1]]],
-  ['branches', 'Branches', [['Everything on main', 1], ['A branch per ticket, merged when the ticket is done', 0], ['A branch per milestone, merged when the milestone is done', 0]], ONE],
+  ['branches', 'Branches', [['Everything on main', 1], ['A branch per ticket, merged when the ticket is done', 0], ['A branch per milestone, merged when the milestone is done', 0], ['A branch per milestone, reviewed on staging in the dashboard before main', 0]], ONE],
   ['git', 'Version control', [['Git, local only', 1], ['Git on GitHub', 0], ['Git on GitLab', 0], ['Git on another platform (Bitbucket, Gitea, …)', 0], ['No version control', 0]], ONE],
   ['visibility', 'Repository visibility', [['Private', 1], ['Public', 0]], ONE],
   ['license', 'License', [['None yet (decide later)', 1], ['MIT', 0], ['Apache-2.0', 0], ['BSD-3-Clause', 0], ['MPL-2.0', 0], ['GPL-3.0-or-later', 0], ['AGPL-3.0-or-later', 0], ['Proprietary (all rights reserved)', 0]], ONE],
