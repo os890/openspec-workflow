@@ -1060,6 +1060,10 @@ const agentMsg = (text, t, sub) => {
 };
 const cleanUser = (t) => {
   t = String(t ?? '').replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
+  // a long text arrives as a paste, which newer Claude Code keeps as <pasted_content id="…">…</pasted_content id="…">
+  // (one or more parts, maybe with a typed tail): the text as it was written, so a message sent from the dashboard is
+  // recognized (and stays in its place in the thread) and the tags do not show
+  t = t.replace(/<pasted_content\b[^>]*>\n?/g, '').replace(/\n?<\/pasted_content\b[^>]*>/g, '').trim();
   if (/^<(local-command-stdout|local-command-caveat|local-command-stderr|task-notification|bash-stdout|bash-stderr)>/.test(t)) return ''; // Claude Code's own, not typed
   const cmd = t.match(/<command-name>([^<]*)<\/command-name>/);
   if (cmd) return `${cmd[1]} ${t.match(/<command-args>([^<]*)<\/command-args>/)?.[1] ?? ''}`.trim();
