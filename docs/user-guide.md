@@ -303,6 +303,11 @@ next to **Send** starts over, like /clear (typing `/clear` works too): the conve
 next message starts the new one (**↺ New brainstorm** does the same for 💡 Brainstorm; the earlier conversation
 ends then). Every session started from the dashboard becomes a conversation of its own. Sessions running in a
 terminal have a panel of their own, behind the terminal button (see below). Enter sends, Shift+Enter starts a new line.
+**↑** on the first line of the input box brings back the messages you sent before (here and when you write to a
+session; the last 100 per project, kept in the browser), **↓** goes forward again, back to what you had typed.
+A link to this computer or the local network in an answer (`http://localhost:5173`, `127.0.0.1`, `*.local`; also
+written without brackets or in code) opens in a new tab with **Shift+click**; a plain click leaves it alone, so you
+can select the text around it. Links to other websites open with a click as before.
 
 ![Chat next to the full-screen board](images/dashboard-chat.png)
 
