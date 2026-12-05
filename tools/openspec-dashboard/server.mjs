@@ -1534,8 +1534,8 @@ const askQuestions = (input) => (Array.isArray(input?.questions) ? input.questio
   question: String(q.question ?? '').slice(0, 500), header: String(q.header ?? '').slice(0, 40), multi: !!q.multiSelect,
   options: (Array.isArray(q.options) ? q.options : []).slice(0, 6).map((o) => ({ label: String(o.label ?? '').slice(0, 200), description: String(o.description ?? '').slice(0, 300) })),
 }));
-// While the menu is open, the question is not in the transcript yet (Claude Code writes it with the answer): it is
-// read from the session's terminal screen.
+// While the menu is open, its terminal shows one question at a time (read from the screen); the whole card comes from
+// the transcript (newer versions write the call before the answer) or, in older ones, from the dashboard's hook.
 // a permission prompt of Claude Code (a command, an edit, a fetch, a read outside the working directories, also one a
 // sub-agent asks for): a question ("Do you want to …?", "Allow this read …?") right above numbered options, below
 // what it wants to do (between the last horizontal rule and the question)
@@ -1588,6 +1588,17 @@ function screenAsk(screen) {
   const foot = ls.findLastIndex((l) => /Enter to select/.test(l));
   if (foot < 0) return screenPermission(ls);
   const optRe = /^\s*(?:❯\s*)?(\d+)\.\s+(.*?)\s*$/;
+  // the last step of a card of several questions: "Review your answers", then "❯ 1. Submit answers" and "2. Cancel"
+  const rev = ls.findLastIndex((l, i) => i < foot && foot - i < 40 && /Review your answers/.test(l));
+  if (rev >= 0 && submitMove(ls.slice(rev, foot + 1).join('\n')) != null) {
+    const options = [], body = []; let cursor = null;
+    for (const l of ls.slice(rev + 1, foot)) {
+      const m = l.match(optRe);
+      if (m) { if (/^\s*❯/.test(l)) cursor = Number(m[1]); options.push({ label: m[2], description: '' }); }
+      else if (!options.length && l.trim() && !/^─{5,}/.test(l.trim())) body.push(l.trim());
+    }
+    return { kind: 'review', menu: 'arrows', cursor, question: 'Review your answers', title: '', detail: body.join('\n').slice(0, 3000), multi: false, tabs: [], tabCount: 0, options, chat: null };
+  }
   const first = ls.findIndex((l, i) => i < foot && optRe.test(l) && ls.slice(0, i).every((x) => !/Enter to select/.test(x)) && i > foot - 40);
   if (first < 0) return null;
   const options = []; let chat = null, multi = false, cursor = null, typeN = null;
@@ -1609,25 +1620,105 @@ function screenAsk(screen) {
   }
   if (!chat || !options.length) return null; // e.g. the review screen of several questions, or another prompt
   let q = first - 1; while (q >= 0 && !ls[q].trim()) q--;
-  const qLines = []; while (q >= 0 && ls[q].trim() && !/^\s*←.*→\s*$/.test(ls[q]) && !/^─{5,}/.test(ls[q].trim())) qLines.unshift(ls[q].trim()), q--;
+  // the question's lines; newer versions draw a bar on their left ("│ Every import …")
+  const qLines = []; while (q >= 0 && ls[q].trim() && !/^\s*←.*→\s*$/.test(ls[q]) && !/^─{5,}/.test(ls[q].trim())) qLines.unshift(ls[q].trim().replace(/^[│┃|]\s?/, '')), q--;
   const tabLine = ls.slice(Math.max(0, first - 12), first).findLast((l) => /^\s*←.*→\s*$/.test(l));
-  const tabs = tabLine ? [...tabLine.matchAll(/[☐☒]\s+(.+?)(?=\s{2,}|$)/g)].map((m) => m[1].trim()) : [];
+  // the tabs of a card of several questions; answered ones are checked (☒/✔), the last is "✔ Submit". tabs: the open
+  // ones, the shown question first (taken to be the first open one), tabCount: all questions of the card
+  const tabsAll = tabLine ? [...tabLine.matchAll(/([☐☒✔✓])\s+(.+?)(?=\s{2,}|\s*→|$)/g)].map((m) => ({ done: m[1] !== '☐', label: m[2].trim() })).filter((t) => !/^Submit$/i.test(t.label)) : [];
+  const open = tabsAll.filter((t) => !t.done).map((t) => t.label);
+  const tabs = open.length ? open : tabsAll.map((t) => t.label), tabCount = tabsAll.length;
   const question = qLines.join(' ').trim();
   if (!question) return null;
-  return { question, multi, tabs, cursor, typeN, options: options.map(({ label, description }) => ({ label, description: description === label || description === label.replace(/\s*\(recommended\)/i, '') ? '' : description })), chat };
+  return { question, multi, tabs, tabCount, ...(tabCount > 1 ? { menu: 'arrows' } : {}), cursor, typeN, options: options.map(({ label, description }) => ({ label, description: description === label || description === label.replace(/\s*\(recommended\)/i, '') ? '' : description })), chat };
+}
+// the question on the screen is the one of the card: compared by letters and digits only (the terminal wraps it, may
+// draw quotes and dashes differently and cuts nothing at the start)
+const qKey = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').slice(0, 60);
+const sameQuestion = (screen, asked) => { const a = qKey(screen), b = qKey(asked); return !!a && !!b && (a === b || a.startsWith(b) || b.startsWith(a)); };
+// the review of several answers: how many lines from the selected one to "Submit answers" (null: not on the screen)
+function submitMove(screen) {
+  const ls = String(screen ?? '').replace(/\s+$/, '').split('\n').slice(-30);
+  let cur = null, at = null;
+  for (const l of ls) {
+    const m = l.match(/^\s*(❯\s*)?(\d+)\.\s+(.*?)\s*$/);
+    if (!m) continue;
+    if (m[1]) cur = Number(m[2]);
+    if (/^Submit answers$/i.test(m[3])) at = Number(m[2]);
+  }
+  return at == null ? null : at - (cur ?? 1);
 }
 // the question card that is open: all its questions, as the dashboard's hook took them from the AskUserQuestion call
 // (PreToolUse) before the terminal showed the first one; the terminal shows one at a time
 const allIdOf = (all) => 'all-' + createHash('sha1').update(JSON.stringify(all.map((x) => [x.question, x.options.map((o) => o.label)]))).digest('hex').slice(0, 12); // stable while it moves from question to question
-// the hook of a folder takes question cards (PreToolUse for AskUserQuestion; hooks set up before that do not)
-const hookAskIn = (dir) => ['settings.local.json', 'settings.json'].some((f) => (jsonOf(readSync(path.join(dir, '.claude', f)), {})?.hooks?.PreToolUse ?? []).flatMap((h) => h.hooks ?? []).some((x) => String(x.command ?? '').includes('agent-hook.mjs')));
+
 function pendingAskOf(x) {
-  const root = x?.cwd ? findHookRoot(x.cwd) : null;
-  if (!root || !x.sessionId) return null;
+  if (!x?.sessionId) return null;
+  const fromTranscript = transcriptAskOf(x.sessionId);
+  if (fromTranscript) return fromTranscript;
+  const root = x.cwd ? findHookRoot(x.cwd) : null;
+  if (!root) return null;
   const f = jsonOf(readSync(askFile(root, x.sessionId)), null);
   if (!f || Date.now() - (f.t ?? 0) > 24 * 3600e3) return null;
   const all = askQuestions({ questions: f.questions });
   return all.length ? all : null;
+}
+// the open question card in the transcript: the last AskUserQuestion call of the main session that has no result yet
+// (read from the end of the file, again only when it changed)
+const transcriptAskCache = new Map(); // session -> { mtime, size, all }
+function transcriptAskOf(sid) {
+  const file = transcriptFor(sid);
+  if (!file) return null;
+  let st; try { st = fs.statSync(file); } catch { return null; }
+  const c = transcriptAskCache.get(sid);
+  if (c && c.mtime === st.mtimeMs && c.size === st.size) return c.all;
+  let all = null;
+  try {
+    const len = Math.min(st.size, 524288), buf = Buffer.alloc(len), fd = fs.openSync(file, 'r');
+    try { fs.readSync(fd, buf, 0, len, st.size - len); } finally { fs.closeSync(fd); }
+    const lines = buf.toString('utf8').split('\n'), done = new Set();
+    for (let i = lines.length - 1; i >= 0 && !all; i--) {
+      if (!lines[i].includes('"tool_use') && !lines[i].includes('"tool_result')) continue;
+      let e; try { e = JSON.parse(lines[i]); } catch { continue; }
+      if (e.isSidechain) continue;
+      const blocks = Array.isArray(e.message?.content) ? e.message.content : [];
+      for (const b of blocks) if (b.type === 'tool_result' && b.tool_use_id) done.add(b.tool_use_id);
+      const ask = blocks.findLast((b) => b.type === 'tool_use' && b.name === 'AskUserQuestion');
+      if (ask) { all = done.has(ask.id) ? [] : askQuestions(ask.input); break; }
+    }
+  } catch { all = null; }
+  all = all?.length ? all : null;
+  transcriptAskCache.set(sid, { mtime: st.mtimeMs, size: st.size, all });
+  return all;
+}
+// one question of a card answered in its terminal: arrow keys from the selected line to the option, or to the field for
+// an own answer ("Type something.", right after the options: nOpts + 1) and the text; the Return that follows picks it.
+// Newer versions take a text typed with its Return in one go as pasted (the Return becomes a new line in the field), so
+// while the same question still shows, Return again on its own. A field that holds the text already (an attempt
+// before) only gets the Return; one with another text is left alone
+async function answerStep(tty, cur, v, nOpts, what = 'The question') {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const typeN = nOpts != null ? nOpts + 1 : cur.typeN;
+  const target = v.text != null ? typeN : v.choice + 1;
+  if (!target) throw httpError(409, `${what} takes no own text in its terminal; pick one of its options.`);
+  let text = v.text != null ? v.text.replace(/\s*\n\s*/g, ' ') : '';
+  if (v.text != null) {
+    const inField = cur.typeN ? '' : cur.options[typeN - 1]?.label ?? '';
+    if (inField && !/^Type something\.?$/i.test(inField)) {
+      if (!squash(text).startsWith(squash(inField).slice(0, 40))) throw httpError(409, `${what} has another text in its field in the terminal: clear it there, then send again.`);
+      text = '';
+    }
+  }
+  const moves = target - (cur.cursor ?? 1);
+  const keys = (moves > 0 ? '\x1b[B' : '\x1b[A').repeat(Math.abs(moves)) + text;
+  await (keys ? termScript(tty, 'type', keys) : termScript(tty, 'enter', ''));
+  for (let t = 0; t < 3; t++) {
+    await wait(1000);
+    const now = screenAsk((await termScript(tty, 'check', '')).out);
+    if (!now || now.kind || !sameQuestion(now.question, cur.question)) return;
+    await termScript(tty, 'enter', '');
+  }
+  throw httpError(502, `${what} did not take the answer: answer it in its terminal (arrow keys and Return).`);
 }
 // answers every question of the card in the terminal, one after the other, as if picked there: for each, the screen
 // must show that question; arrow keys from the selected line to the option (or to "Type something." followed by the
@@ -1635,23 +1726,21 @@ function pendingAskOf(x) {
 // where Return submits. (Digits are not used: the Return after one would answer the next question too)
 async function answerAll(tty, all, ans) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  for (let i = 0; i < all.length; i++) {
+  const shown = screenAsk((await termScript(tty, 'check', '')).out);
+  const from = Math.max(0, shown ? all.findIndex((x) => sameQuestion(shown.question, x.question)) : 0);
+  for (let i = from; i < all.length; i++) {
     let cur = null;
     for (let t = 0; t < 12 && !cur; t++) {
       const sc = screenAsk((await termScript(tty, 'check', '')).out);
-      if (sc && squash(sc.question).slice(0, 40) === squash(all[i].question).slice(0, 40)) cur = sc; else await wait(400);
+      if (sc && sameQuestion(sc.question, all[i].question)) cur = sc; else await wait(400);
     }
     if (!cur) throw httpError(409, `Question ${i + 1} ("${all[i].question.slice(0, 60)}") did not show in its terminal; answer the rest there.`);
-    const v = ans[i], target = v.text != null ? cur.typeN : v.choice + 1;
-    if (!target) throw httpError(409, `Question ${i + 1} takes no own text in its terminal; pick one of its options.`);
-    const moves = target - (cur.cursor ?? 1);
-    const keys = (moves > 0 ? '\x1b[B' : '\x1b[A').repeat(Math.abs(moves)) + (v.text != null ? v.text.replace(/\s*\n\s*/g, ' ') : '');
-    await (keys ? termScript(tty, 'type', keys) : termScript(tty, 'enter', ''));
-    await wait(900);
+    await answerStep(tty, cur, ans[i], all[i].options.length, `Question ${i + 1}`);
   }
-  for (let t = 0; t < 10; t++) { // several questions: the review, "❯ 1. Submit answers"
+  for (let t = 0; t < 10; t++) { // several questions: the review, "❯ 1. Submit answers" (arrow keys to it when not selected)
     const out = (await termScript(tty, 'check', '')).out;
-    if (/Review your answers/.test(out) && /❯\s*1\.\s*Submit answers/.test(out)) { await termScript(tty, 'enter', ''); return; }
+    const sub = /Review your answers/.test(out) && submitMove(out);
+    if (sub != null && sub !== false) { await (sub ? termScript(tty, 'type', (sub > 0 ? '\x1b[B' : '\x1b[A').repeat(Math.abs(sub))) : termScript(tty, 'enter', '')); return; }
     if (!/Review your answers/.test(out) && !screenAsk(out)) return; // one question: answered already
     await wait(400);
   }
@@ -2293,6 +2382,17 @@ function createAgent(project) {
       // several choices per question: closed with "Chat about this", the answers follow as one message
       a = { text: all.map((x2, i) => `${x2.question} → ${said(i)}`).join(' · '), whole: true }; rest = null; q.tabs = [];
     }
+    // a card of several questions without the hook (only the shown question is known): that one answered in its
+    // terminal as if picked there (arrow keys to the option, or to "Type something." and the text, then Return); the
+    // next one then shows here, at the end "Submit answers". Answers to the others as text go the way below instead
+    if (q.tabCount > 1 && !q.kind && !q.multi && !a.recommended && !String(rest ?? '').trim()) {
+      const text = typeof a.text === 'string' && a.text.trim() ? a.text.trim().slice(0, 1000) : null;
+      const k = Number(a.choice);
+      if (!text && !q.options[k]) throw httpError(400, 'Pick an option or write an answer.');
+      await answerStep(q.tty, q, text ? { text } : { choice: k });
+      screenAskCache.delete(x.pid);
+      return { answered: 'step' };
+    }
     const others = q.tabs.length > 1 ? q.tabs.slice(1) : [];
     // 👍: the recommended option(s) ("(Recommended)" in the label); with further questions, its recommendation for each
     const REC = /\(recommended\)/i, rec = q.options.map((o, k) => (REC.test(o.label) ? k : -1)).filter((k) => k >= 0);
@@ -2431,7 +2531,10 @@ function createAgent(project) {
         if (b.type === 'tool_result') {
           const all = (Array.isArray(b.content) ? b.content.map((y) => (y.type === 'text' ? y.text ?? '' : `[${y.type}]`)).join('\n') : String(b.content ?? '')).replace(/\s+$/, '');
           const lines = all ? all.split('\n') : [];
-          return [{ t, kind: 'result', id: b.tool_use_id, text: homeDisplay(lines.slice(0, 4).join('\n')).slice(0, 600), lines: lines.length, sub }];
+          // the answers to a question card, by question (Claude Code keeps them next to the result)
+          const ans = m.toolUseResult?.answers && typeof m.toolUseResult.answers === 'object' && !Array.isArray(m.toolUseResult.answers)
+            ? Object.entries(m.toolUseResult.answers).slice(0, 8).map(([q, a]) => [String(q).slice(0, 500), String(a ?? '').slice(0, 1000)]) : null;
+          return [{ t, kind: 'result', id: b.tool_use_id, text: homeDisplay(lines.slice(0, 4).join('\n')).slice(0, 600), lines: lines.length, sub, ...(ans ? { answers: ans } : {}) }];
         }
         return [];
       });
@@ -2529,10 +2632,11 @@ function createAgent(project) {
     // a question of Claude's that waits in its terminal (a menu): read from the screen
     const scr = state === 'working' && r?.typeable ? await screenCompacting(r.pid) : null;
     const ask = r?.asking && r.typeable ? await screenAskOf(r.pid) : scr?.btw ?? null; // working: a /btw overlay open there
-    const allQs = ask && !ask.kind ? pendingAskOf(x) : null; // a question card: all its questions
+    const allQs0 = ask && !ask.kind ? pendingAskOf(x) : null; // a question card: all its questions (the shown one among them)
+    const allQs = allQs0?.some((y) => sameQuestion(ask.question, y.question)) ? allQs0 : null;
     const compacting = !!scr?.on;
     const background = r?.shell && r.pid ? await backgroundOf(r.pid).catch(() => []) : [];
-    return { entries, next: start + Math.max(end, from0), cut, size, state, shell: !!r?.shell, background, agents: agentsOf(file), compacting, ...(btwLog.has(x.sessionId) ? { btw: btwLog.get(x.sessionId) } : {}), ...(withGit ? { git: await gitHint(x.cwd) } : {}), ask: ask && { id: ask.id, kind: ask.kind, title: ask.title, detail: ask.detail, chat: !!ask.chat, question: ask.question, multi: ask.multi, tabs: ask.tabs, options: ask.options, ...(ask.kind === 'btw' ? { done: ask.done, answer: ask.answer, scroll: ask.scroll } : {}), ...(allQs ? { all: allQs, id: allIdOf(allQs) } : {}), ...(ask && !ask.kind && !allQs && ask.tabs?.length > 1 && !hookAskIn((x.cwd && findHookRoot(x.cwd)) || root) ? { hookOld: true } : {}) }, context: transcriptInfo(file)?.ctx ?? null };
+    return { entries, next: start + Math.max(end, from0), cut, size, state, shell: !!r?.shell, background, agents: agentsOf(file), compacting, ...(btwLog.has(x.sessionId) ? { btw: btwLog.get(x.sessionId) } : {}), ...(withGit ? { git: await gitHint(x.cwd) } : {}), ask: ask && { id: ask.id, kind: ask.kind, title: ask.title, detail: ask.detail, chat: !!ask.chat, question: ask.question, multi: ask.multi, tabs: ask.tabs, options: ask.options, ...(ask.kind === 'btw' ? { done: ask.done, answer: ask.answer, scroll: ask.scroll } : {}), ...(allQs ? { all: allQs, id: allIdOf(allQs) } : {}) }, context: transcriptInfo(file)?.ctx ?? null };
   }
 
   function control({ job: jobId, action }) {
