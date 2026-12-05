@@ -4860,11 +4860,19 @@ const askOf = (id) => askSel.get(id) ?? askSel.set(id, { picks: new Set(), text:
 function askDoneHtml(e, res, byMessage) {
   if (!res) return '';
   if (res.kind === 'error' && byMessage) return `<div class="ask-card done"><div class="ask-h">❓ Claude asked</div>${e.questions.map((q) => `<div class="ask-q">${esc(q.question)}</div>`).join('')}<div class="ask-ans"><span class="muted">answered from the dashboard, in the message below</span></div></div>`;
+  // each question with its answer below it: from the answers Claude Code keeps by question, in the order of the card
+  if (res.kind !== 'error' && res.answers?.length) {
+    const key = (x) => String(x).replace(/\s+/g, ' ').trim();
+    const by = new Map(res.answers.map(([q, a]) => [key(q), a]));
+    return `<div class="ask-card done"><div class="ask-h">❓ Claude asked</div>${e.questions.map((q, i) => `<div class="ask-q">${e.questions.length > 1 ? `${i + 1}. ` : ''}${esc(q.question)}</div><div class="ask-ans">→ ${by.has(key(q.question)) ? esc(by.get(key(q.question))) : '<span class="muted">not answered</span>'}</div>`).join('')}</div>`;
+  }
   const pairs = [...String(res.text).matchAll(/"([^"]+)"="([^"]*)"/g)];
   const said = res.kind === 'error' ? 'not answered in the menu' : pairs.length ? pairs.map(([, q, v]) => (pairs.length > 1 ? `${q} → ${v}` : v)).join(' · ') : res.text;
   return `<div class="ask-card done"><div class="ask-h">❓ Claude asked</div>${e.questions.map((q) => `<div class="ask-q">${esc(q.question)}</div>`).join('')}<div class="ask-ans">${res.kind === 'error' ? '<span class="muted">' : '→ '}${esc(said.slice(0, 400))}${res.kind === 'error' ? '</span>' : ''}</div></div>`;
 }
-const askReady = (q) => { const a = askOf(q.id); return (a.text.trim() || a.picks.size) && (q.tabs.length < 2 || a.rest.trim()); };
+// a card of several questions: the shown one alone is enough (it goes to its terminal, the next one shows here), except
+// for one with several choices, which goes along as text with the answers to the others
+const askReady = (q) => { const a = askOf(q.id); return (a.text.trim() || a.picks.size) && (q.tabs.length < 2 || !q.multi || a.rest.trim()); };
 // a question card with all its questions (from the transcript; the terminal shows one at a time): each with its
 // options and a field for an own answer; sent together, answered in the terminal one after the other
 const askAllOf = (q) => { const a = askOf(q.id); if (!a.per || a.per.length !== q.all.length) a.per = q.all.map(() => ({ picks: new Set(), text: '' })); return a.per; };
@@ -4907,12 +4915,13 @@ function askCardHtml(q, canAnswer) {
   if (q.all?.length && q.kind !== 'permission') return askAllHtml(q, canAnswer);
   const st = askState.get(q.id) ?? {}, a = askOf(q.id), off = !canAnswer || st.sent || st.busy;
   const perm = q.kind === 'permission'; // a permission prompt (a command, an edit, …), maybe of a sub-agent: what it wants to do, then its options
-  return `<div class="ask-card" data-ask="${esc(q.id)}"><div class="ask-h">${perm ? `🔐 It asks for permission${q.title ? `: ${esc(q.title)}` : ''}` : `❓ Claude asks you${q.tabs.length > 1 ? ` (${q.tabs.length} questions)` : ''}`}</div>
-    <div class="ask-block">${perm && q.detail ? `<pre class="ask-detail">${esc(q.detail)}</pre>` : ''}${q.tabs[0] ? `<span class="ask-tag">${esc(q.tabs[0])}</span>` : ''}<div class="ask-q">${esc(q.question)}${q.multi ? ' <span class="muted">(several possible)</span>' : ''}</div>
+  const rev = q.kind === 'review'; // the last step of a card of several questions: the answers, then Submit or Cancel
+  const nQ = Math.max(q.tabCount ?? 0, q.tabs.length);
+  return `<div class="ask-card" data-ask="${esc(q.id)}"><div class="ask-h">${perm ? `🔐 It asks for permission${q.title ? `: ${esc(q.title)}` : ''}` : rev ? '📋 Your answers, ready to submit' : `❓ Claude asks you${nQ > 1 ? ` (question ${nQ - q.tabs.length + 1} of ${nQ})` : ''}`}</div>
+    <div class="ask-block">${(perm || rev) && q.detail ? `<pre class="ask-detail">${esc(q.detail)}</pre>` : ''}${q.tabs[0] ? `<span class="ask-tag">${esc(q.tabs[0])}</span>` : ''}${rev ? '' : `<div class="ask-q">${esc(q.question)}${q.multi ? ' <span class="muted">(several possible)</span>' : ''}</div>`}
       <div class="ask-opts">${q.options.map((o, k) => { const rec = /\(recommended\)/i.test(o.label); return `<button type="button" class="ask-opt ${rec ? 'rec' : ''}" data-ask-opt="${k}" aria-pressed="${a.picks.has(k)}" ${off ? 'disabled' : ''}><b>${k + 1}. ${esc(o.label.replace(/\s*\(recommended\)/i, ''))}${rec ? ' <i class="ask-rec">recommended</i>' : ''}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</button>`; }).join('')}</div>
-      ${!perm || q.chat ? `<input class="ask-text" data-ask-text value="${esc(a.text)}" placeholder="${perm ? '…or decline and tell it what to do instead' : '…or your own answer'}" ${off ? 'disabled' : ''}>` : ''}</div>
-    ${q.tabs.length > 1 && q.hookOld ? `<div class="ag-note warn">Only the question its terminal shows can be read here: every question of a card needs the dashboard's hook in this project (it is not set up, or older). It takes effect for sessions started afterwards. <button class="link" type="button" data-ag-hook>Set up the hook</button></div>` : ''}
-    ${q.tabs.length > 1 ? `<div class="ask-block"><div class="ask-q">${esc(q.tabs.slice(1).join(', '))} <span class="muted">· the terminal shows one question at a time; your answers to the others go along as text</span></div><input class="ask-text" data-ask-rest value="${esc(a.rest)}" placeholder="Your answers to ${esc(q.tabs.slice(1).join(', '))}" ${off ? 'disabled' : ''}></div>` : ''}
+      ${!rev && (!perm || q.chat) ? `<input class="ask-text" data-ask-text value="${esc(a.text)}" placeholder="${perm ? '…or decline and tell it what to do instead' : '…or your own answer'}" ${off ? 'disabled' : ''}>` : ''}</div>
+    ${q.tabs.length > 1 ? `<div class="ask-block"><div class="ask-q">${esc(q.tabs.slice(1).join(', '))} <span class="muted">· ${q.multi ? 'your answers to these go along as text' : 'they follow here one by one; or answer them now as text (then everything goes along as one message)'}</span></div><input class="ask-text" data-ask-rest value="${esc(a.rest)}" placeholder="${q.multi ? '' : 'Optional: '}your answers to ${esc(q.tabs.slice(1).join(', '))}" ${off ? 'disabled' : ''}></div>` : ''}
     ${canAnswer ? `<div class="ag-row">${q.options.some((o) => /\(recommended\)/i.test(o.label)) || q.tabs.length > 1 ? `<button class="btn" type="button" data-ask-rec ${off ? 'disabled' : ''} title="${q.tabs.length > 1 ? 'Take its recommended option for every question' : q.multi ? 'Take all the options it recommends' : 'Take the option it recommends'}">👍 Recommended</button>` : ''}<button class="btn primary" type="button" data-ask-send ${askReady(q) && !off ? '' : 'disabled'}>${st.busy ? '<span class="ag-spin"></span>Answering…' : st.sent ? '✓ Sent' : 'Send answer'}</button>${st.err ? `<span class="ag-note warn">✕ ${esc(st.err)}</span>` : '<span class="ag-note">goes to its terminal as if you answered it there</span>'}</div>`
       : '<div class="ag-note">Answer it in its terminal, or <b>✎ Write to it</b> to answer here.</div>'}</div>`;
 }
