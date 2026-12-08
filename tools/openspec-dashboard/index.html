@@ -513,6 +513,10 @@ details.as-sec summary.as-l { cursor: pointer; } .as-task { white-space: pre-wra
 .ask-opt:disabled { cursor: default; opacity: .75; }
 .ask-text { font: inherit; font-size: 13px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
 .ask-ans { font-weight: 600; }
+/* an answer Claude Code received (✓), or received differently from what was sent here (⚠) */
+.ask-ok, .ask-diff { display: inline-block; width: 1.2em; font-weight: 700; }
+.ask-ok { color: var(--st-complete); } .ask-diff { color: var(--st-progress); }
+.ask-card.done .ask-count { font-weight: 600; color: var(--st-complete); margin-left: 6px; }
 :root[data-theme="dark"] .ask-h { color: #f5a35c; }
 .app-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 2px; }
 .app-row code { font-size: 12px; overflow-wrap: anywhere; }
@@ -4857,14 +4861,21 @@ document.addEventListener('keydown', (e) => {
 const askSel = new Map(); // id -> { picks: Set, text, rest }
 const askState = new Map(); // id -> { busy, err, sent }
 const askOf = (id) => askSel.get(id) ?? askSel.set(id, { picks: new Set(), text: '', rest: '' }).get(id);
+// what was sent from here per question (by its text), to compare with what Claude Code received
+const askKey = (x) => String(x ?? '').replace(/\s+/g, ' ').trim();
+const askSent = new Map();
 function askDoneHtml(e, res, byMessage) {
   if (!res) return '';
   if (res.kind === 'error' && byMessage) return `<div class="ask-card done"><div class="ask-h">❓ Claude asked</div>${e.questions.map((q) => `<div class="ask-q">${esc(q.question)}</div>`).join('')}<div class="ask-ans"><span class="muted">answered from the dashboard, in the message below</span></div></div>`;
   // each question with its answer below it: from the answers Claude Code keeps by question, in the order of the card
+  // ✓ for each answer it received; ⚠ when that differs from what was sent from here
   if (res.kind !== 'error' && res.answers?.length) {
-    const key = (x) => String(x).replace(/\s+/g, ' ').trim();
-    const by = new Map(res.answers.map(([q, a]) => [key(q), a]));
-    return `<div class="ask-card done"><div class="ask-h">❓ Claude asked</div>${e.questions.map((q, i) => `<div class="ask-q">${e.questions.length > 1 ? `${i + 1}. ` : ''}${esc(q.question)}</div><div class="ask-ans">→ ${by.has(key(q.question)) ? esc(by.get(key(q.question))) : '<span class="muted">not answered</span>'}</div>`).join('')}</div>`;
+    const by = new Map(res.answers.map(([q, a]) => [askKey(q), a]));
+    const got = e.questions.filter((q) => by.has(askKey(q.question))).length;
+    return `<div class="ask-card done"><div class="ask-h">❓ Claude asked<span class="ask-count">✓ ${got === e.questions.length ? (got > 1 ? `all ${got} answers received` : 'answer received') : `${got} of ${e.questions.length} answers received`}</span></div>${e.questions.map((q, i) => {
+      const k = askKey(q.question), a = by.get(k), mine = askSent.get(k), diff = a != null && mine != null && askKey(mine) !== askKey(a);
+      return `<div class="ask-q">${e.questions.length > 1 ? `${i + 1}. ` : ''}${esc(q.question)}</div><div class="ask-ans">${a == null ? '<span class="ask-diff">·</span><span class="muted">not answered</span>' : `${diff ? `<span class="ask-diff" title="Received differently from what you sent: ${esc(mine)}">⚠</span>` : '<span class="ask-ok" title="Claude received this answer">✓</span>'}${esc(a)}`}</div>`;
+    }).join('')}</div>`;
   }
   const pairs = [...String(res.text).matchAll(/"([^"]+)"="([^"]*)"/g)];
   const said = res.kind === 'error' ? 'not answered in the menu' : pairs.length ? pairs.map(([, q, v]) => (pairs.length > 1 ? `${q} → ${v}` : v)).join(' · ') : res.text;
@@ -4872,7 +4883,7 @@ function askDoneHtml(e, res, byMessage) {
 }
 // a card of several questions: the shown one alone is enough (it goes to its terminal, the next one shows here), except
 // for one with several choices, which goes along as text with the answers to the others
-const askReady = (q) => { const a = askOf(q.id); return (a.text.trim() || a.picks.size) && (q.tabs.length < 2 || !q.multi || a.rest.trim()); };
+const askReady = (q) => { const a = askOf(q.id); return (a.text.trim() || a.picks.size) && (q.tabs.length < 2 || !q.multi || !q.chat || a.rest.trim()); }; // without "Chat about this" (newer versions) each one is answered in its terminal
 // a question card with all its questions (from the transcript; the terminal shows one at a time): each with its
 // options and a field for an own answer; sent together, answered in the terminal one after the other
 const askAllOf = (q) => { const a = askOf(q.id); if (!a.per || a.per.length !== q.all.length) a.per = q.all.map(() => ({ picks: new Set(), text: '' })); return a.per; };
@@ -4898,6 +4909,7 @@ document.addEventListener('click', async (e) => {
   if (opt) { const [i, k] = opt.dataset.askQopt.split(':').map(Number), p = per[i]; if (q.all[i].multi) { if (p.picks.has(k)) p.picks.delete(k); else p.picks.add(k); } else p.picks = new Set([k]); p.text = ''; return renderAgentLive(); }
   if (recb) { q.all.forEach((x, i) => { const r = x.options.map((o, k) => (REC_RE.test(o.label) ? k : -1)).filter((k) => k >= 0); if (r.length) { per[i].picks = new Set(x.multi ? r : [r[0]]); per[i].text = ''; } }); if (!askAllReady(q)) return renderAgentLive(); } // the rest: still to answer
   const answers = per.map((p, i) => (p.text.trim() ? { text: p.text.trim() } : q.all[i].multi ? { choices: [...p.picks] } : { choice: [...p.picks][0] }));
+  answers.forEach((v, i) => askSent.set(askKey(q.all[i].question), v.text ?? (v.choices ?? [v.choice]).map((k) => q.all[i].options[k].label).join(', ')));
   askState.set(id, { busy: true }); renderAgentLive();
   try { await agentPost('answer', { session: ag.term, id, answer: { answers } }); askState.set(id, { sent: true }); const L = termLog.get(ag.term); if (L) { L.sentAt = Date.now(); L.waitStart = L.sentAt; } }
   catch (err) { askState.set(id, { err: err.message }); ag.note = '✕ ' + err.message; }
@@ -4921,8 +4933,9 @@ function askCardHtml(q, canAnswer) {
     <div class="ask-block">${(perm || rev) && q.detail ? `<pre class="ask-detail">${esc(q.detail)}</pre>` : ''}${q.tabs[0] ? `<span class="ask-tag">${esc(q.tabs[0])}</span>` : ''}${rev ? '' : `<div class="ask-q">${esc(q.question)}${q.multi ? ' <span class="muted">(several possible)</span>' : ''}</div>`}
       <div class="ask-opts">${q.options.map((o, k) => { const rec = /\(recommended\)/i.test(o.label); return `<button type="button" class="ask-opt ${rec ? 'rec' : ''}" data-ask-opt="${k}" aria-pressed="${a.picks.has(k)}" ${off ? 'disabled' : ''}><b>${k + 1}. ${esc(o.label.replace(/\s*\(recommended\)/i, ''))}${rec ? ' <i class="ask-rec">recommended</i>' : ''}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</button>`; }).join('')}</div>
       ${!rev && (!perm || q.chat) ? `<input class="ask-text" data-ask-text value="${esc(a.text)}" placeholder="${perm ? '…or decline and tell it what to do instead' : '…or your own answer'}" ${off ? 'disabled' : ''}>` : ''}</div>
-    ${q.tabs.length > 1 ? `<div class="ask-block"><div class="ask-q">${esc(q.tabs.slice(1).join(', '))} <span class="muted">· ${q.multi ? 'your answers to these go along as text' : 'they follow here one by one; or answer them now as text (then everything goes along as one message)'}</span></div><input class="ask-text" data-ask-rest value="${esc(a.rest)}" placeholder="${q.multi ? '' : 'Optional: '}your answers to ${esc(q.tabs.slice(1).join(', '))}" ${off ? 'disabled' : ''}></div>` : ''}
-    ${canAnswer ? `<div class="ag-row">${q.options.some((o) => /\(recommended\)/i.test(o.label)) || q.tabs.length > 1 ? `<button class="btn" type="button" data-ask-rec ${off ? 'disabled' : ''} title="${q.tabs.length > 1 ? 'Take its recommended option for every question' : q.multi ? 'Take all the options it recommends' : 'Take the option it recommends'}">👍 Recommended</button>` : ''}<button class="btn primary" type="button" data-ask-send ${askReady(q) && !off ? '' : 'disabled'}>${st.busy ? '<span class="ag-spin"></span>Answering…' : st.sent ? '✓ Sent' : 'Send answer'}</button>${st.err ? `<span class="ag-note warn">✕ ${esc(st.err)}</span>` : '<span class="ag-note">goes to its terminal as if you answered it there</span>'}</div>`
+    ${q.tabs.length > 1 && !q.chat ? `<div class="ask-block"><div class="ask-q">${esc(q.tabs.slice(1).join(', '))} <span class="muted">· they follow here one by one</span></div></div>` : ''}
+    ${q.tabs.length > 1 && q.chat ? `<div class="ask-block"><div class="ask-q">${esc(q.tabs.slice(1).join(', '))} <span class="muted">· ${q.multi ? 'your answers to these go along as text' : 'they follow here one by one; or answer them now as text (then everything goes along as one message)'}</span></div><input class="ask-text" data-ask-rest value="${esc(a.rest)}" placeholder="${q.multi ? '' : 'Optional: '}your answers to ${esc(q.tabs.slice(1).join(', '))}" ${off ? 'disabled' : ''}></div>` : ''}
+    ${canAnswer ? `<div class="ag-row">${q.options.some((o) => /\(recommended\)/i.test(o.label)) || (q.tabs.length > 1 && q.chat) ? `<button class="btn" type="button" data-ask-rec ${off ? 'disabled' : ''} title="${q.tabs.length > 1 && q.chat ? 'Take its recommended option for every question' : q.multi ? 'Take all the options it recommends' : 'Take the option it recommends'}">👍 Recommended</button>` : ''}<button class="btn primary" type="button" data-ask-send ${askReady(q) && !off ? '' : 'disabled'}>${st.busy ? '<span class="ag-spin"></span>Answering…' : st.sent ? '✓ Sent' : 'Send answer'}</button>${st.err ? `<span class="ag-note warn">✕ ${esc(st.err)}</span>` : '<span class="ag-note">goes to its terminal as if you answered it there</span>'}</div>`
       : '<div class="ag-note">Answer it in its terminal, or <b>✎ Write to it</b> to answer here.</div>'}</div>`;
 }
 document.addEventListener('click', async (e) => { // Close on a /btw overlay open in its terminal
@@ -4942,6 +4955,7 @@ document.addEventListener('click', async (e) => {
   const a = askOf(id);
   if (opt) { const k = Number(opt.dataset.askOpt); if (q.multi) { if (a.picks.has(k)) a.picks.delete(k); else a.picks.add(k); } else a.picks = new Set([k]); a.text = ''; return renderAgentLive(); }
   const answer = recb ? { recommended: true } : a.text.trim() ? { text: a.text.trim() } : q.multi ? { choices: [...a.picks] } : { choice: [...a.picks][0] };
+  if (!recb && !q.kind && !a.rest.trim()) askSent.set(askKey(q.question), answer.text ?? (answer.choices ?? [answer.choice]).map((k) => q.options[k].label).join(', '));
   askState.set(id, { busy: true }); renderAgentLive();
   try { await agentPost('answer', { session: ag.term, id, answer, rest: a.rest }); askState.set(id, { sent: true }); const L = termLog.get(ag.term); if (L) { L.sentAt = Date.now(); L.waitStart = L.sentAt; } }
   catch (err) { askState.set(id, { err: err.message }); ag.note = '✕ ' + err.message; } // also in the panel's note: the card goes away once the question has closed

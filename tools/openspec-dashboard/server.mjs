@@ -1583,54 +1583,74 @@ async function pickOption(q, k) {
   const moves = k - q.cursor;
   return moves ? termScript(q.tty, 'type', (moves > 0 ? '\x1b[B' : '\x1b[A').repeat(Math.abs(moves))) : termScript(q.tty, 'enter', '');
 }
+// the tab line of a card of several questions: older versions "←  ☐ Scope  ✔ Errors  ✔ Submit  →" (marks before the
+// labels), newer ones "Ask  Scope ✔   Errors   Submit" (a ✔ after the answered ones); one question: "Ask · Scope"
+const TAB_LINE = /^\s*(?:←.*→|Ask\s{2,}\S.*\s{2,}Submit|Ask\s+·\s+\S.*)\s*$/;
+function tabsOf(line) {
+  if (!line || /^\s*Ask\s+·/.test(line)) return [];
+  const parts = line.trim().replace(/^←\s*/, '').replace(/\s*→$/, '').split(/\s{2,}/).filter(Boolean);
+  const old = parts.some((t) => /^[☐☒✔✓]\s/.test(t));
+  return parts.filter((t, i) => !(i === 0 && !old && t === 'Ask'))
+    .map((t) => (old ? { done: !/^☐/.test(t), label: t.replace(/^[☐☒✔✓]\s+/, '') } : { done: /\s[✔✓]$/.test(t), label: t.replace(/\s+[✔✓]$/, '') }))
+    .map((t) => ({ ...t, label: t.label.trim() })).filter((t) => t.label && !/^Submit$/i.test(t.label));
+}
+const TYPE_RE = /^Type something(?: else)?\.?$/i; // the own answer's field while empty: "Type something." (older), "Type something else"
 function screenAsk(screen) {
   const ls = String(screen ?? '').replace(/\s+$/, '').split('\n').slice(-60);
-  const foot = ls.findLastIndex((l) => /Enter to select/.test(l));
+  // the footer: "… Enter to select · Esc to cancel"; several choices (newer versions): "… Space to toggle · Esc to cancel"
+  const foot = ls.findLastIndex((l) => /Enter to select|Space to toggle/.test(l));
   if (foot < 0) return screenPermission(ls);
   const optRe = /^\s*(?:❯\s*)?(\d+)\.\s+(.*?)\s*$/;
-  // the last step of a card of several questions: "Review your answers", then "❯ 1. Submit answers" and "2. Cancel"
-  const rev = ls.findLastIndex((l, i) => i < foot && foot - i < 40 && /Review your answers/.test(l));
-  if (rev >= 0 && submitMove(ls.slice(rev, foot + 1).join('\n')) != null) {
+  // the last step of a card of several questions: the answers ("Color → Red", older versions under "Review your
+  // answers"), then "❯ 1. Submit answers" and "2. Cancel"
+  const subAt = ls.findLastIndex((l, i) => i < foot && foot - i < 12 && /^\s*(?:❯\s*)?\d+\.\s+Submit answers\s*$/.test(l));
+  if (subAt >= 0) {
+    const top = ls.slice(0, subAt).findLastIndex((l, i) => i > subAt - 40 && (/Review your answers/.test(l) || TAB_LINE.test(l) || /^\s*─{10,}\s*$/.test(l)));
     const options = [], body = []; let cursor = null;
-    for (const l of ls.slice(rev + 1, foot)) {
+    for (const l of ls.slice(top + 1, foot)) {
       const m = l.match(optRe);
       if (m) { if (/^\s*❯/.test(l)) cursor = Number(m[1]); options.push({ label: m[2], description: '' }); }
-      else if (!options.length && l.trim() && !/^─{5,}/.test(l.trim())) body.push(l.trim());
+      else if (!options.length && l.trim() && !/^─{5,}/.test(l.trim()) && !/Review your answers/.test(l)) body.push(l.trim());
     }
     return { kind: 'review', menu: 'arrows', cursor, question: 'Review your answers', title: '', detail: body.join('\n').slice(0, 3000), multi: false, tabs: [], tabCount: 0, options, chat: null };
   }
-  const first = ls.findIndex((l, i) => i < foot && optRe.test(l) && ls.slice(0, i).every((x) => !/Enter to select/.test(x)) && i > foot - 40);
+  const first = ls.findIndex((l, i) => i < foot && optRe.test(l) && ls.slice(0, i).every((x) => !/Enter to select|Space to toggle/.test(x)) && i > foot - 40);
   if (first < 0) return null;
-  const options = []; let chat = null, multi = false, cursor = null, typeN = null;
+  const options = []; let chat = null, multi = false, cursor = null, typeN = null, nextN = null, n = 0;
   for (let i = first; i < foot; i++) {
     const m = ls[i].match(optRe);
     if (m) {
-      if (/^\s*❯/.test(ls[i])) cursor = Number(m[1]); // the selected line (arrow keys move from there)
+      n = Number(m[1]);
+      if (/^\s*❯/.test(ls[i])) cursor = n; // the selected line (arrow keys move from there)
       let label = m[2]; const box = label.match(/^\[(.)\]\s*/);
       if (box) { multi = true; label = label.slice(box[0].length); }
-      if (/^Chat about this$/i.test(label)) chat = Number(m[1]);
-      else if (/^Type something\.?$/i.test(label)) typeN = Number(m[1]); // the own answer: selected, then typed
-      else options.push({ n: Number(m[1]), label, description: '' });
+      if (/^Chat about this$/i.test(label)) chat = n;
+      else if (TYPE_RE.test(label)) typeN = n; // the own answer: selected, then typed
+      else options.push({ n, label, description: '', ...(box ? { on: box[1].trim() !== '' } : {}) });
       continue;
     }
     const t = ls[i].trim();
-    if (!t || /^─{5,}/.test(t) || /^Submit$/.test(t)) continue;
+    // several choices (newer versions): "Next" (or "Submit") below the options, the line after the last number
+    if (/^(?:❯\s*)?(?:Next|Submit)$/.test(t) && n) { nextN = n + 1; if (/^❯/.test(t)) cursor = nextN; continue; }
+    if (!t || /^─{5,}/.test(t)) continue;
     const o = options.at(-1);
-    if (o && /^\s{4,}/.test(ls[i]) && o.n === options.length) o.description = (o.description ? o.description + ' ' : '') + t;
+    if (o && /^\s{4,}/.test(ls[i]) && o.n === n) o.description = (o.description ? o.description + ' ' : '') + t;
   }
-  if (!chat || !options.length) return null; // e.g. the review screen of several questions, or another prompt
+  // a question card has its own-answer field ("Type something…") or, in older versions, "Chat about this"; other
+  // menus with "Enter to select" (pickers, settings) have neither
+  if ((!chat && !typeN) || !options.length) return null;
   let q = first - 1; while (q >= 0 && !ls[q].trim()) q--;
-  // the question's lines; newer versions draw a bar on their left ("│ Every import …")
-  const qLines = []; while (q >= 0 && ls[q].trim() && !/^\s*←.*→\s*$/.test(ls[q]) && !/^─{5,}/.test(ls[q].trim())) qLines.unshift(ls[q].trim().replace(/^[│┃|]\s?/, '')), q--;
-  const tabLine = ls.slice(Math.max(0, first - 12), first).findLast((l) => /^\s*←.*→\s*$/.test(l));
-  // the tabs of a card of several questions; answered ones are checked (☒/✔), the last is "✔ Submit". tabs: the open
-  // ones, the shown question first (taken to be the first open one), tabCount: all questions of the card
-  const tabsAll = tabLine ? [...tabLine.matchAll(/([☐☒✔✓])\s+(.+?)(?=\s{2,}|\s*→|$)/g)].map((m) => ({ done: m[1] !== '☐', label: m[2].trim() })).filter((t) => !/^Submit$/i.test(t.label)) : [];
+  // the question's lines; some versions draw a bar on their left ("│ Every import …"); above them the tabs or "Ask · …"
+  const qLines = []; while (q >= 0 && ls[q].trim() && !TAB_LINE.test(ls[q]) && !/^─{5,}/.test(ls[q].trim())) qLines.unshift(ls[q].trim().replace(/^[│┃|]\s?/, '')), q--;
+  const tabLine = ls.slice(Math.max(0, first - 12), first).findLast((l) => TAB_LINE.test(l));
+  // the tabs of a card of several questions; answered ones are checked. tabs: the open ones, the shown question first
+  // (taken to be the first open one), tabCount: all questions of the card
+  const tabsAll = tabsOf(tabLine);
   const open = tabsAll.filter((t) => !t.done).map((t) => t.label);
   const tabs = open.length ? open : tabsAll.map((t) => t.label), tabCount = tabsAll.length;
   const question = qLines.join(' ').trim();
   if (!question) return null;
-  return { question, multi, tabs, tabCount, ...(tabCount > 1 ? { menu: 'arrows' } : {}), cursor, typeN, options: options.map(({ label, description }) => ({ label, description: description === label || description === label.replace(/\s*\(recommended\)/i, '') ? '' : description })), chat };
+  return { question, multi, tabs, tabCount, ...(tabCount > 1 || !chat ? { menu: 'arrows' } : {}), cursor, typeN, nextN, options: options.map(({ label, description, on }) => ({ label, description: description === label || description === label.replace(/\s*\(recommended\)/i, '') ? '' : description, ...(on != null ? { on } : {}) })), chat };
 }
 // the question on the screen is the one of the card: compared by letters and digits only (the terminal wraps it, may
 // draw quotes and dashes differently and cuts nothing at the start)
@@ -1692,25 +1712,46 @@ function transcriptAskOf(sid) {
   return all;
 }
 // one question of a card answered in its terminal: arrow keys from the selected line to the option, or to the field for
-// an own answer ("Type something.", right after the options: nOpts + 1) and the text; the Return that follows picks it.
+// an own answer ("Type something…", right after the options: nOpts + 1) and the text; the Return that follows picks it.
 // Newer versions take a text typed with its Return in one go as pasted (the Return becomes a new line in the field), so
 // while the same question still shows, Return again on its own. A field that holds the text already (an attempt
-// before) only gets the Return; one with another text is left alone
+// before) only gets the Return; one with another text is left alone.
+// Several choices (newer versions, without "Chat about this"): Return toggles the box of the selected line, so each
+// choice (and the own text) is toggled on its own, then "Next" below them moves on
 async function answerStep(tty, cur, v, nOpts, what = 'The question') {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const typeN = nOpts != null ? nOpts + 1 : cur.typeN;
+  const move = (from, to) => (to > from ? '\x1b[B' : '\x1b[A').repeat(Math.abs(to - from));
+  if (cur.multi && !cur.chat) {
+    const nextN = cur.nextN ?? (nOpts ?? cur.options.length) + 2;
+    const ks = [...new Set(v.choices ?? (v.choice != null ? [v.choice] : []))].sort((x, y) => x - y);
+    if (!ks.length && v.text == null) throw httpError(400, `${what}: pick at least one option.`);
+    if (cur.options.some((o) => o.on)) throw httpError(409, `${what} has boxes ticked in its terminal already: answer it there.`);
+    let at = cur.cursor ?? 1;
+    for (const k of ks) { await termScript(tty, 'type', move(at, k + 1)); at = k + 1; await wait(250); } // Return toggles
+    if (v.text != null) {
+      if (!typeN) throw httpError(409, `${what} takes no own text in its terminal; pick its options.`);
+      await termScript(tty, 'type', move(at, typeN) + v.text.replace(/\s*\n\s*/g, ' ')); at = typeN; await wait(400);
+    }
+    await (move(at, nextN) ? termScript(tty, 'type', move(at, nextN)) : termScript(tty, 'enter', '')); // "Next"
+    for (let t = 0; t < 3; t++) {
+      await wait(1000);
+      const now = screenAsk((await termScript(tty, 'check', '')).out);
+      if (!now || now.kind || !sameQuestion(now.question, cur.question)) return;
+    }
+    throw httpError(502, `${what} did not take the answers: finish it in its terminal (Return ticks a box, then "Next").`);
+  }
   const target = v.text != null ? typeN : v.choice + 1;
   if (!target) throw httpError(409, `${what} takes no own text in its terminal; pick one of its options.`);
   let text = v.text != null ? v.text.replace(/\s*\n\s*/g, ' ') : '';
   if (v.text != null) {
     const inField = cur.typeN ? '' : cur.options[typeN - 1]?.label ?? '';
-    if (inField && !/^Type something\.?$/i.test(inField)) {
+    if (inField && !TYPE_RE.test(inField)) {
       if (!squash(text).startsWith(squash(inField).slice(0, 40))) throw httpError(409, `${what} has another text in its field in the terminal: clear it there, then send again.`);
       text = '';
     }
   }
-  const moves = target - (cur.cursor ?? 1);
-  const keys = (moves > 0 ? '\x1b[B' : '\x1b[A').repeat(Math.abs(moves)) + text;
+  const keys = move(cur.cursor ?? 1, target) + text;
   await (keys ? termScript(tty, 'type', keys) : termScript(tty, 'enter', ''));
   for (let t = 0; t < 3; t++) {
     await wait(1000);
@@ -1722,8 +1763,8 @@ async function answerStep(tty, cur, v, nOpts, what = 'The question') {
 }
 // answers every question of the card in the terminal, one after the other, as if picked there: for each, the screen
 // must show that question; arrow keys from the selected line to the option (or to "Type something." followed by the
-// own text), and the Return that follows picks it and moves on. Several questions end with "Review your answers",
-// where Return submits. (Digits are not used: the Return after one would answer the next question too)
+// own text), and the Return that follows picks it and moves on. Several questions end with the review of the answers
+// ("❯ 1. Submit answers"), where Return submits. (Digits are not used: the Return after one would answer the next question too)
 async function answerAll(tty, all, ans) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const shown = screenAsk((await termScript(tty, 'check', '')).out);
@@ -1739,9 +1780,9 @@ async function answerAll(tty, all, ans) {
   }
   for (let t = 0; t < 10; t++) { // several questions: the review, "❯ 1. Submit answers" (arrow keys to it when not selected)
     const out = (await termScript(tty, 'check', '')).out;
-    const sub = /Review your answers/.test(out) && submitMove(out);
-    if (sub != null && sub !== false) { await (sub ? termScript(tty, 'type', (sub > 0 ? '\x1b[B' : '\x1b[A').repeat(Math.abs(sub))) : termScript(tty, 'enter', '')); return; }
-    if (!/Review your answers/.test(out) && !screenAsk(out)) return; // one question: answered already
+    const sub = submitMove(out);
+    if (sub != null) { await (sub ? termScript(tty, 'type', (sub > 0 ? '\x1b[B' : '\x1b[A').repeat(Math.abs(sub))) : termScript(tty, 'enter', '')); return; }
+    if (!screenAsk(out)) return; // one question: answered already
     await wait(400);
   }
   throw httpError(502, 'The answers are in, but "Submit answers" did not show: submit them in its terminal.');
@@ -2378,18 +2419,24 @@ function createAgent(project) {
         return all[i].multi ? { choices: ks } : { choice: ks[0] };
       });
       const said = (i) => ans[i].text ?? (ans[i].choices ?? [ans[i].choice]).map((k) => all[i].options[k].label.replace(/\s*\(recommended\)/i, '').trim()).join(', ');
-      if (!all.some((x2) => x2.multi)) { await answerAll(q.tty, all, ans); screenAskCache.delete(x.pid); return { answered: 'direct' }; }
+      if (!all.some((x2) => x2.multi) || !q.chat) { await answerAll(q.tty, all, ans); screenAskCache.delete(x.pid); return { answered: 'direct' }; }
       // several choices per question: closed with "Chat about this", the answers follow as one message
       a = { text: all.map((x2, i) => `${x2.question} → ${said(i)}`).join(' · '), whole: true }; rest = null; q.tabs = [];
     }
     // a card of several questions without the hook (only the shown question is known): that one answered in its
     // terminal as if picked there (arrow keys to the option, or to "Type something." and the text, then Return); the
     // next one then shows here, at the end "Submit answers". Answers to the others as text go the way below instead
-    if (q.tabCount > 1 && !q.kind && !q.multi && !a.recommended && !String(rest ?? '').trim()) {
+    // Newer versions have no "Chat about this": every question is answered there that way, one at a time (several
+    // choices too; 👍 picks the recommended ones), answers to the other questions follow when they show
+    if (!q.kind && (!q.chat || (q.tabCount > 1 && !q.multi && !a.recommended && !String(rest ?? '').trim()))) {
       const text = typeof a.text === 'string' && a.text.trim() ? a.text.trim().slice(0, 1000) : null;
-      const k = Number(a.choice);
-      if (!text && !q.options[k]) throw httpError(400, 'Pick an option or write an answer.');
-      await answerStep(q.tty, q, text ? { text } : { choice: k });
+      let ks = (Array.isArray(a.choices) ? a.choices : a.choice != null ? [a.choice] : []).map(Number).filter((k) => q.options[k]);
+      if (a.recommended) {
+        ks = q.options.map((o, k) => (/\(recommended\)/i.test(o.label) ? k : -1)).filter((k) => k >= 0);
+        if (!ks.length) throw httpError(400, 'None of its options is marked as recommended: pick one.');
+      }
+      if (!text && !ks.length) throw httpError(400, 'Pick an option or write an answer.');
+      await answerStep(q.tty, q, q.multi ? { choices: text ? [] : ks, ...(text ? { text } : {}) } : text ? { text } : { choice: ks[0] });
       screenAskCache.delete(x.pid);
       return { answered: 'step' };
     }
