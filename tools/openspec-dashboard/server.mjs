@@ -1342,7 +1342,7 @@ async function appleScript(script, args) {
 const squash = (t) => t.replace(/\s+/g, ' ').trim();
 // the input box of Claude Code: the lines between the last two horizontal rules
 const inputBox = (contents) => { const ls = contents.replace(/\s+$/, '').split('\n'); const rules = ls.map((l, i) => (/^─{10,}/.test(l.trim()) ? i : -1)).filter((i) => i >= 0); return rules.length >= 2 ? squash(ls.slice(rules.at(-2) + 1, rules.at(-1)).join(' ')).replace(/^❯\s*/, '') : ''; };
-const ASKING = /Do you want to|\b1\. Yes\b|❯ 1\.|Enter to confirm|Enter to select|Esc to cancel/; // a question or menu of Claude Code (permission, trust, choice)
+const ASKING = /Do you want to|\b1\. Yes\b|❯ 1\.|Enter to confirm|Enter to select|Esc to cancel/i; // a question or menu of Claude Code (permission, trust, choice)
 async function typeInto(pid, text, { own = false } = {}) {
   if (!own) await termLocks.get(pid)?.catch(() => {}); // a /btw overlay is open there: every key would go to it
   if (process.platform === 'darwin') await termAppOf(pid); // a session that just started: wait for the lookup
@@ -1542,7 +1542,7 @@ const askQuestions = (input) => (Array.isArray(input?.questions) ? input.questio
 function screenPermission(ls) {
   const qi = ls.findLastIndex((l, i) => /\S.*\?\s*$/.test(l) && /^\s*(?:❯\s*)?1\.\s/.test(ls.slice(i + 1).find((x) => x.trim()) ?? ''));
   if (qi < 0) return screenMenu(ls);
-  if (qi < 0 || ls.slice(qi).some((l) => /Enter to select/.test(l))) return null;
+  if (qi < 0 || ls.slice(qi).some((l) => /Enter to select/i.test(l))) return null;
   const optRe = /^\s*(?:❯\s*)?(\d+)\.\s+(.*?)\s*$/, options = [];
   for (let i = qi + 1; i < ls.length; i++) {
     const m = ls[i].match(optRe);
@@ -1562,7 +1562,7 @@ function screenPermission(ls) {
 // a confirmation without numbers (e.g. "Permanently delete "…"?" with "❯ No" and "Yes"): the question, then only short
 // option lines (❯ marks the selected one), then the footer "Esc to cancel"; answered with arrow keys and Return
 function screenMenu(ls) {
-  const foot = ls.findLastIndex((l) => /Esc to cancel|Enter to confirm/.test(l));
+  const foot = ls.findLastIndex((l) => /Esc to cancel|Enter to confirm/i.test(l));
   if (foot < 0 || ls.slice(foot + 1).some((l) => l.trim())) return null;
   const qi = ls.slice(0, foot).findLastIndex((l) => /\S.*\?\s*$/.test(l));
   if (qi < 0) return null;
@@ -1597,8 +1597,9 @@ function tabsOf(line) {
 const TYPE_RE = /^Type something(?: else)?\.?$/i; // the own answer's field while empty: "Type something." (older), "Type something else"
 function screenAsk(screen) {
   const ls = String(screen ?? '').replace(/\s+$/, '').split('\n').slice(-60);
-  // the footer: "… Enter to select · Esc to cancel"; several choices (newer versions): "… Space to toggle · Esc to cancel"
-  const foot = ls.findLastIndex((l) => /Enter to select|Space to toggle/.test(l));
+  // the footer: "… Enter to select · Esc to cancel"; several choices (newer versions): "… Space to toggle · Esc to cancel";
+  // 2.1.346 writes it in lower case ("↑/↓ to navigate · enter to select · esc to cancel")
+  const foot = ls.findLastIndex((l) => /Enter to select|Space to toggle/i.test(l));
   if (foot < 0) return screenPermission(ls);
   const optRe = /^\s*(?:❯\s*)?(\d+)\.\s+(.*?)\s*$/;
   // the last step of a card of several questions: the answers ("Color → Red", older versions under "Review your
@@ -1614,7 +1615,7 @@ function screenAsk(screen) {
     }
     return { kind: 'review', menu: 'arrows', cursor, question: 'Review your answers', title: '', detail: body.join('\n').slice(0, 3000), multi: false, tabs: [], tabCount: 0, options, chat: null };
   }
-  const first = ls.findIndex((l, i) => i < foot && optRe.test(l) && ls.slice(0, i).every((x) => !/Enter to select|Space to toggle/.test(x)) && i > foot - 40);
+  const first = ls.findIndex((l, i) => i < foot && optRe.test(l) && ls.slice(0, i).every((x) => !/Enter to select|Space to toggle/i.test(x)) && i > foot - 40);
   if (first < 0) return null;
   const options = []; let chat = null, multi = false, cursor = null, typeN = null, nextN = null, n = 0;
   for (let i = first; i < foot; i++) {
