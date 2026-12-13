@@ -1753,11 +1753,12 @@ body.remote #folder-btn, body.remote #hm-install { display: none !important; }
 .agent-panel .press-canvas { opacity: 1; background: #0d1117; animation: press-in .7s ease-out; } /* fades in, no hard cut */
 @keyframes press-in { from { opacity: 0; } }
 /* a minimized pop out: a terminal icon in the bottom right corner; a click pops the session out again */
-.pip-dock { position: fixed; right: 18px; bottom: 18px; z-index: 60; }
+.pip-dock { position: fixed; right: 18px; bottom: 18px; z-index: 60; display: flex; flex-direction: row-reverse; gap: 10px; }
+.pip-dock-item { position: relative; }
 .pip-dock-btn { width: 48px; height: 48px; border-radius: 50%; border: 1px solid #00d65a; background: #0d1117; color: #00d65a; display: grid; place-items: center; cursor: pointer; box-shadow: 0 0 14px rgba(0, 214, 90, .45), var(--shadow); }
 .pip-dock-btn:hover { box-shadow: 0 0 22px rgba(0, 214, 90, .7), var(--shadow); }
 .pip-dock-x { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; border: 0; font-size: 10px; line-height: 1; background: var(--surface); color: var(--muted); box-shadow: var(--shadow); cursor: pointer; display: none; }
-.pip-dock:hover .pip-dock-x, .pip-dock:focus-within .pip-dock-x { display: block; }
+.pip-dock-item:hover .pip-dock-x, .pip-dock-item:focus-within .pip-dock-x { display: block; }
 /* while the press runs the conversation steps back (nothing new comes until the compaction is done) */
 .agent-panel.press-on #ag-thread { opacity: .22; transition: opacity .6s; }
 .agent-panel.press-on #ag-thread .term-state { opacity: 1; }
@@ -5218,11 +5219,15 @@ function splitOpen() {
 // panel" and "Minimize". Without that API a popup window. The panel lets go of it meanwhile; one pop out at a time.
 // Closing the window (its ✕, Chrome's "back to tab" or "Back to the panel") brings it back into the panel (a session in
 // write mode), with what was typed and not sent. "Minimize" closes it and leaves an icon in the page's bottom right
-// corner (kept across reloads): a click pops it out again.
+// corner (kept across reloads): a click pops it out again. Each project has one such icon (the overview one too), and
+// the corner shows only the one of the project open: another project's comes back after switching to it in the
+// project list. Minimizing replaces the project's icon (the session itself goes on); a pop out open when another one
+// pops out, or when the page goes (another project, a reload: the browser closes its picture-in-picture window),
+// becomes its project's icon.
 // The kinds: term (a terminal session), chat (Assistant, Brainstorm, a session's chat), ticket, scout (a candidate's
 // chat) and new (the new-project brainstorm).
 const pip = { win: null, s: null, key: null, min: false, leaving: false };
-addEventListener('pagehide', () => { pip.leaving = true; });
+addEventListener('pagehide', () => { pip.leaving = true; if (pip.win && pip.s && pip.doc && !EMBED) pipDockAdd(pip.s); });
 // "Review and save…" in a popped out brainstorm: the ticket form opens here, in this project's backlog
 addEventListener('storage', (e) => {
   if (e.key !== 'osd-tk-open' || !e.newValue || EMBED) return;
@@ -5233,18 +5238,26 @@ addEventListener('storage', (e) => {
   window.focus();
 }); // the page itself goes (a reload): its pop out closes with it, nothing to bring back
 const PIP_DOCK = 'osd-pip-dock';
-const pipDockGet = () => { try { return JSON.parse(localStorage.getItem(PIP_DOCK) || 'null'); } catch { return null; } };
-const pipDockSet = (s) => { try { if (s) localStorage.setItem(PIP_DOCK, JSON.stringify(s)); else localStorage.removeItem(PIP_DOCK); } catch { /* not kept */ } pipDockRender(); };
+// the icons in the corner, one per project (an older version kept a single one); shown: the one of this page's project
+const pipDockList = () => { try { const v = JSON.parse(localStorage.getItem(PIP_DOCK) || 'null'); return Array.isArray(v) ? v.filter(Boolean) : v ? [v] : []; } catch { return []; } };
+const pipDockSave = (list) => { try { if (list.length) localStorage.setItem(PIP_DOCK, JSON.stringify(list)); else localStorage.removeItem(PIP_DOCK); } catch { /* not kept */ } pipDockRender(); };
+const pipDockProj = (s) => s?.projectId || null;
+const pipDockAdd = (s) => { if (!s) return; pipDockSave([...pipDockList().filter((x) => pipDockProj(x) !== pipDockProj(s)), s]); };
+const pipDockDrop = (s) => { const k = popKey(s); pipDockSave(pipDockList().filter((x) => popKey(x) !== k)); };
+addEventListener('storage', (e) => { if (e.key === PIP_DOCK) pipDockRender(); }); // another tab or window of the dashboard changed them
 const POP_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="vertical-align:-2px;margin-right:3px"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="12" y="12" width="7" height="5" rx="1" fill="currentColor"/></svg>';
 const popBtnHtml = (what, hidden = false) => `<button class="link ag-splitbtn" type="button" data-ag-pip ${hidden ? 'hidden ' : ''}aria-label="Pop out" title="${esc(`Detach ${what} into a small window that stays on top of other apps (picture in picture)`)}">${POP_SVG}<span class="lbl">Pop out</span></button>`;
 const pipTerm = (s) => !s.kind || s.kind === 'term';
 function pipDockRender() {
-  const s = AGENT_TOKEN && !EMBED ? pipDockGet() : null;
+  const list = AGENT_TOKEN && !EMBED ? pipDockList() : [], i = list.findLastIndex((s) => pipDockProj(s) === (PROJECT || null));
   let el = $('pip-dock');
-  if (!s) { el?.remove(); return; }
+  if (i < 0) { el?.remove(); return; }
   if (!el) { el = document.createElement('div'); el.id = 'pip-dock'; el.className = 'pip-dock'; document.body.append(el); }
+  el.innerHTML = pipDockItemHtml(list[i], i);
+}
+function pipDockItemHtml(s, i) {
   const icon = pipTerm(s) ? '<rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 10 3 2.5L7 15M12.5 15H17"/>' : '<path d="M20.5 11.5a8 8 0 0 1-11.7 7.1L3.5 20l1.4-4.9a8 8 0 1 1 15.6-3.6Z"/>';
-  el.innerHTML = `<button type="button" class="pip-dock-btn" data-pip-dock title="${esc(`Pop out again: ${s.label}`)}" aria-label="${esc(`Pop out ${pipTerm(s) ? 'the session ' : ''}${s.label} again`)}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg></button><button type="button" class="pip-dock-x" data-pip-dock-x title="Remove the icon" aria-label="Remove the icon">✕</button>`;
+  return `<div class="pip-dock-item"><button type="button" class="pip-dock-btn" data-pip-dock="${i}" title="${esc(`Pop out again: ${s.label}`)}" aria-label="${esc(`Pop out ${pipTerm(s) ? 'the session ' : ''}${s.label} again`)}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg></button><button type="button" class="pip-dock-x" data-pip-dock-x="${i}" title="Remove the icon" aria-label="Remove the icon">✕</button></div>`;
 }
 const pipLabel = (x) => termMs(x) || (x.prompt ? x.prompt.replace(/\s+/g, ' ').slice(0, 40) : `session ${x.sessionId.slice(0, 8)}`);
 // the page that shows one panel: a terminal session like one half of side by side, the others by their own parameters
@@ -5286,10 +5299,15 @@ function pipSpec() {
   return cur ? { kind: 'term', sid: cur.sessionId, projectId: cur.projectId || PROJECT || null, label: pipLabel(cur) } : null;
 }
 async function pipOpenFor(s) {
-  try { pip.min = false; pip.win?.close(); } catch { /* gone */ }
+  // the one popped out before (maybe of another project) goes to the corner; pip.win is let go first, so its closing
+  // does not bring it back into the panel (or switch to its project)
+  const old = pip.win, prev = old && pip.s && popKey(pip.s) !== popKey(s) ? pip.s : null;
+  Object.assign(pip, { win: null, min: false });
+  try { if (pip.doc) old?.close(); } catch { /* gone */ }
+  if (prev) pipDockAdd(prev);
   const src = new URL(popUrl(s), location.href).href;
   pip.key = new URL(src).search; // what its page hands back under
-  pipDockSet(null);
+  pipDockDrop(s);
   if (window.documentPictureInPicture?.requestWindow) {
     const win = await documentPictureInPicture.requestWindow({ width: 440, height: 700 });
     const d = win.document;
@@ -5308,9 +5326,9 @@ async function pipOpenFor(s) {
     bar.querySelector('[data-back]').onclick = () => win.close();
     const f = d.createElement('iframe'); f.src = src; f.title = s.label; f.allow = 'microphone; clipboard-write';
     d.body.append(bar, f);
-    Object.assign(pip, { win, s, min: false });
+    Object.assign(pip, { win, s, min: false, doc: true });
     win.addEventListener('pagehide', () => { if (pip.win === win) pipClosed(); });
-  } else Object.assign(pip, { win: window.open(src, 'osd-pip', 'popup,width=440,height=700'), s, min: false });
+  } else Object.assign(pip, { win: window.open(src, 'osd-pip', 'popup,width=440,height=700'), s, min: false, doc: false });
   pipLeavePanel(s);
 }
 function pipLeavePanel(s) {
@@ -5322,7 +5340,7 @@ function pipLeavePanel(s) {
 function pipClosed() {
   const s = pip.s, key = pip.key; pip.win = null;
   if (!s || pip.leaving) return;
-  if (pip.min) return pipDockSet(s); // minimized: the icon in the corner
+  if (pip.min) return pipDockAdd(s); // minimized: an icon in the corner
   // back into the panel (a session in write mode): here when it is this page's project (or the overview), else there.
   // A moment later: the pop out hands over what it shows and what was typed when its page goes, after this window's
   setTimeout(() => {
@@ -5342,18 +5360,20 @@ function pipOpen(min) {
   popPut(popKey(s), s);
   return min ? pipMinimize(s) : pipOpenFor(s);
 }
-// straight to the icon in the corner, without the window first (a window already popped out closes; the icon holds one)
+// straight to an icon in the corner, without the window first (a window popped out before goes to the corner too)
 function pipMinimize(s) {
-  const old = pip.win; Object.assign(pip, { win: null, s: null, min: false });
+  const old = pip.win, prev = old && pip.s && popKey(pip.s) !== popKey(s) ? pip.s : null;
+  Object.assign(pip, { win: null, s: null, min: false });
   try { old?.close(); } catch { /* gone */ }
-  pipDockSet(s);
+  if (prev) pipDockAdd(prev);
+  pipDockAdd(s);
   pipLeavePanel(s);
 }
 document.addEventListener('click', (e) => {
-  if (e.target.closest?.('[data-pip-dock]')) { const s = pipDockGet(); if (s) pipOpenFor(s); return; }
-  if (e.target.closest?.('[data-pip-dock-x]')) pipDockSet(null);
+  const b = e.target.closest?.('[data-pip-dock]'), x = e.target.closest?.('[data-pip-dock-x]');
+  if (b) { const s = pipDockList()[Number(b.dataset.pipDock)]; if (s) pipOpenFor(s); return; }
+  if (x) { const s = pipDockList()[Number(x.dataset.pipDockX)]; if (s) pipDockDrop(s); }
 });
-setTimeout(pipDockRender, 0);
 function splitClose() {
   const el = $('split'); if (!el) return;
   el.hidden = true; el.innerHTML = ''; split.open = false; document.body.classList.remove('split-open');
@@ -7475,9 +7495,22 @@ const POP = EMBED && PARAMS.has('pop'), POP_KEY = location.search;
 if (POP) addEventListener('pagehide', () => popPut(POP_KEY, pipSpec()));
 let PROJECT = PARAMS.get('project');
 function withProject(u) { const p = PROJECT ?? (AGENT_TOKEN ? ag.ovProject : null); return p ? `${u}${u.includes('?') ? '&' : '?'}project=${encodeURIComponent(p)}` : u; } // the overview's ⌨ panel goes through the first followed project
+// the session each project (and the overview: '') was joined to when it was left, so switching back opens it again;
+// the panel of the page left does not go along to the other project
+const PROJ_TERM = 'osd-proj-term';
+const projTermAll = () => { try { return JSON.parse(localStorage.getItem(PROJ_TERM) || '{}') || {}; } catch { return {}; } };
+function projTermPut(id, v) {
+  const all = projTermAll();
+  if (JSON.stringify(all[id] ?? null) === JSON.stringify(v)) return; // unchanged (this runs on every redraw)
+  if (v) all[id] = v; else delete all[id];
+  try { localStorage.setItem(PROJ_TERM, JSON.stringify(all)); } catch { /* not kept */ }
+}
 function hrefFor(id) {
-  const u = new URL(location.href);
-  if (id) { u.searchParams.set('project', id); u.searchParams.delete('overview'); } else { u.searchParams.delete('project'); u.searchParams.set('overview', ''); }
+  const u = new URL(location.href), q = u.searchParams;
+  if (id) { q.set('project', id); q.delete('overview'); } else { q.delete('project'); q.set('overview', ''); }
+  for (const k of ['term', 'write', 'panel', 'convo']) q.delete(k);
+  const m = AGENT_TOKEN ? projTermAll()[id || ''] : null;
+  if (m?.term) { q.set('term', m.term); if (m.write) q.set('write', '1'); if (id) q.set('panel', 'chat'); }
   u.hash = '';
   return u.pathname + u.search;
 }
@@ -7606,6 +7639,7 @@ function termUrlSync() {
   const before = q.toString();
   if (on) { q.set('term', ag.term); if (ag.termWrite) q.set('write', '1'); else q.delete('write'); if (PROJECT) q.set('panel', 'chat'); }
   else if (q.has('term')) { q.delete('term'); q.delete('write'); if (PROJECT && q.get('panel') === 'chat') q.delete('panel'); }
+  projTermPut(PROJECT || '', on ? { term: ag.term, write: !!ag.termWrite } : null); // for switching back here
   if (q.toString() !== before) history.replaceState(null, '', u);
 }
 function renderOverview(o) {
@@ -8145,9 +8179,11 @@ function startOverview() {
     sel.innerHTML = `<option value="">All projects (${list.length})</option>` + list.map((p) => `<option value="${esc(p.id)}">${esc(p.label ?? p.name)}</option>`).join('');
     sel.value = PROJECT ?? '';
     sel.hidden = false;
+    pipDockRender(); // the corner icon of the project shown
     sel.addEventListener('change', () => { location.href = hrefFor(sel.value); });
     if (!PROJECT) return startOverview();
   }
+  pipDockRender();
   startProject();
 })();
 </script>

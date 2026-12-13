@@ -550,7 +550,8 @@ window), with the whole write mode: the thread, the input box, the quick message
 The panel lets go of the session meanwhile. **⤺ Back to the panel** at the top of the small window (or closing it)
 brings the session back into the panel, in write mode. **▁ Minimize** closes it and leaves a round terminal icon in
 the dashboard's bottom right corner (it stays after a reload): a click pops the same session out again, so your main
-write session is always one click away; its ✕ removes the icon. **Minimize** next to **Pop out** goes there straight
+write session is always one click away; its ✕ removes the icon. Each project has one such icon and the corner
+shows only the current project's: for another project's, switch to it in the project list and click it there. **Minimize** next to **Pop out** goes there straight
 away, without the window first: for a session you'll want later, not right now. In the side panel the three sit
 together as small icons (hover for the name); maximized they have their labels, and there is no **⤡ Restore** next
 to them while you write (`Esc` or **Close ✕** brings back the side panel).
