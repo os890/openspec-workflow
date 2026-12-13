@@ -678,9 +678,10 @@ Started with `--agent`, the dashboard talks to Claude Code in two places:
   - **Context gauge**: the session list, the transcript and `/api/sessions/status` carry `ctx` (`used`, `window`,
     `compactions`): `used` from the last main-chain assistant message's `usage` (input + cache creation + cache read
     + output tokens) or, after a `compact_boundary`, its `postTokens`; `window` is 1M when the model id has `[1m]` or
-    the transcript was ever above 200k tokens (the largest `usage` and `preTokens` of the whole transcript, read once
-    in the background in 4 MB steps and then only what was added), 200k when Claude Code compacted it on its own
-    below that, else `null` (the page uses `osd-term-view.ctxWin`, 200k by default). **Compact now** (from 70 %,
+    the transcript was ever above 400k tokens (the largest `usage` and `preTokens` of the whole transcript, read once
+    in the background in 4 MB steps and then only what was added), the window it filled (200k, 400k or 1M) when
+    Claude Code compacted it on its own, else `null`, with `minWindow` 400k once it was above 200k. Then the page uses
+    `osd-term-view.ctxWin` (0 = Auto: 400k for Opus and Fable, 200k for the other models), never below `minWindow`. **Compact now** (from 70 %,
     while the session waits at its prompt in macOS Terminal) types `/compact`. **🗑️** at the end of the quick messages (⋯; only while writing to a session in macOS Terminal) types `/compact` too. A
     `/compact` sent from the page (typed, 🗑️ or Compact now), and for a session in macOS Terminal also a compaction
     seen on its screen ("Compacting conversation…" while it works: an auto-compaction or `/compact` typed there; the

@@ -505,8 +505,9 @@ them; at the end it puts on agent shades, grows legs, runs under the press and i
 ending, **Settings › Write mode › While it compacts › Runs away** lets the bin run off to the right instead. The conversation fades back meanwhile (nothing new comes until the compaction is done). Once the
 compaction is done, the cube shrinks into the gauge and the context before and after shows briefly (e.g.
 184k → 22k). With reduced motion it is a still picture. The window size is not in Claude Code's records: a session
-that has been larger than 200k tokens (or the model says so) counts with 1M; otherwise the gauge uses
-**Settings › Write mode › Context window** (200k by default, or 1M). The background list shows the gauge too.
+that has been larger than 400k tokens (or the model says so, `[1m]`) counts with 1M, one larger than 200k with at
+least 400k; otherwise the gauge uses **Settings › Write mode › Context window**: **Auto** by default (400k for Opus
+and Fable, 200k for the other models), or 200k, 400k or 1M. The background list shows the gauge too.
 
 <a id="the-press"></a>
 

@@ -1160,8 +1160,13 @@ function transcriptInfo(file) {
     const cx = contextOf(tail) ?? (st.size > 262144 ? contextOf(big()) : null);
     if (cx) {
       const all = contextScan(file, st.size), peak = Math.max(all.peak, cx.peak), autoAt = Math.max(all.autoAt, cx.autoAt);
-      info.ctx = { used: cx.used, model: cx.model, compactions: Math.max(all.compactions, cx.compactions),
-        window: /\[1m\]/i.test(cx.model ?? '') || peak > 200000 ? 1000000 : autoAt ? 200000 : null };
+      // the window as far as the session shows it: 1M with "[1m]" or beyond 400k; compacted on its own: the window it
+      // filled (200k, 400k or 1M); beyond 200k at least 400k (minWindow). Otherwise null: the page decides by model
+      // (400k for Opus and Fable, 200k for the others) or by Settings › Write mode
+      const fit = (n) => (n > 400000 ? 1000000 : n > 200000 ? 400000 : 200000);
+      const window = /\[1m\]/i.test(cx.model ?? '') || peak > 400000 ? 1000000 : autoAt ? Math.max(fit(autoAt), fit(peak)) : null;
+      info.ctx = { used: cx.used, model: cx.model, compactions: Math.max(all.compactions, cx.compactions), window,
+        ...(window == null && peak > 200000 ? { minWindow: 400000 } : {}) };
     }
   } catch { /* unreadable: listed without a prompt */ }
   headCache.set(file, info);

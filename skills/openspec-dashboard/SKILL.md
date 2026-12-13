@@ -95,8 +95,9 @@ of requested changes) and `parallel.json` (the worktree lines).
   firewall may have to allow incoming connections for node.
 - **A new session does not show up**: the new Terminal window may ask whether you trust the folder (once per
   folder); on Linux set the terminal in Settings › General if none is found.
-- **The context gauge shows 200k for a 1M session**: until a session has been larger than 200k, the window comes
-  from Settings › Write mode › Context window.
+- **The context gauge shows the wrong maximum** (e.g. 400k for a 1M session): until a session has been larger than
+  that, the window comes from Settings › Write mode › Context window (Auto: 400k for Opus and Fable, 200k for the
+  others).
 - **A terminal session is not listed**: it must still run; sessions are found in `~/.claude/sessions` and their
   transcripts in `~/.claude/projects`.
 - **Writing to a session does nothing**: in macOS Terminal, macOS may ask once whether the dashboard may control

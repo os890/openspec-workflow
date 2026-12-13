@@ -4692,13 +4692,17 @@ const termLog = new Map(); // session id -> { entries, next (byte offset), cut, 
 // a new session has no transcript until its first prompt; the latest on top (ended ones stay readable)
 const termSessions = () => (ag.view?.sessions ?? []).filter((x) => !x.dashboardJob && (x.transcript || !x.ended)).sort((a, b) => b.t - a.t);
 // how full the session's context is: a small bar with the tokens; orange from 80 %, when Claude Code compacts soon.
-// The window comes from the session when it shows it (1M), else from Settings › Write mode (200k by default)
+// The window comes from the session when it shows it (1M, or the size it was compacted at), else from Settings › Write
+// mode: Auto (the default) by model, 400k for Opus and Fable and 200k for the others; never below what the session
+// already used (beyond 200k: at least 400k)
 const kTok = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : `${Math.round(n / 1000)}k`);
-const ctxPct = (c) => (c?.used ? Math.min(100, Math.round((c.used / (c.window ?? termView.ctxWin ?? 200000)) * 100)) : 0);
+const ctxByModel = (c) => (/opus|fable/i.test(c?.model ?? '') ? 400000 : 200000);
+const ctxWinOf = (c) => c?.window ?? Math.max(c?.minWindow ?? 0, termView.ctxWin || ctxByModel(c));
+const ctxPct = (c) => (c?.used ? Math.min(100, Math.round((c.used / ctxWinOf(c)) * 100)) : 0);
 function ctxHtml(c, short) {
   if (!c?.used) return '';
-  const w = c.window ?? termView.ctxWin ?? 200000, pct = ctxPct(c);
-  const tip = `Context: ${c.used.toLocaleString()} of ${kTok(w)} tokens in use (${pct} %)${c.window ? '' : ', window as set in Settings › Write mode'}${c.compactions ? ` · compacted ${c.compactions}× so far` : ''}. Claude Code compacts the conversation when it is nearly full.`;
+  const w = ctxWinOf(c), pct = ctxPct(c);
+  const tip = `Context: ${c.used.toLocaleString()} of ${kTok(w)} tokens in use (${pct} %)${c.window ? '' : termView.ctxWin ? ', window as set in Settings › Write mode' : ', window by model (Settings › Write mode)'}${c.compactions ? ` · compacted ${c.compactions}× so far` : ''}. Claude Code compacts the conversation when it is nearly full.`;
   return `<span class="ctx ${pct >= 80 ? 'hi' : pct >= 60 ? 'mid' : ''}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="ctx-bar"><i style="width:${Math.max(3, pct)}%"></i></span>${short ? `${pct} %` : `${kTok(c.used)} / ${kTok(w)}`}</span>`;
 }
 // a session a milestone's ▶ started: named after the milestone (its title as the board has it now), not its last prompt
@@ -6642,8 +6646,8 @@ function renderWriteSettings() {
     <label class="set-opt ${on ? '' : 'off'}"><span class="wm-speed"><b>Speed</b> <span class="muted">slow</span><input type="range" min="1" max="5" step="1" data-wm="speed" value="${rainSpeed()}" ${on ? '' : 'disabled'} aria-label="Speed of the falling code" aria-valuetext="${RAIN_SPEED[rainSpeed()]}"><span class="muted">fast</span> <span id="wm-speed-v">${RAIN_SPEED[rainSpeed()]}</span></span></label>
     <div class="wm-head"><b>While it compacts</b> <span class="muted">· after /compact from here the press squeezes the conversation; how it ends</span></div>
     ${[['flat', 'Flattened', 'the bin puts on shades, runs under the press and is flattened too (about 4 s, default)'], ['run', 'Runs away', 'the bin puts on shades and runs off to the right (shorter, about 2.5 s)']].map(([v, label, desc]) => `<label class="set-opt ${pressEndOf() === v ? 'sel' : ''}"><input type="radio" name="wm-press" data-wm="pressend" value="${v}" ${pressEndOf() === v ? 'checked' : ''}><span><b>${label}</b><span class="muted"> · ${desc}</span></span></label>`).join('')}
-    <div class="wm-head"><b>Context window</b> <span class="muted">· for the gauge that shows how full a session's context is, when the session does not show it (a session beyond 200k has 1M)</span></div>
-    ${[[200000, '200k tokens', 'the default'], [1000000, '1M tokens', 'the long-context models']].map(([v, label, desc]) => `<label class="set-opt ${(termView.ctxWin ?? 200000) === v ? 'sel' : ''}"><input type="radio" name="wm-ctx" data-wm="ctxwin" value="${v}" ${(termView.ctxWin ?? 200000) === v ? 'checked' : ''}><span><b>${label}</b><span class="muted"> · ${desc}</span></span></label>`).join('')}
+    <div class="wm-head"><b>Context window</b> <span class="muted">· for the gauge that shows how full a session's context is, when the session does not show it (a session beyond 200k has at least 400k, beyond 400k 1M)</span></div>
+    ${[[0, 'Auto', 'by model: 400k for Opus and Fable, 200k for the others (default)'], [200000, '200k tokens', 'the smaller models'], [400000, '400k tokens', 'Opus and Fable by default'], [1000000, '1M tokens', 'long context ([1m])']].map(([v, label, desc]) => `<label class="set-opt ${(termView.ctxWin || 0) === v ? 'sel' : ''}"><input type="radio" name="wm-ctx" data-wm="ctxwin" value="${v}" ${(termView.ctxWin || 0) === v ? 'checked' : ''}><span><b>${label}</b><span class="muted"> · ${desc}</span></span></label>`).join('')}
     <div class="wm-head"><b>Your messages</b> <span class="muted">· how they glide in and their background in the conversation</span></div>
     <div class="set-opt wm-pop"><span class="wm-speed"><b>Pop-in</b> <span class="muted">slow</span><input type="range" min="1" max="6" step="1" data-wm="popspeed" value="${popSpeed()}" aria-label="Speed of the pop-in of a message you send" aria-valuetext="${POP_SPEED[popSpeed()]}"><span class="muted">instant</span> <span id="wm-pop-v">${POP_SPEED[popSpeed()]}</span></span><span class="msg me wm-pop-demo" aria-hidden="true">Like this</span></div>
     ${[['highlight', 'Highlighted', 'bright blue in terminal colors, the style\'s color otherwise (default)'], ['theme', 'Color of the style', 'the current style\'s own color, in terminal colors too'], ['custom', 'Your own color', '']].map(([v, label, desc]) => {
@@ -6671,7 +6675,7 @@ document.addEventListener('change', (e) => {
   if (k === 'matrix') termView.matrix = e.target.checked;
   else if (k === 'me') termView.me = e.target.value === 'custom' ? termView.meLast ?? '#7c3aed' : e.target.value;
   else if (k === 'mecolor') termView.me = termView.meLast = e.target.value;
-  else if (k === 'ctxwin') termView.ctxWin = Number(e.target.value) || 200000;
+  else if (k === 'ctxwin') termView.ctxWin = Number(e.target.value) || 0; // 0: Auto (by model)
   else if (k === 'pressend') termView.pressEnd = e.target.value === 'run' ? 'run' : 'flat';
   else if (k === 'speed') termView.rainSpeed = Number(e.target.value) || 3;
   else if (k === 'popspeed') return; // saved while dragging (a re-render would cut the sample short)
