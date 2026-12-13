@@ -1307,8 +1307,17 @@ const TYPE_SCRIPT = `on run argv
   set theMode to item 2 of argv
   tell application "Terminal"
     repeat with w in windows
-      repeat with i from 1 to count of tabs of w
-        if tty of tab i of w is theTty then
+      -- a window without proper tabs (id "missing value", e.g. one that is closing) fails with -10000: skipped
+      set n to 0
+      try
+        set n to count of tabs of w
+      end try
+      repeat with i from 1 to n
+        set t to ""
+        try
+          set t to tty of tab i of w
+        end try
+        if t is theTty then
           if theMode is "check" then return contents of tab i of w
           if theMode is "enter" then
             do script "" in tab i of w
