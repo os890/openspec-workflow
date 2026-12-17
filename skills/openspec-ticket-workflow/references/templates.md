@@ -23,8 +23,8 @@ until its work starts. "Depends on" lists hard prerequisites (row numbers); numb
 ```
 
 A milestone's header stays on one line: `- **<id> "<title>"** (<rows>; <status>): <summary>`. The rows are a range
-(`3–8`), a single row (`9`) or rows with a letter (`4a`). The status is one of `planned`, `in progress`, `in review`,
-`rework` or `complete`. Notes go into the summary, which may wrap onto indented lines. A rework milestone after a
+(`3–8`), a single row (`9`) or rows with a letter (`4a`; after `4z` comes `4za`, ranges like `4za–4zc`). The status is
+one of `planned`, `in progress`, `in review`, `rework` or `complete`. Notes go into the summary, which may wrap onto indented lines. A rework milestone after a
 review on staging names its rows: `- **M2.1 "Rework of M2"** (8a; rework): the review feedback of <date>.`
 
 ## openspec/backlog/&lt;change&gt;.md

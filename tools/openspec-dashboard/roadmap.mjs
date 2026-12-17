@@ -1,22 +1,36 @@
 // Parsing of openspec/roadmap.md and tasks.md: the rows, the milestones and what the board cannot read (warnings).
 // No I/O here, so it can be tested on its own (test/roadmap.test.mjs).
 
-// Roadmap rows are numbered 1, 2, 3 …, optionally with a letter for a ticket added later between two others (2a,
-// 10b). References are those labels, single or as ranges: "5–8" (5, 6, 7, 8) or "10a–10c" (10a, 10b, 10c).
+// Roadmap rows are numbered 1, 2, 3 …, optionally with letters for a ticket added later between two others (2a,
+// 10b; after 2z comes 2za). References are those labels, single or as ranges: "5–8" (5, 6, 7, 8), "10a–10c" (10a, 10b,
+// 10c) or "1za–1zj" (the last letter counts up).
 export const orderNum = (label) => parseInt(label, 10);
+// the labels of a range of lettered rows of one number whose letters differ only in the last one ("1za–1zj"), else null
+const letterRange = (n1, s1, n2, s2) => {
+  if (n1 !== n2 || !s1 || s1.length !== s2.length || s1.slice(0, -1) !== s2.slice(0, -1)) return null;
+  const out = [];
+  for (let c = s1.charCodeAt(s1.length - 1); c <= s2.charCodeAt(s2.length - 1); c++) out.push(n1 + s1.slice(0, -1) + String.fromCharCode(c));
+  return out;
+};
 export function parseNumberList(s) {
   const out = [];
   for (const tok of s.split(',').map((t) => t.trim()).filter(Boolean)) {
-    const r = tok.match(/^(\d+)([a-z]?)\s*[–—-]\s*(\d+)([a-z]?)$/);
+    const r = tok.match(/^(\d+)([a-z]*)\s*[–—-]\s*(\d+)([a-z]*)$/);
     if (r && !r[2] && !r[4]) { for (let i = Number(r[1]); i <= Number(r[3]); i++) out.push(String(i)); }
-    else if (r && r[1] === r[3] && r[2] && r[4]) { for (let c = r[2].charCodeAt(0); c <= r[4].charCodeAt(0); c++) out.push(r[1] + String.fromCharCode(c)); }
-    else if (r) out.push(r[1] + r[2], r[3] + r[4]);
-    else if (/^\d+[a-z]?$/.test(tok)) out.push(tok);
+    else if (r) out.push(...(letterRange(r[1], r[2], r[3], r[4]) ?? [r[1] + r[2], r[3] + r[4]]));
+    else if (/^\d+[a-z]*$/.test(tok)) out.push(tok);
   }
   return out;
 }
+// the label after a lettered or plain one that no row has yet: 3 → 3a, 3a → 3b, 3z → 3za
+export function nextLabel(label, taken) {
+  const next = (l) => (/\d$/.test(l) || l.endsWith('z') ? l + 'a' : l.slice(0, -1) + String.fromCharCode(l.charCodeAt(l.length - 1) + 1));
+  let l = next(String(label));
+  while (taken.has(l)) l = next(l);
+  return l;
+}
 // "| 2a ✓ | `name` | … |": the order label, an optional mark after it (e.g. ✓ for done), the other cells
-export const ROADMAP_ROW = /^\|\s*(\d+[a-z]?)(?![\w])([^|]*)\|(.*)\|\s*$/;
+export const ROADMAP_ROW = /^\|\s*(\d+[a-z]*)(?![\w])([^|]*)\|(.*)\|\s*$/;
 
 export function parseDeps(raw) {
   const soft = [];
@@ -70,9 +84,9 @@ export function parseRoadmap(md) {
     if (!mark) { warnings.push({ kind: 'milestone', line: at, text: line.slice(0, 160), why: 'the parentheses with the rows do not close, or no ":" follows them' }); continue; }
     const inner = text.slice(head[0].length, end);
     const [from, to] = parseRange(inner);
-    // the rows with a letter named before the first ";" belong to this milestone by name ("44–53 with 48a and 49",
-    // "57a"), whatever the numeric ranges say
-    const labels = [...(inner.split(';')[0].matchAll(/(?<![\w.-])(\d+[a-z])(?![\w])/g))].map((x) => x[1]);
+    // the rows with letters named before the first ";", also as ranges, belong to this milestone by name ("44–53 with
+    // 48a and 49", "57a", "1x–1z, 1za–1zj"), whatever the numeric ranges say
+    const labels = [...(inner.split(';')[0].matchAll(/(?<![\w.–—-])(\d+[a-z]+(?:\s*[–—-]\s*\d+[a-z]+)?)(?![\w])/g))].flatMap((x) => parseNumberList(x[1]));
     const parts = inner.split(/[;,]/).map((x) => x.trim().toLowerCase());
     const status = MS_STATUS.find((s) => parts.includes(s)) ?? (/✓|\b(closed|complete|done)\b/i.test(mark[1]) ? 'complete' : null);
     const id = head[1];

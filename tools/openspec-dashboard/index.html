@@ -5782,7 +5782,7 @@ function parseTicket(src) {
   const f = {};
   for (const l of head.split('\n')) { const m = l.match(/^\s*([a-z][a-z ]*):\s*(.*)$/i); if (m) f[m[1].trim().toLowerCase()] = m[2].trim(); }
   const none = (v) => !v || /^(none|—|-|n\/a)$/i.test(v);
-  const after = (f.after ?? '').replace(/[`#]/g, '').trim().match(/^\d+[a-z]?/)?.[0] ?? '';
+  const after = (f.after ?? '').replace(/[`#]/g, '').trim().match(/^\d+[a-z]*/)?.[0] ?? '';
   return { name: (f.name ?? '').replace(/`/g, ''), area: f.area ?? '', milestone: none(f.milestone) ? '' : f.milestone.split(/\s/)[0], deps: none(f['depends on']) ? '' : f['depends on'], after, goal: f.goal ?? '', body: body.trim() };
 }
 function brainstormMd(text, key, idea) {

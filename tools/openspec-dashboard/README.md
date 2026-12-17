@@ -270,8 +270,8 @@ not started can be changed, in the backlog.
 
 Prerequisites come from the *Depends on* column of `openspec/roadmap.md` (row numbers; ranges like `5–8`;
 numbers in parentheses are soft and never block). A row added later between two others can carry a letter (`2a`,
-`10b`, ranges like `10a–10c`), and a mark after the number (`3 ✓`) is ignored; a lettered row belongs to the
-milestone of its number. Milestones come from lines like `- **M1 "First release"** (3–9; in progress): …`.
+`10b`, ranges like `10a–10c`; after `2z` comes `2za`), and a mark after the number (`3 ✓`) is ignored; a lettered row
+belongs to the milestone of its number. Milestones come from lines like `- **M1 "First release"** (3–9; in progress): …`.
 - **Ids:** a milestone added later between two others can carry a letter (`M1b`), and a rework milestone after a
   review gets a number after a dot (`M1.1`).
 - **Parentheses:** they start with the rows (a range, a single row, rows with a letter such as `4a`, which then
@@ -301,9 +301,9 @@ file changed since it was read. Nothing else in the file is touched.
 and the proposal. Then:
 
 - **Add to roadmap** writes `openspec/backlog/<name>.md` and a roadmap row at the end of the milestone. The row
-  gets the next free number after the milestone's last row (`9` → `9a`, `9a` → `9b`), so no other number changes;
-  without a milestone it gets the next number at the end of the table. With **Position** (`after`: a row's label)
-  it goes right below that row instead, below its lettered rows if there are any (after `3`: `3a`, then `3b`, still
+  gets the next free number after the milestone's last row (`9` → `9a`, `9a` → `9b`, `9z` → `9za`), so no other
+  number changes; without a milestone it gets the next number at the end of the table. With **Position** (`after`: a
+  row's label) it goes right below that row instead, below its lettered rows if there are any (after `3`: `3a`, then `3b`, still
   before `4`), in that row's milestone. The brainstorming's ticket block has an `after:` line (the row it belongs
   right after, or `end`), which the form preselects. The ticket is ready to start (**Start a
   session…**).

@@ -43,7 +43,7 @@ import { inboxDir, readInbox, queueMessage, recordDelivered, cancelMessage, form
 import * as offload from './offload.mjs';
 import * as review from './review.mjs';
 import * as parallel from './parallel.mjs';
-import { orderNum, parseNumberList, ROADMAP_ROW, parseDeps, parseRoadmap, milestoneOf, parseTasks } from './roadmap.mjs';
+import { orderNum, parseNumberList, nextLabel, ROADMAP_ROW, parseDeps, parseRoadmap, milestoneOf, parseTasks } from './roadmap.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -3374,7 +3374,7 @@ function warmRephrase() {
 const fmtNums = (labels) => {
   const split = (l) => ({ l, n: orderNum(l), s: String(l).replace(/^\d+/, '') });
   const a = [...new Set(labels.map(String))].map(split).sort((x, y) => x.n - y.n || x.s.localeCompare(y.s));
-  const next = (x, y) => (!x.s && !y.s && y.n === x.n + 1) || (x.s && y.s && x.n === y.n && y.s.charCodeAt(0) === x.s.charCodeAt(0) + 1);
+  const next = (x, y) => (!x.s && !y.s && y.n === x.n + 1) || (x.s && y.s && x.n === y.n && x.s.length === y.s.length && x.s.slice(0, -1) === y.s.slice(0, -1) && y.s.charCodeAt(y.s.length - 1) === x.s.charCodeAt(x.s.length - 1) + 1);
   const out = [];
   for (let i = 0; i < a.length;) {
     let j = i;
@@ -3459,11 +3459,7 @@ function insertRoadmapRow(md, { name, area, dependsOn, goal, milestone, after })
     if (k < 0) throw httpError(400, `No roadmap row #${after} to put it after.`);
     const n = orderNum(after);
     while (rows[k + 1] && orderNum(rows[k + 1].order) === n) k++; // below its letters (3a, 3b), still before the next number
-    const last = rows[k].order, letter = last.slice(String(n).length);
-    let c = letter ? String.fromCharCode(letter.charCodeAt(0) + 1) : 'a';
-    while (labels.has(`${n}${c}`) && c < 'z') c = String.fromCharCode(c.charCodeAt(0) + 1);
-    if (labels.has(`${n}${c}`)) throw httpError(409, `No free label after #${last}.`);
-    label = `${n}${c}`;
+    label = nextLabel(rows[k].order, labels);
     at = rows[k].line + 1;
   } else if (ms) {
     const inMs = rows.filter((r) => milestoneOf(milestones, r.order)?.id === ms.id);
@@ -3471,11 +3467,7 @@ function insertRoadmapRow(md, { name, area, dependsOn, goal, milestone, after })
     if (!last && ms.from == null) throw httpError(409, `${ms.id} names no rows yet; add the ticket after a row.`);
     const lastNum = last ? orderNum(last.order) : ms.from - 1;
     if (ms.from != null && lastNum < ms.to && !labels.has(String(lastNum + 1))) label = String(lastNum + 1);
-    else {
-      let c = 'a';
-      while (labels.has(`${lastNum}${c}`) && c < 'z') c = String.fromCharCode(c.charCodeAt(0) + 1);
-      label = `${lastNum}${c}`;
-    }
+    else label = nextLabel(last?.order ?? String(lastNum), labels);
     at = last ? last.line + 1 : (rows.find((r) => orderNum(r.order) > ms.to)?.line ?? (rows.at(-1)?.line ?? header + 1) + 1);
   } else {
     label = String(Math.max(0, ...rows.map((r) => orderNum(r.order))) + 1);

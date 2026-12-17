@@ -1,7 +1,7 @@
 // node --test test/  (made-up roadmaps: the shapes agents write, each one the board must read)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRoadmap, milestoneOf, parseTasks, parseRange } from '../roadmap.mjs';
+import { parseRoadmap, milestoneOf, parseTasks, parseRange, parseNumberList, nextLabel } from '../roadmap.mjs';
 
 const table = (labels) => ['| Order | Change | Area | Depends on | Goal |', '|---|---|---|---|---|', ...labels.map((l) => `| ${l} | \`change-${l}\` | app | — | Goal ${l}. |`)].join('\n');
 const ms = (md) => parseRoadmap(md).milestones.map((m) => ({ id: m.id, from: m.from, to: m.to, labels: m.labels, status: m.status }));
@@ -60,6 +60,19 @@ test('rows with a letter and a rework milestone', () => {
 test('a row with a letter in the range of its number belongs to that milestone', () => {
   const r = parseRoadmap(`${table(['3', '3a', '4'])}\n- **M1 "One"** (1–4): x\n`);
   assert.equal(milestoneOf(r.milestones, '3a').id, 'M1');
+});
+
+test('rows with more than one letter (after 1z comes 1za)', () => {
+  const md = `${table(['1', '1a', '1x', '1y', '1z', '1za', '1zb', '1zc', '2'])}\n\n- **M0 "Build"** (1, 1a; complete): x\n- **M0c "Follow-ups"** (1x–1z, 1za–1zc; planned): y\n- **M1 "Next"** (2): z\n`;
+  const r = parseRoadmap(md);
+  assert.deepEqual(r.rows.map((x) => x.order), ['1', '1a', '1x', '1y', '1z', '1za', '1zb', '1zc', '2']);
+  assert.deepEqual(r.milestones[1].labels, ['1x', '1y', '1z', '1za', '1zb', '1zc']);
+  assert.deepEqual(r.rows.map((x) => milestoneOf(r.milestones, x.order)?.id), ['M0', 'M0', 'M0c', 'M0c', 'M0c', 'M0c', 'M0c', 'M0c', 'M1']);
+  assert.deepEqual(r.warnings, []);
+  assert.deepEqual(parseNumberList('1zc, 1zd–1zf, 1y, 3–4'), ['1zc', '1zd', '1ze', '1zf', '1y', '3', '4']);
+  assert.deepEqual(parseNumberList('1y–1zb'), ['1y', '1zb']); // no common prefix: the two ends
+  const taken = new Set(['3', '3a', '3z', '3za']);
+  assert.deepEqual(['3', '3a', '3y', '3z', '3zj'].map((l) => nextLabel(l, taken)), ['3b', '3b', '3zb', '3zb', '3zk']);
 });
 
 test('dates and numbers later in the parentheses are no rows', () => {
