@@ -2142,6 +2142,11 @@ body.time-travel [data-idea-delete], body.time-travel [data-idea-refine], body.t
 .ag-head .ag-maxbtn { margin-left: auto; font-size: 13px; }
 .ag-head .ag-maxbtn + .link { margin-left: 14px; }
 body.ag-max { overflow: hidden; }
+/* the margin around the panel (12px, maximized 8px) is covered with the page's background: else the board scrolling
+   behind showed through it, e.g. a heatmap row cut off right above the panel's first line */
+body.ag-open::before { content: ''; position: fixed; top: 0; right: 0; bottom: 0; width: calc(min(480px, 100vw - 24px) + 24px); z-index: 69; background: var(--bg); }
+body.ag-max::before { inset: 0; width: auto; }
+body.split-open::before { content: ''; position: fixed; inset: 0; width: auto; z-index: 74; background: var(--bg); } /* side by side: 8px */
 :root[data-style="glass"] .agent-panel { background: var(--g-surface-strong); }
 :root[data-style="matrix"] .agent-panel { background: var(--surface); }
 @media (max-width: 600px) { .agent-panel { inset: 0; width: auto; border-radius: 0; } }
