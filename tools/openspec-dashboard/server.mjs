@@ -1624,7 +1624,7 @@ function screenAsk(screen) {
     const options = [], body = []; let cursor = null;
     for (const l of ls.slice(top + 1, foot)) {
       const m = l.match(optRe);
-      if (m) { if (/^\s*❯/.test(l)) cursor = Number(m[1]); options.push({ label: m[2], description: '' }); }
+      if (m) { if (/^\s*❯/.test(l)) cursor = options.length; options.push({ label: m[2], description: '' }); } // from 0, as pickOption counts
       else if (!options.length && l.trim() && !/^─{5,}/.test(l.trim()) && !/Review your answers/.test(l)) body.push(l.trim());
     }
     return { kind: 'review', menu: 'arrows', cursor, question: 'Review your answers', title: '', detail: body.join('\n').slice(0, 3000), multi: false, tabs: [], tabCount: 0, options, chat: null };
