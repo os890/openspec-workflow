@@ -4875,7 +4875,9 @@ const askOf = (id) => askSel.get(id) ?? askSel.set(id, { picks: new Set(), text:
 const askKey = (x) => String(x ?? '').replace(/\s+/g, ' ').trim();
 const askSent = new Map();
 function askDoneHtml(e, res, byMessage) {
-  if (!res) return '';
+  // none yet, or refused by Claude Code before it showed (e.g. "InputValidationError": options with previews): Claude
+  // asks again right after, so this one is no card of its own (the refusal stays among the steps)
+  if (!res || (res.kind === 'error' && /^\s*<tool_use_error>/.test(res.text))) return '';
   if (res.kind === 'error' && byMessage) return `<div class="ask-card done"><div class="ask-h">❓ Claude asked</div>${e.questions.map((q) => `<div class="ask-q">${esc(q.question)}</div>`).join('')}<div class="ask-ans"><span class="muted">answered from the dashboard, in the message below</span></div></div>`;
   // each question with its answer below it: from the answers Claude Code keeps by question, in the order of the card
   // ✓ for each answer it received; ⚠ when that differs from what was sent from here
