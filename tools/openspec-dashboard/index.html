@@ -5958,7 +5958,7 @@ function renderAgentLive() {
     if (c?.terminal) agentStackRender();
     edFill();
     if ((atEnd || ag.stick) && !threadMouse && !selIn(th)) { th.scrollTop = th.scrollHeight; ag.stick = false; } // not while you select
-    $('ag-route').innerHTML = c?.terminal ? (ag.note.startsWith('✕') ? `<span style="color:var(--st-blocked)">${esc(ag.note)}</span>` : escNoteHtml() || (histGet().length ? '<span class="muted">↑ earlier messages</span>' : '')) : `Enter sends · Shift+Enter for a new line${histGet().length ? ' · ↑ earlier messages' : ''}`;
+    $('ag-route').innerHTML = c?.terminal ? (ag.note.startsWith('✕') ? `<span style="color:var(--st-blocked)">${esc(ag.note)}</span>` : escNoteHtml()) : 'Enter sends · Shift+Enter for a new line';
   } else {
     termViewApply(false);
     if (!$('ag-body')) return;
