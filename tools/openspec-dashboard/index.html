@@ -342,6 +342,22 @@ body.rv-on { overflow: hidden; }
 .rv-banner.rej { background: color-mix(in srgb, var(--st-blocked) 10%, transparent); border-color: color-mix(in srgb, var(--st-blocked) 40%, transparent); }
 .rv-banner-b { display: inline-flex; gap: 6px; margin-left: auto; }
 .rv-banner .btn { padding: 3px 10px; font-size: 12.5px; }
+/* local CI: the full gate on local-ci (ci.mjs) */
+.ci-banner { flex-direction: column; align-items: stretch; gap: 6px; background: color-mix(in srgb, var(--ink) 4%, transparent); border-color: var(--line); }
+.ci-banner.red { background: color-mix(in srgb, var(--st-blocked) 10%, transparent); border-color: color-mix(in srgb, var(--st-blocked) 40%, transparent); }
+.ci-banner.run { background: color-mix(in srgb, var(--accent) 8%, transparent); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+.ci-line { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; }
+.ci-line .rv-banner-b { flex-wrap: wrap; }
+.ci-fail { font: 11.5px/1.4 var(--mono, ui-monospace, Menlo, monospace); color: var(--muted); overflow-wrap: anywhere; }
+.ci-remote { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; }
+.ci-remote[aria-pressed="true"] { color: var(--ink); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.ci-warn { color: var(--st-progress, #c98a00); }
+.ci-runs summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.ci-runs table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
+.ci-runs td { padding: 2px 6px 2px 0; vertical-align: top; }
+.ci-runs .link { font-size: 12px; }
+.ci-st { font-weight: 600; } .ci-st.red { color: var(--st-blocked); } .ci-st.green { color: var(--st-complete); } .ci-st.held { color: var(--st-progress, #c98a00); }
+.ci-dialog pre { max-height: calc(100vh - 220px); overflow: auto; white-space: pre-wrap; word-break: break-word; font: 11.5px/1.45 var(--mono, ui-monospace, Menlo, monospace); background: var(--surface-2); border-radius: 8px; padding: 8px 10px; margin: 8px 0 0; }
 /* ▶ of a milestone: its dialog above the session's thread (read mode) */
 .ask-detail { margin: 0 0 8px; padding: 6px 8px; max-height: 14em; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 12px/1.45 var(--mono, ui-monospace, Menlo, monospace); background: var(--surface-2); border-radius: 8px; }
 .ms-pick { border: 1px solid var(--accent); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; display: grid; gap: 6px; }
@@ -2280,6 +2296,7 @@ body.split-open::before { content: ''; position: fixed; inset: 0; width: auto; z
 <dialog class="set-dialog us-dialog" id="usage" aria-labelledby="us-title"></dialog>
 <dialog class="set-dialog pd-dialog" id="propose" aria-labelledby="pd-title"></dialog>
 <dialog class="set-dialog onb-dialog" id="onbdlg" aria-labelledby="onb-title"></dialog>
+<dialog class="set-dialog ci-dialog" id="cilog" aria-labelledby="ci-title"></dialog>
 <aside class="drawer agent-panel" id="agent" aria-label="Agent" hidden></aside>
 <aside class="drawer agent-panel gh-panel" id="githist" aria-label="Git history" hidden></aside>
 <div class="rv" id="review" role="dialog" aria-label="Milestone review" hidden></div>
@@ -2999,7 +3016,7 @@ function renderMilestone(s) {
   const done = cs.filter(isDone).length;
   const next = msOf[idx + 1];
   const td = s.totals;
-  $('milestone').innerHTML = `${plBanner(s)}${rvBanner(s)}
+  $('milestone').innerHTML = `${plBanner(s)}${rvBanner(s)}${ciBanner(s)}
     <div class="label">Current milestone</div>
     <div class="ms-title"><span>${esc(m.id)}</span>${esc(m.title)}</div>
     <div class="muted num" style="font-size:12.5px;margin:2px 0 8px">${done} of ${cs.length} changes done</div>
@@ -4070,7 +4087,13 @@ function render() {
 // ------------------------------------------------------------ live data
 function accept(next) {
   $('git-btn').hidden = false; ghOnState(); rvOnState();
-  if (PARAMS.get('msgo') && !plGoDone && AGENT_TOKEN) { plGoDone = true; const id = PARAMS.get('msgo'); const u = new URL(location.href); u.searchParams.delete('msgo'); history.replaceState(null, '', u.pathname + u.search + u.hash); setTimeout(() => msGo(id, 0), 300); }
+  if (PARAMS.get('msgo') && !plGoDone && AGENT_TOKEN) {
+    plGoDone = true; const id = PARAMS.get('msgo'), kind = PARAMS.get('msgok');
+    let extra = {}; try { extra = JSON.parse(PARAMS.get('msgox') ?? '{}') ?? {}; } catch { /* none */ }
+    const k = kind ? Math.max(0, MS_GO.findIndex((a) => a[1] === kind)) : 0;
+    const u = new URL(location.href); for (const x of ['msgo', 'msgok', 'msgox']) u.searchParams.delete(x); history.replaceState(null, '', u.pathname + u.search + u.hash);
+    setTimeout(() => msGo(id, k, extra), 300);
+  }
   { // a dot on ⎇ while the repository has uncommitted changes
     const n = next.workspace?.uncommitted ?? 0, b = $('git-btn');
     b.classList.toggle('git-dirty', n > 0);
@@ -4146,6 +4169,8 @@ const MS_GO = [
   // not a shortcut of its own: the board's "Rework" after a milestone review requested changes ({file}: the feedback)
   // not a shortcut of its own: ▶ in the worktree of a parallel milestone (filled in from the line: parallel.mjs)
   ['⑂', 'Start in parallel', '/goal start/continue with milestone {id} "{title}" in this worktree (branch {branch}, from {base}), in parallel to {others}. First step, before any change: check for collisions with them. Compare the files, specs and areas the rows of {id} will change with what they changed so far (their branches against {base}, their uncommitted files) and still plan (their backlog drafts and changes).{accepted} If you find a possible collision, stop and ask me with AskUserQuestion: name each cause (the file or spec, and why the merge would be hard) and offer to pause {id} (stop here, the worktree stays) or to continue and accept the merge risk. Then work until it is finished as soon as all acceptance criteria are done and quality gates passed. At the end merge {base} into {branch} (resolve conflicts here), run the quality gate again, then hand it over for the review: git switch -c {target} {base} (or git switch {target} when it exists), git merge --no-ff {branch} -m \'Milestone {id} "{title}" → {target}\'. In openspec/roadmap.md change only the entry and the rows of {id}', true],
+  // not a shortcut of its own: "Fix" on the board after a red run of the full gate on local-ci ({file}: the failure)
+  ['🛠', 'Gate fix', '/goal fix the full gate after milestone {id} "{title}": local CI run #{run} on local-ci was red, what failed is in {file}. Plan the fix milestone {fix} "Gate fix of {id}" as the ticket workflow says (like a rework milestone), in this worktree (branch {branch}, from local-ci), make the failures pass with the ticket workflow, and merge it into staging-{fixl} for the review as soon as the failures are fixed and the targeted checks pass', true],
   ['🔁', 'Rework', '/goal rework milestone {id} "{title}" after its review on staging: the requested changes (the reason and the comments on files and lines) are in {file}. Plan the rework milestone as the ticket workflow says, do it, and merge it into staging for the next review as soon as all acceptance criteria are done and quality gates passed', true],
 ];
 const msFill = (tpl, m, extra = {}) => Object.entries(extra).reduce((t, [k, v]) => t.replaceAll(`{${k}}`, v), tpl.replaceAll('{id}', m.id).replaceAll('{title}', m.title));
@@ -4204,7 +4229,7 @@ async function msGo(id, k, extra = {}) {
   setTimeout(() => document.querySelector('[data-msp-send]')?.focus(), 50);
 }
 // the dialog above the session's thread
-const plHref = (project, id) => { const u = new URL(location.href); for (const k of ['project', 'overview', 'panel', 'term', 'write', 'onboard', 'msgo']) u.searchParams.delete(k); u.searchParams.set('project', project); u.searchParams.set('msgo', id); u.hash = ''; return u.toString(); };
+const plHref = (project, id, kind = null, extra = null) => { const u = new URL(location.href); for (const k of ['project', 'overview', 'panel', 'term', 'write', 'onboard', 'msgo', 'msgok', 'msgox']) u.searchParams.delete(k); u.searchParams.set('project', project); u.searchParams.set('msgo', id); if (kind) u.searchParams.set('msgok', kind); if (extra) u.searchParams.set('msgox', JSON.stringify(extra)); u.hash = ''; return u.toString(); };
 // ▶ in parallel: where it would run, the collision check and its causes; a warning needs the developer's acceptance
 function plPickHtml(p) {
   const pl = p.parallel, warn = pl.level !== 'none', base = pl.causes.some((c) => c.kind === 'base');
@@ -7377,6 +7402,92 @@ function rvBanner(s) {
 document.addEventListener('click', (e) => {
   const o = e.target.closest?.('[data-rv-open]'); if (o) { e.stopPropagation(); return rvOpen(o.dataset.rvOpen); }
   const rw = e.target.closest?.('[data-rv-rework]'); if (rw && !rw.closest('#review')) { e.stopPropagation(); return msGo(rw.dataset.rvRework, MS_GO.findIndex((a) => a[1] === 'Rework'), { file: rw.dataset.rvFile }); }
+}, true);
+// the board: local CI, the full gate on local-ci (ci.mjs): what runs, what failed and waits for a fix, what is held
+const CI_ST = { queued: 'queued', running: 'running', green: 'green', red: 'red', held: 'held', superseded: 'covered', stopped: 'stopped' };
+// a run's milestones, and those of the held runs it covers (they came along in its revision)
+const ciMs = (r, runs = []) => {
+  const own = r.milestones?.length ? r.milestones.map((x) => `<b>${esc(x)}</b>`).join(', ') : `<code>${esc(r.rev.slice(0, 8))}</code>`;
+  const with_ = [...new Set(runs.filter((x) => x.supersededBy === r.id).flatMap((x) => x.milestones ?? []))].filter((x) => !r.milestones?.includes(x));
+  return with_.length ? `${own} <span class="muted">with</span> ${with_.map((x) => `<b>${esc(x)}</b>`).join(', ')}` : own;
+};
+const ciTook = (r) => (r.t0 ? dur((r.t1 ?? Date.now()) - r.t0) : '');
+const ciWhere = (r) => (r.host ? `on ${esc(r.host)}` : r.runner === 'local' || r.state === 'running' ? 'here' : '');
+function ciBanner(s) {
+  const c = s.ci; if (!c) return '';
+  const runs = c.runs ?? [];
+  const btn = (label, attrs, primary = false) => (AGENT_TOKEN ? `<button class="btn ${primary ? 'primary' : ''}" type="button" ${attrs}>${label}</button>` : '');
+  const log = (r) => (AGENT_TOKEN && r.log ? btn('Log', `data-ci-log="${r.id}"`) : '');
+  const lines = [];
+  for (const r of runs.filter((x) => x.state === 'running')) {
+    lines.push(`<div class="ci-line">⚙ Full gate for ${ciMs(r, runs)} <span class="muted">· run #${r.id}${r.phase ? ` · ${esc(r.phase)}` : ''} · ${ciTook(r)} ${ciWhere(r)}</span><span class="rv-banner-b">${log(r)}${btn('Stop', `data-ci-act="stop" data-ci-id="${r.id}"`)}</span></div>`);
+  }
+  const reds = runs.filter((x) => x.state === 'red' && !x.resolvedBy && !x.dismissed);
+  for (const r of reds) {
+    const dup = r.duplicateOf ? ` <span class="muted">(the same failure as run #${r.duplicateOf})</span>` : '';
+    const fix = r.duplicateOf ? '' : btn(`🛠 ${r.fix ? `Fix ${esc(r.fix)}` : `Fix ${esc(r.milestones?.at(-1)?.replace(/\.\d+$/, '') ?? '')}`}…`, `data-ci-fix="${r.id}"`, true);
+    lines.push(`<div class="ci-line">✕ Full gate red for ${ciMs(r)} <span class="muted">· run #${r.id}${r.failedPhase ? ` · ${esc(r.failedPhase)}` : ''} · ${ciTook(r)} ${ciWhere(r)}</span>${dup}<span class="rv-banner-b">${fix}${log(r)}${btn('Run again', `data-ci-act="rerun" data-ci-id="${r.id}"`)}${btn('Dismiss', `data-ci-act="dismiss" data-ci-id="${r.id}" title="The failure needs no fix (the machine, a flaky test): what waits for it goes on"`)}</span></div>
+      ${(r.failures ?? []).length ? `<div class="ci-fail">${r.failures.slice(0, 3).map(esc).join('<br>')}${r.failures.length > 3 ? `<br>… ${r.failures.length - 3} more` : ''}</div>` : ''}`);
+  }
+  const held = runs.filter((x) => x.state === 'held');
+  for (const r of held) lines.push(`<div class="ci-line">⏸ ${ciMs(r)} ${r.milestones?.length === 1 ? 'waits' : 'wait'} for the fix of run #${r.heldBy}<span class="rv-banner-b">${btn('Run anyway', `data-ci-act="run-anyway" data-ci-id="${r.id}" title="Run the full gate on it now, without waiting for the fix"`)}</span></div>`);
+  const queued = runs.filter((x) => x.state === 'queued');
+  if (queued.length) lines.push(`<div class="ci-line muted">⏳ ${queued.length} waiting: ${queued.slice().reverse().map(ciMs).join(', ')}</div>`);
+  for (const r of runs.filter((x) => x.state === 'green' && !x.merged && x.mergeWait)) lines.push(`<div class="ci-line">✓ ${ciMs(r)} green, not in ${esc(c.main ?? 'main')} yet: ${esc(r.mergeWait)}</div>`);
+  const last = runs.find((x) => x.state === 'green' && x.merged);
+  if (!lines.length && last) lines.push(`<div class="ci-line">✓ ${ciMs(last, runs)} ${last.milestones?.length === 1 && !runs.some((x) => x.supersededBy === last.id) ? 'is' : 'are'} in ${esc(last.merged.to)} <span class="muted">· run #${last.id} · ${ciTook(last)} ${ciWhere(last)} · ${ago(last.merged.at)}</span></div>`);
+  if (!lines.length) lines.push(`<div class="ci-line muted">No run yet: an approved milestone goes into ${esc(c.branch)}, its full gate runs here, and when it is green into ${esc(c.main ?? 'main')}.</div>`);
+  const down = (c.hosts ?? []).length && !(c.hosts ?? []).some((h) => h.ok);
+  const lacks = (c.hosts ?? []).filter((h) => h.missing?.length).map((h) => `${h.name} lacks ${h.missing.join(', ')}`);
+  const warn = c.remote && (c.remoteWarn || down || lacks.length) ? `<span class="ci-warn" title="${esc([c.remoteWarn ? `Last run here instead: ${c.remoteWarn.why}` : '', down ? 'No build Mac answers.' : '', ...lacks].filter(Boolean).join('\n'))}">⚠</span>` : '';
+  const remote = `<button class="ci-remote" type="button" ${AGENT_TOKEN ? '' : 'disabled'} data-ci-remote aria-pressed="${c.remote}" title="${c.remote ? 'Full gates run on a build Mac (offload), here when none answers. Click: always here.' : 'Full gates run on this computer. Click: on a build Mac when one answers (set them up in the offload icon).'}">☁ Remote ${c.remote ? 'on' : 'off'}</button>${warn}`;
+  const table = runs.length ? `<details class="ci-runs" ${ui.ciRunsOpen ? 'open' : ''} data-ci-runs><summary>Last runs</summary><table>${runs.slice(0, 10).map((r) => `<tr><td>#${r.id}</td><td class="ci-st ${r.state}">${CI_ST[r.state] ?? esc(r.state)}${r.kind === 'fix' ? ' · fix' : r.kind === 'rerun' ? ' · again' : ''}</td><td>${ciMs(r)}</td><td class="muted">${ciTook(r)} ${ciWhere(r)}${r.fallback ? ' <span class="ci-warn" title="' + esc(r.fallback) + '">⚠</span>' : ''}${r.stopReason ? ` · ${esc(r.stopReason)}` : ''}${r.supersededBy ? ` · in run #${r.supersededBy}` : ''}</td><td>${AGENT_TOKEN && r.log ? `<button class="link" type="button" data-ci-log="${r.id}">Log</button>` : ''}</td></tr>`).join('')}</table></details>` : '';
+  const cls = reds.length ? 'red' : runs.some((x) => x.state === 'running') ? 'run' : '';
+  return `<div class="rv-banner ci-banner ${cls}"><div class="ci-line"><span class="label" style="margin:0">Local CI</span><span class="muted" style="font-size:12px">${esc(c.branch)} · ${c.ahead} ahead of ${esc(c.main ?? 'main')}</span><span class="rv-banner-b">${remote}</span></div>${lines.join('')}${table}</div>`;
+}
+const ciPost = (what, body) => fetch(withProject(`/api/ci/${what}`), { method: 'POST', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: JSON.stringify(body) })
+  .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`); return j; });
+const ciLog = { id: null, timer: null };
+async function ciLogShow(id) {
+  const dlg = $('cilog');
+  ciLog.id = id;
+  const load = async () => {
+    if (ciLog.id !== id || !dlg.open) return;
+    try {
+      const r = await fetch(withProject(`/api/ci/log?id=${id}&lines=400`), { headers: { 'x-osd-token': AGENT_TOKEN } });
+      const j = await r.json(); if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      const pre = dlg.querySelector('pre'), atEnd = !pre || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+      dlg.querySelector('[data-ci-log-state]').textContent = `${CI_ST[j.state] ?? j.state}${j.phase ? ` · ${j.phase}` : ''}`;
+      dlg.querySelector('pre').textContent = j.text;
+      if (atEnd) { const p2 = dlg.querySelector('pre'); p2.scrollTop = p2.scrollHeight; }
+      clearTimeout(ciLog.timer); if (j.state === 'running') ciLog.timer = setTimeout(load, 2000);
+    } catch (e) { dlg.querySelector('pre').textContent = `✕ ${e.message}`; }
+  };
+  dlg.innerHTML = `<div class="set-head"><h2 id="ci-title">Run #${esc(String(id))}</h2><span class="muted" data-ci-log-state></span><button class="link" type="button" data-ci-log-close>Close ✕</button></div><pre>Loading…</pre>`;
+  if (!dlg.open) dlg.showModal();
+  load();
+}
+$('cilog').addEventListener('click', (e) => { if (e.target.closest('[data-ci-log-close]') || e.target === $('cilog')) { clearTimeout(ciLog.timer); ciLog.id = null; $('cilog').close(); } });
+document.addEventListener('toggle', (e) => { if (e.target.matches?.('[data-ci-runs]')) ui.ciRunsOpen = e.target.open; }, true);
+document.addEventListener('click', (e) => {
+  const t = e.target;
+  const lg = t.closest?.('[data-ci-log]'); if (lg) { e.stopPropagation(); return ciLogShow(Number(lg.dataset.ciLog)); }
+  const rm = t.closest?.('[data-ci-remote]'); if (rm) { e.stopPropagation(); rm.disabled = true; return ciPost('action', { action: 'remote', on: rm.getAttribute('aria-pressed') !== 'true' }).catch((err) => { rm.disabled = false; alert(err.message); }); }
+  const a = t.closest?.('[data-ci-act]');
+  if (a) {
+    e.stopPropagation();
+    if (a.dataset.ciAct === 'stop' && !confirm(`Stop run #${a.dataset.ciId}?`)) return;
+    a.disabled = true;
+    return ciPost('action', { action: a.dataset.ciAct, id: Number(a.dataset.ciId) }).catch((err) => { a.disabled = false; alert(err.message); });
+  }
+  const f = t.closest?.('[data-ci-fix]');
+  if (f) { // the fix milestone: a worktree from local-ci's tip, then its session (the dialog asks which one, and the prompt)
+    e.stopPropagation(); f.disabled = true;
+    return ciPost('fix', { id: Number(f.dataset.ciFix) }).then((j) => {
+      if (!j.project) throw new Error(`The worktree is there (${j.dir}), but the dashboard does not follow it yet; reload in a moment.`);
+      location.href = plHref(j.project, j.milestone, 'Gate fix', { fix: j.fix, fixl: j.fix.toLowerCase(), file: j.file, run: String(j.run), branch: j.branch });
+    }).catch((err) => { f.disabled = false; alert(err.message); });
+  }
 }, true);
 // ---- time travel: the page at a commit or at the tip of a branch (double-click in the history, the branch picker,
 // ↑/↓ while looking), read-only, until "Back to now" or the history closes; the live state waits in the meantime

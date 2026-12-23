@@ -37,7 +37,11 @@ const ok = async (root, args, opts) => { const r = await git(root, args, opts); 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
 // ---------------------------------------------------------------- branches and state
-async function mainBranch(root) {
+// the branch a review compares with and an approval merges into: main, or the branch the caller names (local-ci, when
+// the full gate runs there: ci.mjs)
+const TARGET = /^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$/;
+async function mainBranch(root, target = null) {
+  if (target) return TARGET.test(target) && (await git(root, ['rev-parse', '--verify', '-q', `refs/heads/${target}`])).code === 0 ? target : null;
   for (const b of ['main', 'master']) if ((await git(root, ['rev-parse', '--verify', '-q', `refs/heads/${b}`])).code === 0) return b;
   return null;
 }
@@ -77,10 +81,10 @@ async function stagingMerges(root, main, head) {
 const sinceApproval = (log) => log.slice(log.findLastIndex((x) => x.decision === 'approve') + 1);
 
 // what the board needs on every scan: the staging branches with something to review, and their decision so far
-export async function status(root) {
+export async function status(root, { target = null } = {}) {
   const branches = await stagingBranches(root);
   if (!branches.length) return null;
-  const main = await mainBranch(root);
+  const main = await mainBranch(root, target);
   if (!main) return null;
   const st = await loadState(root);
   const out = [];
@@ -117,12 +121,12 @@ async function filesBetween(root, base, head) {
   return parseNumstat(n, s);
 }
 
-export async function view(root, branch) {
+export async function view(root, branch, { target = null } = {}) {
   const branches = await stagingBranches(root);
   if (!branches.length) throw httpError(404, 'There is no staging branch in this repository.');
   const b = branches.find((x) => x.name === branch) ?? branches[0];
-  const main = await mainBranch(root);
-  if (!main) throw httpError(409, 'There is no main (or master) branch.');
+  const main = await mainBranch(root, target);
+  if (!main) throw httpError(409, target ? `There is no branch ${target}.` : 'There is no main (or master) branch.');
   const mainHead = (await ok(root, ['rev-parse', `refs/heads/${main}`])).trim();
   const base = (await git(root, ['merge-base', mainHead, b.head])).out.trim();
   if (!SHA.test(base)) throw httpError(409, `${b.name} and ${main} have no common history.`);
@@ -260,13 +264,13 @@ function recordMd({ title, decision, reason, comments, by, at, head, base, main,
   return lines.join('\n');
 }
 
-export async function decide(root, { branch, head, decision, reason, by, milestoneTitles = {} }) {
+export async function decide(root, { branch, head, decision, reason, by, milestoneTitles = {}, target = null }) {
   if (!BRANCH.test(String(branch))) throw httpError(400, 'Not a staging branch.');
   if (!SHA.test(String(head))) throw httpError(400, 'Not a commit id.');
   if (decision !== 'approve' && decision !== 'reject') throw httpError(400, 'Approve or reject.');
   reason = String(reason ?? '').trim().slice(0, 20000);
   if (decision === 'reject' && !reason) throw httpError(400, 'Say why: a reason is needed to request changes.');
-  const v = await view(root, branch);
+  const v = await view(root, branch, { target });
   if (v.head !== head) throw httpError(409, `${branch} has new commits since you opened the review; reload it to review those too.`);
   if (!v.commits.length && !v.files.length) throw httpError(409, `${branch} has nothing that ${v.main} has not.`);
   const st = await loadState(root);
@@ -325,7 +329,7 @@ export async function decide(root, { branch, head, decision, reason, by, milesto
   entry.merge = commit; entry.record = recPath;
   bs.log.push(entry); bs.comments = [];
   await saveState(root, st);
-  return { decision, merge: commit, record: recPath, main: v.main, stagingMoved };
+  return { decision, merge: commit, record: recPath, main: v.main, stagingMoved, milestones: ids };
 }
 
 // ---------------------------------------------------------------- moving a branch, and its checkout if there is one

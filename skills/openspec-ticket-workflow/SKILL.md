@@ -111,8 +111,10 @@ A milestone groups roadmap rows into one deliverable. The OpenSpec dashboard rea
 - **Rows:** a row added later gets a letter after the row it follows (`48a`). It belongs to the milestone whose range
   holds its number, unless another milestone names it in its parentheses. Never renumber rows.
 - **Status:** keep it current. It is `in progress` when the first ticket starts, `in review` when the milestone is
-  merged into staging for its review (review strategy only), and `complete` when it is done.
-- **The end of a milestone:** its last row is archived and the quality gate is green. Triage the parking lot then:
+  merged into staging for its review (review strategy only), and `complete` when it is done (with local CI: when it
+  is in main).
+- **The end of a milestone:** its last row is archived and the quality gate is green (with local CI: the targeted
+  checks of its tickets; the full gate runs on local-ci, see **Local CI**). Triage the parking lot then:
   FIX-NOW items are done inside the milestone, the rest stay or become roadmap candidates. A closing row
   (`close-milestone-<id>`) is optional.
 - **Reopening:** add the new rows with letters, set the status back to `in progress`, and say why in the summary.
@@ -128,7 +130,8 @@ before it reaches main.
 1. **Start.** Every milestone starts only when the user starts it, for example with ▶ in the dashboard. Create the
    branch `milestone/<id in lower case>` (for example `milestone/m3c`) from `staging`. If `staging` does not exist
    yet, create it from main first. Each ticket is one commit on the milestone branch.
-2. **Hand it over for review.** When the last row is archived and the quality gate is green:
+2. **Hand it over for review.** When the last row is archived and the quality gate is green (with local CI: the
+   targeted checks):
    - triage the parking lot;
    - set the milestone's status to `in review` and commit;
    - merge the branch into staging with exactly this message:
@@ -151,9 +154,9 @@ before it reaches main.
    Then do the rows with the ticket workflow and hand the rework milestone over as in step 2, with the message
    `Milestone <id>.<n> "Rework of <id>" → staging`. The next review covers everything on staging, the rework
    included.
-4. **Approved.** The dashboard merges the reviewed commit of staging into main as a merge commit. The review record
-   goes into `openspec/reviews/<id>.md` in that commit. The next session sets the status of the approved milestones
-   to `complete`.
+4. **Approved.** The dashboard merges the reviewed commit of staging into main as a merge commit (with local CI: into
+   `local-ci`, and main follows when its full gate is green). The review record goes into `openspec/reviews/<id>.md`
+   in that commit. The next session sets the status of the approved milestones to `complete` once they are in main.
 
 When several lines of work run in parallel (worktrees), each line has its own staging branch `staging-<name>`. The
 review works the same way per staging branch.
@@ -163,7 +166,8 @@ review works the same way per staging branch.
 While one milestone is in progress, the OpenSpec dashboard can start another one in parallel. ▶ on the second
 milestone runs a collision check first: open prerequisites, specs, files and areas the two lines share. The
 developer sees the causes, then either picks another milestone or accepts the merge risk. The dashboard then creates
-the worktree `<project>.worktrees/<id>` on the branch `milestone/<id>` from main, and starts the session there. The
+the worktree `<project>.worktrees/<id>` on the branch `milestone/<id>` from main (from `local-ci` with local CI), and
+starts the session there. The
 goal is that the two lines never touch the same code, so they merge without conflicts.
 
 1. **First step: the collision check, before any change.** Compare what the rows of your milestone will change
@@ -181,7 +185,8 @@ goal is that the two lines never touch the same code, so they merge without conf
    - in `openspec/roadmap.md`, change only the entry and the rows of your own milestone;
    - add parking-lot items at the end of its list;
    - never edit a change of another milestone.
-3. **Hand it over.** When the last row is archived and the quality gate is green:
+3. **Hand it over.** When the last row is archived and the quality gate is green (with local CI: the targeted checks;
+   read `local-ci` for `main` in this step):
    - merge main into `milestone/<id>`, resolve the conflicts in the worktree, and run the quality gate again;
    - create the line's staging branch: `git switch -c staging-<id> main`, or `git switch staging-<id>` when it
      exists;
@@ -192,6 +197,42 @@ goal is that the two lines never touch the same code, so they merge without conf
    requested changes branches from `staging-<id>` in the same worktree and goes back into it.
 4. **Afterwards.** Once the work is in main, the dashboard offers to remove the worktree. Removing it also deletes the
    merged branches `milestone/<id>` and `staging-<id>`.
+
+## Local CI (the full gate on local-ci)
+
+This section applies when `openspec/config.yaml` has a `localCi` block; the OpenSpec dashboard runs it:
+
+```yaml
+localCi:
+  precheck: <compiles everything, quickly>    # optional, runs first
+  gate: <the full quality gate>
+  requires: <tools a build Mac needs>          # optional, e.g. cargo pnpm podman
+  parallel: false                              # optional: two runs at once, one of them on a build Mac
+```
+
+- **Before the review:** a milestone runs the targeted checks of its tickets, not the full gate. Hand it over once its
+  last row is archived and they are green. Never run the full gate yourself to be sure: it runs on local-ci.
+- **After the approval:** the dashboard merges the reviewed staging into `local-ci` and queues a run of that revision:
+  in a worktree of its own (`<project>.worktrees/local-ci`), one run after the other, the precheck first. Green:
+  exactly that revision goes into main. Every approved revision gets its own run. Meanwhile the sessions go on.
+- **Red:** the revisions after it are held. 🛠 Fix on the board creates the worktree of the fix milestone `<id>.<n>`
+  "Gate fix of <id>" on `milestone/<id>.<n>`, from local-ci's tip, and hands it to a session with the failure report.
+  Plan it like a rework milestone (status `rework`, rows with letters after the last row of `<id>`, a backlog draft
+  that quotes the failure), fix it with the ticket workflow, and hand it over into `staging-<id>.<n>` (from
+  `local-ci`) with `Milestone <id>.<n> "Gate fix of <id>" → staging-<id>.<n>`. Its approval releases what was held:
+  one run checks everything together.
+- **The same failure twice** gets no second fix milestone: a red run whose failures are all known is linked to the
+  open one, and a run that shows a known failure is stopped early.
+- **A conflict** between a staging branch and local-ci (the approval refuses it): merge local-ci into the milestone
+  branch, resolve it in its worktree, run the targeted checks and merge into the staging branch again.
+- **Never** merge into `local-ci` or main yourself.
+- **Remote:** with ☁ Remote on, runs go to a build Mac (the dashboard's offload), and run here when none answers (the
+  board warns). When the board says a build Mac lacks a tool of `requires`, set it up on that machine over ssh with
+  the user's own login, after asking the user what to install (the offload key cannot install anything).
+- **The gate must stand two runs at once** (two runs, or a run next to a session's checks): no fixed image or
+  container names, volumes, networks, ports or paths outside the checkout; derive them from the checkout folder or
+  from `OPENSPEC_CI_SLOT`. Every run has `OPENSPEC_LOCAL_CI=1`, `OPENSPEC_CI_RUN`, `OPENSPEC_CI_SLOT` (`local` or
+  `remote`), `OPENSPEC_CI_REV` and a `TMPDIR` of its own.
 
 ## Rules
 

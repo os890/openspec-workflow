@@ -21,3 +21,13 @@ operations:
     guidance:
       - "Archive a ticket's change in the same commit that completes it, so a later change that modifies the same capability always builds on archived specs."
       - "The parking-lot change is never archived; triage it at every milestone and promote items to real changes early."
+
+# optional, local CI (see the skill's "Local CI"; needs the milestone review on staging and the OpenSpec dashboard):
+# an approval merges into local-ci, the dashboard runs the full gate there in a worktree of its own, and a green
+# revision goes into main. Uncomment to switch it on.
+# localCi:
+#   precheck: <compiles everything, quickly>   # optional, runs before the gate (catches merge conflicts early)
+#   gate: <quality gate>
+#   requires: cargo pnpm podman                 # optional: what a build Mac needs to run the gate (☁ Remote)
+#   parallel: false                             # optional: two runs at once, one of them on a build Mac
+#   timeoutMin: 180                             # optional

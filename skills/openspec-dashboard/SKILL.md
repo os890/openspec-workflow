@@ -52,7 +52,9 @@ What it adds: a chat about the project (read-only), sessions on tickets, new tic
 folders with a `CLAUDE.md`/`AGENTS.md` (overview › Onboard more projects), new projects from a brainstorm (with an
 expert mode for quality gates, docs, diagrams, containers, branches, version control and license), the milestone
 review on staging (a developer reviews a finished milestone's diff, comments on lines and files, and approves it,
-then the dashboard merges it into main, or requests changes, which become a rework milestone), parallel milestones in
+then the dashboard merges it into main, or requests changes, which become a rework milestone), local CI (with a `localCi:` block in `openspec/config.yaml`,
+an approval goes into `local-ci`, the full gate runs there in a worktree, here or on a build Mac, a green revision
+goes into main and a red one gets a fix milestone), parallel milestones in
 git worktrees (▶ while another milestone is in progress, after a collision check), and the
 **terminal sessions** button (`>_`): every running Claude Code session, followed live; in macOS Terminal the
 dashboard can type messages into it (no setup), **＋ New session** opens a new Terminal window with Claude Code in
@@ -80,7 +82,8 @@ hook's inbox, and attachments of new-project brainstorms. Browser-side choices (
 write-mode look, the background list) are kept in the browser.
 The milestone review and the parallel milestones keep theirs in the repository's git directory, shared by its
 worktrees and not versioned: `openspec-dashboard/review.json` (draft comments, decisions), `reviews/` (the feedback
-of requested changes) and `parallel.json` (the worktree lines).
+of requested changes), `parallel.json` (the worktree lines) and `ci.json` with `ci/` (the local CI runs, logs and
+failure reports).
 
 ## When something does not work
 

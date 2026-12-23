@@ -32,7 +32,7 @@ OSO_ROOTFUL=''
 OSO_FROM=''
 # ---- end ----
 
-OSO_VERSION=2
+OSO_VERSION=3
 HOME_DIR="${HOME:-$(eval echo "~$(id -un)")}"
 BASE="$HOME_DIR/.openspec-offload"
 BIN="$BASE/bin/offload-remote.sh"
@@ -43,7 +43,7 @@ PF_ANCHOR=com.apple/250.openspec-offload
 PF_DAEMON=/Library/LaunchDaemons/local.openspec-offload.pf.plist
 MDNS_DAEMON=/Library/LaunchDaemons/local.openspec-offload.bonjour.plist
 BREW=/opt/homebrew/bin/brew
-export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="$HOME_DIR/.cargo/bin:$HOME_DIR/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 # ============================================================================ serve (forced command, no tty)
 
@@ -123,8 +123,13 @@ serve_ping() {
     "$OSO_VERSION" "$(json_str "$(scutil --get LocalHostName 2>/dev/null || hostname -s)")" "$(json_str "$(id -un)")" \
     "$(json_str "$(sysctl -n machdep.cpu.brand_string 2>/dev/null)")" "$(json_str "$(sw_vers -productVersion)")" "$cpus" "$mem" "${load:-0}" "${free:-0}" "${disk:-0}" "$(slots)" "$(running_jobs)" \
     "$(json_str "${pm:-none}")" "$js" "$(json_str "$id")"
-  printf '"cpuPct":%s,"memUsedGB":%s,"pressure":%s,"swapGB":%s,"bootT":%s,"ac":%s,"battery":%s,"vmCpus":%s,"vmMemMB":%s,"vmUsedGB":%s,"containers":%s}\n' \
-    "${cpu:-0}" "${used:-0}" "${pres:-0}" "${swap:-0}" "${boot:-0}" "$ac" "${batt:-null}" "$vmc" "$vmm" "${vmgb:-0}" "${cont:-0}"
+  # the tools a project's full gate may need (local CI: localCi.requires in openspec/config.yaml); found on this PATH
+  local t tools=""
+  for t in git cargo rustc node pnpm npm podman docker java mvn gradle python3 make; do
+    command -v "$t" >/dev/null 2>&1 && tools="$tools${tools:+,}\"$t\""
+  done
+  printf '"cpuPct":%s,"memUsedGB":%s,"pressure":%s,"swapGB":%s,"bootT":%s,"ac":%s,"battery":%s,"vmCpus":%s,"vmMemMB":%s,"vmUsedGB":%s,"containers":%s,"tools":[%s]}\n' \
+    "${cpu:-0}" "${used:-0}" "${pres:-0}" "${swap:-0}" "${boot:-0}" "$ac" "${batt:-null}" "$vmc" "$vmm" "${vmgb:-0}" "${cont:-0}" "$tools"
 }
 
 serve_put() {

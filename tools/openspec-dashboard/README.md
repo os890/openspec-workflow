@@ -398,6 +398,30 @@ shared by all worktrees and not versioned.
 **Endpoints:** `GET /api/review?branch=` and `GET /api/review/file?base=&head=&path=&from=` read (also on paired
 read-only devices). `POST /api/review/comment` and `POST /api/review/decide` need `--agent` and the page's token.
 
+## Local CI (the full gate on local-ci)
+
+With a `localCi:` block in `openspec/config.yaml` (`gate`, optional `precheck`, `requires`, `parallel`, `timeoutMin`;
+see the skill's config snippet), an approval merges staging into `local-ci` instead of main, and `ci.mjs` queues a
+run of that revision. One scheduler per repository (git common dir) runs in the main checkout's project:
+
+- **A run:** the precheck, then the gate, in the detached worktree `<project>.worktrees/local-ci` (ignored build
+  caches stay), with its own `TMPDIR`, `OPENSPEC_LOCAL_CI=1`, `OPENSPEC_CI_RUN`, `OPENSPEC_CI_SLOT`, `OPENSPEC_CI_REV`,
+  in a process group of its own that is killed when it ends. One run at a time; with `parallel: true` and ☁ Remote on,
+  one here and one on a build Mac (`local-ci-remote` there).
+- **Green:** exactly that revision goes into main (fast-forward, or a merge commit when main moved); a clean checkout
+  of main follows, a dirty one makes it wait. Every revision gets its own run.
+- **Red:** the failure lines and the log's tail go to `run-<id>-failure.md`; queued runs after it are held. A run
+  whose failures are all those of an open red is linked to it (`duplicateOf`), and a running run that shows a known
+  failure is stopped early and held. **🛠 Fix** creates the fix milestone `<id>.<n>` in a worktree from local-ci's tip
+  (`parallel.create` with `from`) and opens its ▶ dialog with the 🛠 Gate fix prompt. The fix's run covers the held
+  runs it contains; green resolves the red. **Dismiss** and **Run anyway** let the rest go on without a fix.
+- **Remote:** ☁ Remote uses the offload's build Macs (`offload.runCommand`). No build Mac, a busy one for two minutes,
+  one without a tool of `requires`, or one lost during the run: the run goes here, and the board shows ⚠.
+
+**State:** `<git common dir>/openspec-dashboard/ci.json`, logs and reports in `ci/`. **Endpoints:** `GET /api/ci`,
+`GET /api/ci/log?id=&lines=` (token), `POST /api/ci/action` (`{action: remote|stop|rerun|dismiss|run-anyway, id, on}`)
+and `POST /api/ci/fix` (`{id}`) need `--agent` and the page's token.
+
 ## Parallel milestones (worktrees)
 
 While a milestone is in progress (in the main checkout, or in a worktree), **▶** on another milestone starts it in a

@@ -278,6 +278,43 @@ export async function run(command) {
   } finally { release(); try { fs.unlinkSync(rf); } catch { /* gone */ } }
 }
 
+// A command of the local CI (ci.mjs) on a build Mac: the folder (a worktree at the revision) goes there, the command runs
+// with its output streamed to onData, and nothing comes back but the exit code. → { code, host } or, when no build Mac
+// can take it, { fallback: why } (the caller runs it here). requires: tools the command needs; a build Mac that lacks
+// one is not used (its ping lists them; one too old to say is used).
+export async function runCommand({ root, command, onData = () => {}, entry = {}, requires = [] }) {
+  const cfg = config();
+  if (!cfg.hosts.length) return { fallback: 'no build Mac is set up' };
+  if (!fs.existsSync(F.key)) return { fallback: 'no offload key (node offload.mjs key)' };
+  const release = lockRoot(root);
+  if (!release) return { fallback: 'this folder is already running on a build Mac' };
+  const dir = dirName(root), job = randomBytes(6).toString('hex');
+  const meta = { cmd: shortCmd(command), root, kind: 'local-ci' };
+  try {
+    const pick = await pickHost({ ...cfg, busyWaitSec: Math.min(cfg.busyWaitSec ?? 180, 120) }, dir);
+    if (!pick.host) return { fallback: pick.why };
+    const host = pick.host, name = hostKey(host);
+    const missing = Array.isArray(pick.info.tools) ? requires.filter((t) => !pick.info.tools.includes(t)) : [];
+    if (missing.length) return { fallback: `${name} lacks ${missing.join(', ')} (set it up there over ssh)`, missing, host: name };
+    const t0 = Date.now();
+    const up = await upload(host, pick.info, root, dir);
+    if (up.code !== 0) return { fallback: up.code === 255 ? `${name} went away during the upload` : up.code === 75 ? `${name} became busy` : `upload to ${name} failed (${up.err})` };
+    onData(`# remote: ${name}${up.full ? ' (first upload of this project there)' : ''}${up.changed ? `, ${up.changed} file${up.changed === 1 ? '' : 's'} sent` : ''}\n`);
+    const words = ['run', dir, '-', '-', b64(command), '-', job];
+    const code = await new Promise((resolve) => {
+      const s = spawn(SSH, [...sshArgs(host), words.join(' ')], { stdio: ['pipe', 'pipe', 'pipe'] });
+      s.stdin.on('error', () => {}); // kept open: when it closes, the build Mac stops the command
+      s.stdout.on('data', onData); s.stderr.on('data', onData);
+      entry.stop = () => { try { s.kill('SIGTERM'); } catch { /* gone */ } };
+      s.on('error', (e) => onData(`# ssh: ${e.message}\n`));
+      s.on('close', (c) => resolve(c ?? 255));
+    });
+    logJob({ ...meta, mode: 'remote', host: name, t0, t1: Date.now(), code, ...(code === 255 ? { lost: true } : {}) });
+    if (code === 255 && !entry.stopped) return { fallback: `lost ${name} during the run` };
+    return { code, host: name };
+  } finally { release(); }
+}
+
 async function copyImages(h, cmd) { // podman build -t x: the image lands here too
   const tags = [...cmd.matchAll(/(?:^|\s)(?:-t|--tag)(?:\s+|=)('[^']+'|"[^"]+"|\S+)/g)].map((m) => unquote(m[1]));
   const engine = /(^|\s)docker\s/.test(cmd) ? 'docker' : 'podman';

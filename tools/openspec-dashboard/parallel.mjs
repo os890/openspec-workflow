@@ -58,7 +58,8 @@ export async function worktrees(root) {
     else if (cur && l === '') { out.push(cur); cur = null; }
   }
   const lines = (await loadLines(root)).lines;
-  return out.slice(1).map((w) => {
+  // the worktrees of the local CI (ci.mjs: detached, local-ci or local-ci-<runner>) are no lines
+  return out.slice(1).filter((w) => w.branch || !/^local-ci(?:-[a-z]+)?$/.test(path.basename(w.path))).map((w) => {
     const rec = lines.find((x) => path.resolve(x.dir) === path.resolve(w.path));
     const m = w.branch?.match(/^(?:milestone\/|staging-)(m\d+[a-z]?(?:\.\d+)?)$/i);
     return { ...w, milestone: rec?.milestone ?? (m ? 'M' + m[1].slice(1) : null), line: rec ?? null };
@@ -220,9 +221,11 @@ export async function check(root, state, candidate) {
 
 // ---------------------------------------------------------------- creating and removing a worktree
 export const dirFor = (root, id) => path.join(path.dirname(root), `${path.basename(root)}.worktrees`, lower(id));
-export async function create(root, state, { milestone, accepted = null, check: result }) {
+// from: the branch it starts from (main; local-ci for the fix milestone of a red full gate: ci.mjs)
+export async function create(root, state, { milestone, accepted = null, check: result, from = null }) {
   if (!MS_ID.test(String(milestone))) throw httpError(400, 'Not a milestone id.');
-  const main = await mainBranch(root);
+  if (from != null && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$/.test(from)) throw httpError(400, 'Not a branch name.');
+  const main = from ?? await mainBranch(root);
   const dir = dirFor(root, milestone), branch = `milestone/${lower(milestone)}`, target = `staging-${lower(milestone)}`;
   const s = await loadLines(root);
   const have = (await worktrees(root)).find((w) => w.milestone === milestone);

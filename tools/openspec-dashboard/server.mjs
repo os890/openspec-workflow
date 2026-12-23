@@ -43,6 +43,7 @@ import { inboxDir, readInbox, queueMessage, recordDelivered, cancelMessage, form
 import * as offload from './offload.mjs';
 import * as review from './review.mjs';
 import * as parallel from './parallel.mjs';
+import * as ci from './ci.mjs';
 import { orderNum, parseNumberList, nextLabel, ROADMAP_ROW, parseDeps, parseRoadmap, milestoneOf, parseTasks } from './roadmap.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -833,7 +834,9 @@ function createProject(root, id, historyFile, onChange) {
     };
     if (!at) recordHistory(changes, totals);
     // the milestone review on staging (branch strategy "reviewed on staging"): what waits for a review, and its decision
-    const reviewStatus = at ? null : await review.status(root).catch(() => null);
+    // local CI (localCi in openspec/config.yaml): the full gate on local-ci; an approval merges there instead of into main
+    const ciStatus = at ? null : await ciFor(root).then((c) => c?.status()).catch(() => null);
+    const reviewStatus = at ? null : await review.status(root, { target: ciStatus ? ci.BRANCH : null }).catch(() => null);
     // parallel milestones: the line this folder is (a worktree), or the worktrees of this project (the main checkout)
     const line = at ? null : await parallel.lineOf(root).catch(() => null);
     const lines = at || line ? null : await parallelLines(root).catch(() => null);
@@ -849,6 +852,7 @@ function createProject(root, id, historyFile, onChange) {
       roadmapFound: roadmapMd !== null,
       milestones,
       review: reviewStatus,
+      ci: ciStatus,
       line, lines,
       warnings: [...roadmapWarnings, ...changes.flatMap((c) => (c.tasks?.warnings ?? []).map((w) => ({ ...w, change: c.name })))],
       changes,
@@ -4066,6 +4070,53 @@ async function syncWorktrees() {
   }
 }
 
+// ---------------------------------------------------------------- local CI (ci.mjs), one per repository
+// The main checkout and its worktrees share one: keyed by the git common dir; it runs in the main checkout's name
+// (<project>.worktrees/local-ci). It exists while openspec/config.yaml has a localCi block.
+const ciByRepo = new Map(), ciCommon = new Map();
+const commonOf = (root) => ciCommon.get(root) ?? new Promise((resolve) => execFile('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 10000 }, (e, out) => {
+  const d = e ? null : out.trim(); if (d) ciCommon.set(root, d); resolve(d);
+}));
+async function ciFor(root) {
+  if (!ci.config(root)) return null;
+  const common = await commonOf(root);
+  if (!common) return null;
+  let c = ciByRepo.get(common);
+  if (c) return c;
+  const main = path.basename(common) === '.git' ? path.dirname(common) : root;
+  if (!ci.config(main)) return null;
+  let t = null;
+  const changed = () => { clearTimeout(t); t = setTimeout(() => { for (const p of projects) if (p.root === main || p.root.startsWith(`${main}.worktrees${path.sep}`)) p.schedule(100); }, 300); };
+  c = ci.create(main, { onChange: changed, log: (m) => console.log(`  ${m}`), remote: process.platform === 'darwin' ? ci.offloadRunner(offload) : null });
+  ciByRepo.set(common, c);
+  await ci.ensureBranch(main).catch((e) => console.log(`  local CI: ${e.message}`));
+  return c;
+}
+// the fix milestone of a red run: <id>.<n> after the milestone of that run, in a worktree from local-ci's tip
+async function ciFix(p, c, id) {
+  const st = await c.status();
+  const run = st?.runs.find((r) => r.id === Number(id));
+  if (!run || run.state !== 'red') throw Object.assign(new Error('Only a red run gets a fix milestone.'), { status: 409 });
+  const of = run.milestones.at(-1)?.replace(/\.\d+$/, '');
+  if (!of) throw Object.assign(new Error('That run brought no milestone; fix it in a session by hand.'), { status: 409 });
+  let fix = run.fix;
+  if (!fix) {
+    const used = new Set([...(p.state?.milestones ?? []).map((m) => m.id), ...Object.keys(st.fixes ?? {})]);
+    const ws = await parallel.worktrees(c.root);
+    for (const w of ws) if (w.milestone) used.add(w.milestone);
+    const br = await new Promise((resolve) => execFile('git', ['-C', c.root, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/milestone/', 'refs/heads/staging-*'], (e, out) => resolve(e ? '' : out)));
+    for (const b of br.split('\n')) { const m = b.match(/^(?:milestone\/|staging-)m(\d+[a-z]?\.\d+)$/i); if (m) used.add(`M${m[1]}`); }
+    let n = 1; while (used.has(`${of}.${n}`)) n++;
+    fix = `${of}.${n}`;
+  }
+  const made = await parallel.create(c.root, p.state ?? {}, { milestone: fix, from: ci.BRANCH });
+  await c.action({ action: 'fix', id: run.id, fix });
+  await syncWorktrees();
+  let real = made.dir; try { real = fs.realpathSync(made.dir); } catch { /* listed below */ }
+  const q = projects.find((x) => x.root === real);
+  return { fix, milestone: of, run: run.id, file: run.report ?? '', branch: made.branch, dir: made.dir, project: q?.id ?? null };
+}
+
 // ---------------------------------------------------------------- discovering projects to onboard (with --agent)
 // Folders below a given path with CLAUDE.md, AGENTS.md or AGENT.md (or .claude/CLAUDE.md) are candidates: projects
 // an agent already works in, which OpenSpec could follow. Each candidate gets its own agent (rooted at its folder)
@@ -4563,7 +4614,9 @@ const handle = async (req, res) => {
           const result = await parallel.check(p.root, p.state ?? {}, id);
           if (result.level !== 'none' && !b.accept) { res.writeHead(409, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'A possible collision: review the causes and accept the merge risk, or pick another milestone.', check: result })); }
           if (result.causes.some((c) => c.kind === 'base')) { res.writeHead(409, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: result.causes.find((c) => c.kind === 'base').text, check: result })); }
-          const made = await parallel.create(p.root, p.state ?? {}, { milestone: id, accepted: b.accept ? { by: b.by } : null, check: result });
+          // with local CI, a new line starts from local-ci: the approved milestones that wait for their gate are in it
+          const cx = await ciFor(p.root);
+          const made = await parallel.create(p.root, p.state ?? {}, { milestone: id, accepted: b.accept ? { by: b.by } : null, check: result, from: cx ? ci.BRANCH : null });
           await syncWorktrees();
           let real = made.dir; try { real = fs.realpathSync(made.dir); } catch { /* listed below */ }
           const q = projects.find((x) => x.root === real);
@@ -4578,10 +4631,37 @@ const handle = async (req, res) => {
         res.writeHead(404); return res.end('not found');
       } catch (e) { if (!e.status) throw e; res.writeHead(e.status, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: e.message })); }
     }
+    if (url.pathname === '/api/ci' || url.pathname.startsWith('/api/ci/')) { // local CI: the full gate on local-ci (ci.mjs)
+      const p0 = projectFor(url), p = p0.worktreeOf ? byId.get(p0.worktreeOf) ?? p0 : p0;
+      try {
+        const c = await ciFor(p.root);
+        if (req.method === 'GET' && url.pathname === '/api/ci') {
+          const out = c ? await c.status() : null;
+          if (out && out.remote && AGENT) { try { const v = await offload.view({}); out.hosts = (v.hosts ?? []).map((h) => ({ name: h.name ?? h.address, ok: !!h.health?.ok, err: h.health?.err ?? null, missing: Array.isArray(h.health?.info?.tools) ? out.requires.filter((t) => !h.health.info.tools.includes(t)) : [] })); } catch { /* no build Macs */ } }
+          return json(res, out);
+        }
+        if (!c) throw Object.assign(new Error('Local CI is off: openspec/config.yaml has no localCi block.'), { status: 404 });
+        if (req.method === 'GET' && url.pathname === '/api/ci/log') {
+          if (!AGENT || req.headers['x-osd-token'] !== TOKEN) { res.writeHead(403); return res.end('forbidden'); }
+          return json(res, await c.logTail(url.searchParams.get('id'), Number(url.searchParams.get('lines')) || 300));
+        }
+        const origin = req.headers.origin;
+        if (req.method !== 'POST' || !AGENT || req.headers['x-osd-token'] !== TOKEN || (origin && !OWN_HOSTS.has(new URL(origin).host))) { res.writeHead(403); return res.end('forbidden'); }
+        const b = await readBody(req);
+        let out;
+        if (url.pathname === '/api/ci/action') out = await c.action(b);
+        else if (url.pathname === '/api/ci/fix') out = await ciFix(p, c, b.id);
+        else { res.writeHead(404); return res.end('not found'); }
+        p.schedule(50);
+        return json(res, out);
+      } catch (e) { if (!e.status) throw e; res.writeHead(e.status, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: e.message })); }
+    }
     if (url.pathname.startsWith('/api/review')) { // the milestone review on staging (review.mjs)
       const p = projectFor(url), q = url.searchParams;
       try {
-        if (req.method === 'GET' && url.pathname === '/api/review') return json(res, await review.view(p.root, q.get('branch')));
+        const cx = await ciFor(p.root), target = cx ? ci.BRANCH : null;
+        if (cx) await ci.ensureBranch(cx.root);
+        if (req.method === 'GET' && url.pathname === '/api/review') return json(res, await review.view(p.root, q.get('branch'), { target }));
         if (req.method === 'GET' && url.pathname === '/api/review/file') return json(res, await review.file(p.root, { base: q.get('base'), head: q.get('head'), path: q.get('path'), from: q.get('from') }));
         if (req.method !== 'POST' || !['/api/review/comment', '/api/review/decide'].includes(url.pathname)) { res.writeHead(404); return res.end('not found'); }
         const origin = req.headers.origin;
@@ -4589,7 +4669,9 @@ const handle = async (req, res) => {
         const b = await readBody(req);
         if (url.pathname === '/api/review/comment') return json(res, await review.comment(p.root, b));
         const titles = Object.fromEntries((p.state?.milestones ?? []).map((m) => [m.id, m.title]));
-        const out = await review.decide(p.root, { ...b, milestoneTitles: titles });
+        const out = await review.decide(p.root, { ...b, milestoneTitles: titles, target });
+        // approved into local-ci: the revision gets its run of the full gate; main follows when it is green
+        if (cx && out.merge) out.ci = await cx.enqueue({ rev: out.merge, milestones: out.milestones ?? [], by: b.by ?? '', branch: b.branch });
         p.schedule(50);
         return json(res, out);
       } catch (e) { if (!e.status) throw e; res.writeHead(e.status, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: e.message })); }
