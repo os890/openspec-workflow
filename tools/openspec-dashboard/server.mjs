@@ -1553,6 +1553,11 @@ const askQuestions = (input) => (Array.isArray(input?.questions) ? input.questio
 // a permission prompt of Claude Code (a command, an edit, a fetch, a read outside the working directories, also one a
 // sub-agent asks for): a question ("Do you want to …?", "Allow this read …?") right above numbered options, below
 // what it wants to do (between the last horizontal rule and the question)
+// 2.1.356 in an unattended session: "⚠ Claude Code will automatically block this request in 0:25, to avoid holding up an
+// unattended session", a countdown that changes every second. The card shows the time it ends instead (a card is drawn
+// again only when its id changes), and the id leaves that time out, so the card and its answer stay the same question.
+const COUNTDOWN = /(\bautomatically \w+ this request) in (\d+):(\d\d)\b/i;
+const countdownAt = (detail) => detail.replace(COUNTDOWN, (_, a, m, sec) => `${a} at ${new Date(Date.now() + (Number(m) * 60 + Number(sec)) * 1000).toLocaleTimeString('en-GB')}`);
 function screenPermission(ls) {
   const qi = ls.findLastIndex((l, i) => /\S.*\?\s*$/.test(l) && /^\s*(?:❯\s*)?1\.\s/.test(ls.slice(i + 1).find((x) => x.trim()) ?? ''));
   if (qi < 0) return screenMenu(ls);
@@ -1568,7 +1573,7 @@ function screenPermission(ls) {
   const top = ls.slice(0, qi).findLastIndex((l) => /^\s*─{10,}\s*$/.test(l));
   const body = ls.slice(top + 1, qi).map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim() && !/^\s*[╌─]{10,}$/.test(l));
   const title = (body.shift() ?? '').trim();
-  const detail = body.map((l) => l.replace(/^\s?│ ?/, '').replace(/^ /, '')).join('\n').slice(0, 2000);
+  const detail = countdownAt(body.map((l) => l.replace(/^\s?│ ?/, '').replace(/^ /, '')).join('\n')).slice(0, 2000);
   const nos = options.filter((o) => /^No\b/i.test(o.label)); // to decline with own words: a "No" that changes no setting ("No, and ask again next time", not "…block … from now on")
   const no = nos.find((o) => !/from now on|block|don't ask|never|always/i.test(o.label)) ?? nos[0];
   return { kind: 'permission', question: ls[qi].trim(), title, detail, multi: false, tabs: [], options: options.map(({ label }) => ({ label, description: '' })), chat: no ? no.n : null };
@@ -1588,7 +1593,7 @@ function screenMenu(ls) {
   const top = ls.slice(0, qi).findLastIndex((l) => /^\s*─{10,}\s*$/.test(l));
   const body = ls.slice(top + 1, qi).map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim() && !/^\s*[╌─]{10,}$/.test(l));
   const no = options.findIndex((o) => /^No\b/i.test(o.label));
-  return { kind: 'permission', menu: 'arrows', cursor, question: ls[qi].trim(), title: (body.shift() ?? '').trim(), detail: body.map((l) => l.trim()).join('\n').slice(0, 2000), multi: false, tabs: [], options, chat: no >= 0 ? no + 1 : null };
+  return { kind: 'permission', menu: 'arrows', cursor, question: ls[qi].trim(), title: (body.shift() ?? '').trim(), detail: countdownAt(body.map((l) => l.trim()).join('\n')).slice(0, 2000), multi: false, tabs: [], options, chat: no >= 0 ? no + 1 : null };
 }
 // picks option k (from 0) of a menu on the screen: its digit, or for a menu without numbers arrow keys from the
 // selected one (do script sends Return after them)
@@ -1814,7 +1819,7 @@ async function answerAll(tty, all, ans) {
   throw httpError(502, 'The answers are in, but "Submit answers" did not show: submit them in its terminal.');
 }
 const agentCache = new Map(); // agent transcript -> what was read of it (by modification time)
-const askIdOf = (a) => createHash('sha1').update(`${a.question}|${a.options.map((o) => o.label).join('|')}${a.kind ? `|${a.title}|${a.detail}` : ''}`).digest('hex').slice(0, 12);
+const askIdOf = (a) => createHash('sha1').update(`${a.question}|${a.options.map((o) => o.label).join('|')}${a.kind ? `|${a.title}|${String(a.detail ?? '').replace(/(\bautomatically \w+ this request) at [\d:]+/i, '$1')}` : ''}`).digest('hex').slice(0, 12);
 const screenAskCache = new Map(); // pid -> { t, ask }
 // a compaction on the screen of a session in macOS Terminal: Claude Code shows "Compacting conversation…" while it
 // compacts, automatically or after /compact typed there; read at most every 3 s (only while the session works)
