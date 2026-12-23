@@ -1612,8 +1612,11 @@ const TYPE_RE = /^Type something(?: else)?\.?$/i; // the own answer's field whil
 function screenAsk(screen) {
   const ls = String(screen ?? '').replace(/\s+$/, '').split('\n').slice(-60);
   // the footer: "… Enter to select · Esc to cancel"; several choices (newer versions): "… Space to toggle · Esc to cancel";
-  // 2.1.346 writes it in lower case ("↑/↓ to navigate · enter to select · esc to cancel")
-  const foot = ls.findLastIndex((l) => /Enter to select|Space to toggle/i.test(l));
+  // 2.1.346 writes it in lower case ("↑/↓ to navigate · enter to select · esc to cancel"); while the own answer's field
+  // holds a text and is selected: "… enter to submit · ctrl+g to edit in Vim · esc to cancel"
+  const FOOT = /Enter to select|Space to toggle|Enter to submit/i;
+  const foot = ls.findLastIndex((l) => FOOT.test(l));
+  const editing = /Enter to submit/i.test(ls[foot] ?? '');
   if (foot < 0) return screenPermission(ls);
   const optRe = /^\s*(?:❯\s*)?(\d+)\.\s+(.*?)\s*$/;
   // the last step of a card of several questions: the answers ("Color → Red", older versions under "Review your
@@ -1629,9 +1632,9 @@ function screenAsk(screen) {
     }
     return { kind: 'review', menu: 'arrows', cursor, question: 'Review your answers', title: '', detail: body.join('\n').slice(0, 3000), multi: false, tabs: [], tabCount: 0, options, chat: null };
   }
-  const first = ls.findIndex((l, i) => i < foot && optRe.test(l) && ls.slice(0, i).every((x) => !/Enter to select|Space to toggle/i.test(x)) && i > foot - 40);
+  const first = ls.findIndex((l, i) => i < foot && optRe.test(l) && ls.slice(0, i).every((x) => !FOOT.test(x)) && i > foot - 40);
   if (first < 0) return null;
-  const options = []; let chat = null, multi = false, cursor = null, typeN = null, nextN = null, n = 0;
+  const options = []; let chat = null, multi = false, cursor = null, typeN = null, nextN = null, n = 0, field = null;
   for (let i = first; i < foot; i++) {
     const m = ls[i].match(optRe);
     if (m) {
@@ -1641,6 +1644,7 @@ function screenAsk(screen) {
       if (box) { multi = true; label = label.slice(box[0].length); }
       if (/^Chat about this$/i.test(label)) chat = n;
       else if (TYPE_RE.test(label)) typeN = n; // the own answer: selected, then typed
+      else if (editing && /^\s*❯/.test(ls[i])) { typeN = n; field = label; } // the own answer's field with its text
       else options.push({ n, label, description: '', ...(box ? { on: box[1].trim() !== '' } : {}) });
       continue;
     }
@@ -1648,9 +1652,14 @@ function screenAsk(screen) {
     // several choices (newer versions): "Next" (or "Submit") below the options, the line after the last number
     if (/^(?:❯\s*)?(?:Next|Submit)$/.test(t) && n) { nextN = n + 1; if (/^❯/.test(t)) cursor = nextN; continue; }
     if (!t || /^─{5,}/.test(t)) continue;
+    if (field != null && typeN === n && /^\s{4,}/.test(ls[i])) { field += ' ' + t; continue; } // its text, wrapped
     const o = options.at(-1);
     if (o && /^\s{4,}/.test(ls[i]) && o.n === n) o.description = (o.description ? o.description + ' ' : '') + t;
   }
+  // a text that came as a paste (2.1.346: a long one, typed with its Return in one go) keeps the Return as a new line at
+  // its end: an empty line more above the footer
+  let blank = 0; while (field != null && foot - 1 - blank >= 0 && !ls[foot - 1 - blank].trim()) blank++;
+  const fieldNl = field != null && blank >= 2;
   // a question card has its own-answer field ("Type something…") or, in older versions, "Chat about this"; other
   // menus with "Enter to select" (pickers, settings) have neither
   if ((!chat && !typeN) || !options.length) return null;
@@ -1665,7 +1674,7 @@ function screenAsk(screen) {
   const tabs = open.length ? open : tabsAll.map((t) => t.label), tabCount = tabsAll.length;
   const question = qLines.join(' ').trim();
   if (!question) return null;
-  return { question, multi, tabs, tabCount, ...(tabCount > 1 || !chat ? { menu: 'arrows' } : {}), cursor, typeN, nextN, options: options.map(({ label, description, on }) => ({ label, description: description === label || description === label.replace(/\s*\(recommended\)/i, '') ? '' : description, ...(on != null ? { on } : {}) })), chat };
+  return { question, multi, tabs, tabCount, ...(tabCount > 1 || !chat ? { menu: 'arrows' } : {}), cursor, typeN, nextN, ...(field != null ? { field, fieldNl } : {}), options: options.map(({ label, description, on }) => ({ label, description: description === label || description === label.replace(/\s*\(recommended\)/i, '') ? '' : description, ...(on != null ? { on } : {}) })), chat };
 }
 // the question on the screen is the one of the card: compared by letters and digits only (the terminal wraps it, may
 // draw quotes and dashes differently and cuts nothing at the start)
@@ -1729,7 +1738,7 @@ function transcriptAskOf(sid) {
 // one question of a card answered in its terminal: arrow keys from the selected line to the option, or to the field for
 // an own answer ("Type something…", right after the options: nOpts + 1) and the text; the Return that follows picks it.
 // Newer versions take a text typed with its Return in one go as pasted (the Return becomes a new line in the field), so
-// while the same question still shows, Return again on its own. A field that holds the text already (an attempt
+// while the same question still shows, Return again on its own (after a Backspace that takes that new line away). A field that holds the text already (an attempt
 // before) only gets the Return; one with another text is left alone.
 // Several choices (newer versions, without "Chat about this"): Return toggles the box of the selected line, so each
 // choice (and the own text) is toggled on its own, then "Next" below them moves on
@@ -1760,19 +1769,21 @@ async function answerStep(tty, cur, v, nOpts, what = 'The question') {
   if (!target) throw httpError(409, `${what} takes no own text in its terminal; pick one of its options.`);
   let text = v.text != null ? v.text.replace(/\s*\n\s*/g, ' ') : '';
   if (v.text != null) {
-    const inField = cur.typeN ? '' : cur.options[typeN - 1]?.label ?? '';
+    const inField = cur.field ?? (cur.typeN ? '' : cur.options[typeN - 1]?.label ?? '');
     if (inField && !TYPE_RE.test(inField)) {
       if (!squash(text).startsWith(squash(inField).slice(0, 40))) throw httpError(409, `${what} has another text in its field in the terminal: clear it there, then send again.`);
       text = '';
     }
   }
+  // the Return: Backspace first when the field ends with a new line (a pasted Return), else Claude gets it too ("…\r")
+  const submit = (q2) => (q2.fieldNl ? termScript(tty, 'type', '\x7f') : termScript(tty, 'enter', ''));
   const keys = move(cur.cursor ?? 1, target) + text;
-  await (keys ? termScript(tty, 'type', keys) : termScript(tty, 'enter', ''));
+  await (keys ? termScript(tty, 'type', keys) : submit(cur));
   for (let t = 0; t < 3; t++) {
     await wait(1000);
     const now = screenAsk((await termScript(tty, 'check', '')).out);
     if (!now || now.kind || !sameQuestion(now.question, cur.question)) return;
-    await termScript(tty, 'enter', '');
+    await submit(now);
   }
   throw httpError(502, `${what} did not take the answer: answer it in its terminal (arrow keys and Return).`);
 }
