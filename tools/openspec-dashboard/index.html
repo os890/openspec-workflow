@@ -328,6 +328,10 @@ body.rv-on { overflow: hidden; }
 .rv-cref { border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: inherit; font: inherit; padding: 1px 8px; cursor: pointer; }
 .rv-decide { display: grid; grid-template-columns: 180px 1fr auto auto; gap: 8px; align-items: end; }
 .rv-decide .rv-by { align-self: end; }
+/* "Approve and merge": the main action, in the accent color like the other primary buttons */
+.rv .btn.primary, .rv .btn.primary:hover { background: var(--accent) !important; color: var(--bg) !important; border-color: var(--accent) !important; text-shadow: none !important; font-weight: 700; }
+.rv .btn.primary:hover:not(:disabled) { filter: brightness(1.08); }
+:root[data-style="clay"] .rv .btn.primary { border-radius: 10px; color: #fff !important; }
 @media (max-width: 760px) { .rv-decide { grid-template-columns: 1fr 1fr; } .rv-decide textarea { grid-column: 1 / -1; order: -1; } .rv-side { flex-basis: 40%; } .rv-keys { display: none; } }
 .rv-rounds summary { cursor: pointer; color: var(--st-blocked); }
 .rv-round { padding: 4px 0 4px 12px; border-left: 2px solid var(--line); margin: 4px 0; white-space: pre-wrap; }
