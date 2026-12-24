@@ -496,6 +496,22 @@ describe('a revision that brings only .md files to main', { concurrency: 3 }, ()
       assert.deepEqual([r.state, r.skipped, starts(base), git(dir, 'rev-parse', 'main')], ['green', 'docs', 0, rev]);
     } finally { await c.close?.(); }
   });
+  test('OpenSpec yaml files need no gate either, but another gate and yaml files elsewhere do', async () => {
+    const { base, dir, c } = await setup();
+    const cfg = fs.readFileSync(path.join(dir, 'openspec/config.yaml'), 'utf8');
+    try {
+      const steps = [
+        [{ 'openspec/config.yaml': `${cfg}rules:\n  - a rule\n`, 'openspec/changes/one/.openspec.yaml': 'schema: spec-driven\n', 'a.md': '1' }, 'docs', 0],
+        [{ 'openspec/config.yaml': cfg.replace('gate: sh gate.sh', 'gate: sh ./gate.sh') }, null, 1],
+        [{ 'app/openspec.yaml': 'a: 1\n' }, null, 2],
+      ];
+      for (const [i, [files, skipped, n]] of steps.entries()) {
+        await c.enqueue({ rev: change(dir, files, `step ${i}`) });
+        const r = (await until(c, (s) => s.runs.some((x) => x.id === i + 1 && x.merged))).runs.find((x) => x.id === i + 1);
+        assert.deepEqual([r.skipped ?? null, starts(base)], [skipped, n], `step ${i}`);
+      }
+    } finally { await c.close?.(); }
+  });
   test('any other file, also one renamed to .md, needs the gate', async () => {
     const { base, dir, c } = await setup();
     try {

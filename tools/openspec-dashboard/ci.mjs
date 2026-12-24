@@ -69,8 +69,9 @@ async function commonDir(root) {
 // a flat block: "localCi:" and indented "key: value" lines below it (no YAML library: the dashboard has no dependencies);
 // a value may go on in the lines below that are indented more, also as a block (| keeps the lines, > joins them)
 export function config(root) {
-  let txt;
-  try { txt = fs.readFileSync(path.join(root, 'openspec', 'config.yaml'), 'utf8'); } catch { return null; }
+  try { return parseConfig(fs.readFileSync(path.join(root, 'openspec', 'config.yaml'), 'utf8')); } catch { return null; }
+}
+function parseConfig(txt) {
   const lines = txt.split('\n');
   const at = lines.findIndex((l) => /^localCi:\s*(#.*)?$/.test(l));
   if (at < 0) return null;
@@ -494,13 +495,18 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     for (const r of s.runs) if (r.state === 'red' && !r.resolvedBy && s.runs.some((x) => x.id === r.duplicateOf && x.resolvedBy)) r.duplicateOf = null;
     await promote(s, run);
   }
-  // does it bring nothing but .md files to main (e.g. a review of accepted decisions)? Then nothing can fail, and it goes
+  // does it bring nothing but .md files and OpenSpec's yaml files to main (e.g. a review of accepted decisions, a rule in
+  // openspec/config.yaml; not another gate or precheck: that one has to prove itself)? Then nothing can fail, and it goes
   // there without a gate. Asked when it would start: a revision before it that is red or still runs is not in main, so
   // its files count too. No renames: code that became .md counts as code that is gone
   async function onlyDocs(rev) {
-    const r = await git(root, ['diff', '--name-only', '--no-renames', '-z', `refs/heads/${await mainBranch(root)}...${rev}`]); // ...: since they parted
+    const main = `refs/heads/${await mainBranch(root)}`;
+    const r = await git(root, ['diff', '--name-only', '--no-renames', '-z', `${main}...${rev}`]); // ...: since they parted
     const changed = r.out.split('\0').filter(Boolean);
-    return r.code === 0 && changed.length > 0 && changed.every((f) => /\.md$/i.test(f));
+    if (r.code !== 0 || !changed.length || !changed.every((f) => /\.md$/i.test(f) || /^openspec\/.*\.ya?ml$/i.test(f))) return false;
+    if (!changed.includes('openspec/config.yaml')) return true;
+    const gateAt = async (at) => { const c = parseConfig((await git(root, ['show', `${at}:openspec/config.yaml`])).out); return JSON.stringify([c?.gate, c?.precheck]); };
+    return (await gateAt(main)) === (await gateAt(rev));
   }
 
   async function finish(id, result, failures, stopped) {

@@ -20,7 +20,7 @@ test('waiting runs are listed with their milestones, the oldest first', () => {
 });
 
 test('a revision with only .md files says why no gate ran', () => {
-  assert.match(draw([run(1, 'green', { skipped: 'docs', merged: { to: 'main', at: 1 } })]), /<b>M1<\/b> is in main <span class="muted">· no full gate: only \.md files changed · now/);
+  assert.match(draw([run(1, 'green', { skipped: 'docs', merged: { to: 'main', at: 1 } })]), /<b>M1<\/b> is in main <span class="muted">· no full gate: only \.md or OpenSpec yaml files changed · now/);
 });
 
 test('a stopped run offers Run again until something brought it', () => {

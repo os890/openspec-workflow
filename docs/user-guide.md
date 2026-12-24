@@ -726,7 +726,8 @@ runs later, while the next milestone goes on:
 - **Approve** merges staging into the branch `local-ci`, not into main. The dashboard runs the full gate on exactly
   that revision, in a worktree of its own (`<project>.worktrees/local-ci`), one run after the other.
 - **Green:** that revision goes into main. A milestone approved meanwhile gets its own run afterwards.
-- **Only `.md` files changed** (e.g. a review of decisions you accepted): it goes into main without a full gate.
+- **Only `.md` files or OpenSpec's yaml files changed** (e.g. a review of decisions you accepted, a workflow rule): it
+  goes into main without a full gate. Another `gate` or `precheck` command still gets its run.
 - **Red:** the board shows **✕ Full gate red for M2** with the failing tests, **Log**, **Run again** and **Dismiss**
   (not while a session works on its fix, the fix waits for your review, or it or a new run is in the gate).
   Milestones approved after it wait (**⏸ M3 waits for the fix**). **🛠 Fix…** creates the fix milestone

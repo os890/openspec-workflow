@@ -313,7 +313,7 @@ localCi:
 - **After the approval:** the dashboard merges the reviewed staging into `local-ci` and queues a run of that revision:
   in a worktree of its own (`<project>.worktrees/local-ci`), one run after the other, the precheck first. Green:
   exactly that revision goes into main. Every approved revision gets its own run, except one
-  that changes only `.md` files: it goes into main at once. Meanwhile the sessions go on.
+  that changes only `.md` files and yaml files in `openspec/`: it goes into main at once. Meanwhile the sessions go on.
 - **Red:** the revisions after it are held. 🛠 Fix on the board creates the worktree of the fix milestone `<id>.<n>`
   "Gate fix of <id>" on `milestone/<id>.<n>`, from local-ci's tip, and hands it to a session with the failure report.
   The fix of a red fix goes on in the same worktree: the folder keeps its name, the branch and the milestone are new.

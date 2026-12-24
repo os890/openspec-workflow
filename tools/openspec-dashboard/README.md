@@ -426,7 +426,8 @@ run of that revision. One scheduler per repository (git common dir) runs in the 
   one here and one on a build Mac (`local-ci-remote` there).
 - **Green:** exactly that revision goes into main (fast-forward, or a merge commit when main moved); a clean checkout
   of main follows, a dirty one makes it wait until it is clean. Every revision gets its own run.
-- **Only `.md` files** (compared with main when the run would start): no precheck and no gate, it goes into main at once
+- **Only `.md` files and yaml files in `openspec/`** (compared with main when the run would start; not when `gate` or
+  `precheck` themselves change): no precheck and no gate, it goes into main at once
   (`skipped: 'docs'`); **Run again** on a stopped or red run always runs.
 - **Red:** the failure lines and the log's tail go to `run-<id>-failure.md`; queued runs after it are held. A run
   whose failures are all those of an open red is linked to it (`duplicateOf`), and a running run that shows a known
