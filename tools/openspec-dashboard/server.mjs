@@ -45,8 +45,9 @@ import * as review from './review.mjs';
 import * as parallel from './parallel.mjs';
 import * as ci from './ci.mjs';
 import * as system from './system.mjs';
+import * as decisions from './decisions.mjs';
 import { squash, inputBox, hasInputBox, asks, confirmTyped, screenAsk, TYPE_RE } from './screen.mjs';
-import { orderNum, parseNumberList, nextLabel, ROADMAP_ROW, parseDeps, parseRoadmap, milestoneOf, parseTasks } from './roadmap.mjs';
+import { orderNum, parseNumberList, nextLabel, ROADMAP_ROW, parseDeps, parseRoadmap, milestoneOf, parseTasks, followUpOf, ensureFollowUp, completeFollowUp } from './roadmap.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -842,7 +843,10 @@ function createProject(root, id, historyFile, onChange) {
       c.blockedBy = c.dependsOn.filter((o) => !isDone(byOrder.get(o)));
       c.dependents = c.inRoadmap ? changes.filter((x) => x.dependsOn.includes(c.order)).map((x) => x.order) : [];
     }
-    const nextUp = changes.find((c) => !isDone(c) && c.blockedBy.length === 0 && c.status !== 'missing' && isTicket(c));
+    // a planned follow-up milestone starts when the user wants it: its tickets are next only when nothing else is
+    const later = new Set(milestones.filter((m) => m.status === 'planned' && /^Follow-up of M/.test(m.title)).map((m) => m.id));
+    const ready = changes.filter((c) => !isDone(c) && c.blockedBy.length === 0 && c.status !== 'missing' && isTicket(c));
+    const nextUp = ready.find((c) => !later.has(c.milestone)) ?? ready[0];
 
     const tickets = changes.filter(isTicket);
     const totals = {
@@ -877,6 +881,7 @@ function createProject(root, id, historyFile, onChange) {
       review: reviewStatus,
       ci: ciStatus,
       line, lines,
+      decisions: (await decisions.readAll(OPENSPEC)).map((f) => ({ ...f, followUp: followUpOf(milestones, f.file)?.id ?? null })),
       warnings: [...roadmapWarnings, ...changes.flatMap((c) => (c.tasks?.warnings ?? []).map((w) => ({ ...w, change: c.name })))],
       changes,
       nextUp: nextUp?.name ?? null,
@@ -2081,7 +2086,8 @@ function createAgent(project) {
   const liveChat = (mode) => jobs.find((j) => j.kind === 'chat' && chatMode(j) === mode && j.child);
   // Brainstorming shapes an idea into one ticket. The model stays read-only; when the user and it agree, it writes
   // the ticket as a fenced ```ticket block, and only the user's click in the dashboard saves it.
-  function brainstormSystem(idea) {
+  // decision: one the user rejected (decisions.mjs), with the own suggestion this conversation starts from
+  function brainstormSystem(idea, decision) {
     const st = project.state;
     const ms = (st?.milestones ?? []).map((m) => `${m.id} "${m.title}" (rows ${[m.from != null ? (m.from === m.to ? m.from : `${m.from}–${m.to}`) : null, ...(m.labels ?? [])].filter((x) => x != null).join(', ')})`).join(', ');
     return [
@@ -2089,6 +2095,7 @@ function createAgent(project) {
       'Work read-only: read and search files (openspec/roadmap.md, openspec/specs/, openspec/backlog/, the code) to check overlaps, prerequisites and what exists; never change a file.',
       'How to brainstorm: ask at most three focused questions at a time; challenge assumptions; offer options with their trade-offs; keep a ticket to one reviewable vertical slice and say when it should be split; point out related or conflicting roadmap entries by their number.',
       idea ? `The user wants to refine the idea in openspec/backlog/${idea}.md; read it first.` : '',
+      decision ? `This conversation is about decision ${decision.id} in openspec/decisions/${decision.file}.md; read it first. A session made it on its own, and the user rejected it and has another idea. The decision is probably built already: check what the code and the specs do now, and what the change touches. Work the user's idea out until nothing important is open, also when it differs from what you would do; name real problems with it openly. Then write the follow-up ticket. Unlike the usual one ticket, it may be several when the work does not fit one reviewable slice: one fenced block per ticket, in the order they are to be done, with a sentence before each. "Why" names the decision (openspec/decisions/${decision.file}.md, ${decision.id}) and what replaces it. ${(() => { const m = followUpOf(st?.milestones ?? [], decision.file); return m ? `The milestone of every ticket is ${m.id} "${m.title}" with "after: end"; the user decides later when that milestone starts.` : 'Suggest a milestone that is not finished yet.'; })()}` : '',
       ms ? `Milestones: ${ms}. A row with a letter (8a, 10b) was added later and belongs to the milestone of its number.` : '',
       'Its place in the roadmap ("after"): before the rows that build on what it changes (a change of a type or a table comes before the rows that use it), after its prerequisites; "end" only when no later row is affected. The dashboard puts the row right below that row with a letter (after 3 → 3a), so no other number changes.',
       'When the ticket is clear and the user agrees (or asks for it), write it as one fenced code block with the info string "ticket", in this form, and nothing after the block except one short sentence:',
@@ -2229,11 +2236,12 @@ function createAgent(project) {
     return job;
   }
 
-  function chat({ text, fresh, mode = 'assistant', idea }) {
+  function chat({ text, fresh, mode = 'assistant', idea, decision }) {
     text = String(text ?? '').trim();
     if (!text) throw httpError(400, 'The message is empty.');
     if (!['assistant', 'brainstorm', 'scout', 'newproject'].includes(mode)) throw httpError(400, 'Unknown chat mode.');
     if (idea && !changeOf(idea)) throw httpError(404, `No idea "${idea}".`);
+    if (decision && !project.state?.decisions?.some((f) => f.file === decision.file && f.items.some((x) => x.id === decision.id))) throw httpError(404, 'No such decision.');
     let job = liveChat(mode);
     if (job && fresh) { job.child.stdin.end(); job = null; }
     if (job) {
@@ -2247,11 +2255,12 @@ function createAgent(project) {
     job = newJob('chat', null, null);
     job.mode = mode;
     job.idea = idea || (prev?.idea ?? null);
+    job.decision = decision ? { file: String(decision.file), id: String(decision.id) } : prev?.decision ?? null;
     push(job, 'user', text);
     const base = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--tools', 'Read,Grep,Glob',
       '--permission-prompts', 'none', ...modelArgs(), ...addDirArgs()];
     // the instructions go with every start, also a resumed one (Claude Code does not keep --append-system-prompt in the session)
-    const sys = mode === 'brainstorm' ? brainstormSystem(job.idea) : mode === 'scout' ? scoutSystem() : mode === 'newproject' ? newProjectSystem() : chatSystem();
+    const sys = mode === 'brainstorm' ? brainstormSystem(job.idea, job.decision) : mode === 'scout' ? scoutSystem() : mode === 'newproject' ? newProjectSystem() : chatSystem();
     if (prev?.sessionId) {
       job.sessionId = prev.sessionId;
       job.resumedFrom = prev.id;
@@ -3416,6 +3425,12 @@ function insertRoadmapRow(md, { name, area, dependsOn, goal, milestone, after })
   if (!rows.length && header < 0) throw httpError(409, 'openspec/roadmap.md has no table to add the row to.');
   const { milestones } = parseRoadmap(md);
   const labels = new Set(rows.map((r) => r.order));
+  const cols = header >= 0 ? lines[header].split('|').length - 2 : 5;
+  const rowOf = (l) => {
+    const cells = [l, `\`${name}\``, cell(area) || '—', cell(dependsOn) || '—', cell(goal)];
+    while (cells.length < cols) cells.push('');
+    return `| ${cells.join(' | ')} |`;
+  };
   let label, at;
   const ms = milestone && !after ? milestones.find((m) => m.id === milestone) : null;
   if (milestone && !after && !ms) throw httpError(400, `No milestone ${milestone}.`);
@@ -3429,7 +3444,15 @@ function insertRoadmapRow(md, { name, area, dependsOn, goal, milestone, after })
   } else if (ms) {
     const inMs = rows.filter((r) => milestoneOf(milestones, r.order)?.id === ms.id);
     const last = inMs.at(-1);
-    if (!last && ms.from == null) throw httpError(409, `${ms.id} names no rows yet; add the ticket after a row.`);
+    if (!last && ms.from == null) { // "(no rows; planned)": its first row gets a letter, below the rows of the milestone it follows
+      const base = milestones.find((m) => followUpOf(milestones, m.id) === ms), of = base ? rows.filter((r) => milestoneOf(milestones, r.order)?.id === base.id).at(-1) : null;
+      const prev = of ?? rows.at(-1), hl = lines.findIndex((l) => l.startsWith(`- **${ms.id} "`));
+      if (!prev || !/\(no rows\b/.test(lines[hl])) throw httpError(409, `${ms.id} names no rows yet; add the ticket after a row.`);
+      label = nextLabel(prev.order, labels);
+      lines[hl] = lines[hl].replace(/\(no rows\b/, `(${label}`);
+      lines.splice(prev.line + 1, 0, rowOf(label));
+      return { md: lines.join('\n'), label };
+    }
     const lastNum = last ? orderNum(last.order) : ms.from - 1;
     if (ms.from != null && lastNum < ms.to && !labels.has(String(lastNum + 1))) label = String(lastNum + 1);
     else label = nextLabel(last?.order ?? String(lastNum), labels);
@@ -3438,10 +3461,7 @@ function insertRoadmapRow(md, { name, area, dependsOn, goal, milestone, after })
     label = String(Math.max(0, ...rows.map((r) => orderNum(r.order))) + 1);
     at = (rows.at(-1)?.line ?? header + 1) + 1;
   }
-  const cols = header >= 0 ? lines[header].split('|').length - 2 : 5;
-  const cells = [label, `\`${name}\``, cell(area) || '—', cell(dependsOn) || '—', cell(goal)];
-  while (cells.length < cols) cells.push('');
-  lines.splice(at, 0, `| ${cells.join(' | ')} |`);
+  lines.splice(at, 0, rowOf(label));
   // a milestone that names its rows (a rework milestone, "(57a; rework)") names the new one too
   if (ms && ms.from == null && ms.labels?.length) {
     const hl = lines.findIndex((l) => l.startsWith(`- **${ms.id} "`));
@@ -3494,6 +3514,30 @@ async function addToBacklog(project, { name, area, milestone, dependsOn, goal, b
   if (old && old.name !== name) await fsp.unlink(path.join(project.root, 'openspec', 'backlog', `${old.name}.md`)).catch(() => {});
   project.schedule(0);
   return { saved: name, mode, order: label };
+}
+// a ticket saved from the brainstorming about a rejected decision becomes that decision's follow-up
+async function addTicket(project, body) {
+  const r = await addToBacklog(project, body);
+  if (body.decision) {
+    try { await decisions.act(project.root, { ...body.decision, op: 'follow-up', ticket: r.saved }, writeAtomic); r.decision = body.decision.id; }
+    catch (e) { r.decisionError = e.message; } // the ticket is saved either way
+    project.schedule(0);
+  }
+  return r;
+}
+async function decideOn(project, { file, id, op, text }) {
+  if (!['accept', 'reject'].includes(op)) throw httpError(400, 'Accept or reject it.');
+  const x = await decisions.act(project.root, { file, id, op, text }, writeAtomic);
+  // the follow-up milestone: there for the tickets of a rejection; complete when all is reviewed and none came
+  const rm = path.join(project.root, 'openspec', 'roadmap.md'), md = await readText(rm);
+  if (md !== null) {
+    const open = (await decisions.readAll(path.join(project.root, 'openspec'))).find((f) => f.file === file)?.pending;
+    const out = open ? ensureFollowUp(md, file) : { md: completeFollowUp(md, file) };
+    if (out && out.md !== md) await writeAtomic(rm, out.md);
+    if (out?.id) x.followUpMilestone = out.id;
+  }
+  project.schedule(0);
+  return x;
 }
 async function removeIdea(project, { name }) {
   const c = (project.state?.changes ?? []).find((x) => x.name === name);
@@ -4485,7 +4529,7 @@ const handle = async (req, res) => {
         return res.end(JSON.stringify({ error: e.message }));
       }
     }
-    const WRITES = { '/api/file/write': writeOpenspecFile, '/api/roadmap/move': moveInRoadmap, '/api/backlog/add': addToBacklog, '/api/backlog/remove': removeIdea, '/api/discover': (_, body) => discoveryAction(body), '/api/project': (_, body) => projectAction(body), '/api/open-folder': (p) => openFolder(p) };
+    const WRITES = { '/api/file/write': writeOpenspecFile, '/api/roadmap/move': moveInRoadmap, '/api/backlog/add': addTicket, '/api/decisions': decideOn, '/api/backlog/remove': removeIdea, '/api/discover': (_, body) => discoveryAction(body), '/api/project': (_, body) => projectAction(body), '/api/open-folder': (p) => openFolder(p) };
     if (WRITES[url.pathname] && req.method === 'POST') {
       if (!AGENT) { res.writeHead(404); return res.end('start the dashboard with --agent'); }
       const origin = req.headers.origin;

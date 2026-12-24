@@ -97,6 +97,33 @@ export function parseRoadmap(md) {
   return { rows, milestones, warnings };
 }
 
+// The follow-up milestone of a milestone: the user's review of the decisions sessions made in it (decisions.mjs), and the
+// tickets that come out of it. It is a planned one with the next free letter (M5 -> M5b), found by its title.
+const followUpTitle = (base) => `Follow-up of ${base}`;
+export const followUpOf = (milestones, base) => milestones.find((m) => m.title === followUpTitle(base)) ?? null;
+const setStatus = (md, m, status) => md.split('\n').map((l) => (l.startsWith(`- **${m.id} "${m.title}"**`) ? l.replace(/;\s*[a-z ]+(?=\))/, `; ${status}`) : l)).join('\n');
+// there is one that is not complete: { md, id }, or null when the roadmap does not know the milestone
+export function ensureFollowUp(md, base) {
+  const { milestones } = parseRoadmap(md), have = followUpOf(milestones, base);
+  if (have) return { md: have.status === 'complete' ? setStatus(md, have, 'planned') : md, id: have.id };
+  const m = milestones.find((x) => x.id === base);
+  if (!m) return null;
+  const [, num, letter] = base.match(/^(M\d+)([a-z]?)/), taken = new Set(milestones.map((x) => x.id));
+  let c = (letter || 'a').charCodeAt(0) + 1;
+  while (c <= 122 && taken.has(num + String.fromCharCode(c))) c++;
+  if (c > 122) return null;
+  const id = num + String.fromCharCode(c), lines = md.split('\n');
+  let at = lines.findIndex((l) => l.startsWith(`- **${base} "${m.title}"**`)) + 1;
+  while (at < lines.length && /^\s{2,}\S/.test(lines[at])) at++;
+  lines.splice(at, 0, `- **${id} "${followUpTitle(base)}"** (no rows; planned): the review of the decisions in`, `  openspec/decisions/${base}.md, and the tickets that come out of it.`);
+  return { md: lines.join('\n'), id };
+}
+// everything is reviewed and no ticket came out of it: nothing is left to do in it
+export function completeFollowUp(md, base) {
+  const { rows, milestones } = parseRoadmap(md), m = followUpOf(milestones, base);
+  return !m || m.status === 'complete' || rows.some((r) => milestoneOf(milestones, r.order)?.id === m.id) ? md : setStatus(md, m, 'complete');
+}
+
 // the milestone a roadmap row belongs to: one that names the row with its letter, else the one whose range holds its
 // number (a rework milestone names its rows with a letter, "(57a; rework)", so it has no range)
 export function milestoneOf(milestones, label) {

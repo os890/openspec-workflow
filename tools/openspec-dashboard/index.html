@@ -343,6 +343,14 @@ body.rv-on { overflow: hidden; }
 .rv-conf { color: var(--st-blocked); }
 .rv-banner-b { display: inline-flex; gap: 6px; margin-left: auto; }
 .rv-banner .btn { padding: 3px 10px; font-size: 12.5px; }
+/* decisions a session made on its own, to be reviewed (decisions.mjs) */
+.dc-item { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-top: 12px; font-size: 13.5px; }
+.dc-item.done { opacity: .75; }
+.dc-item h3 { margin: 0 0 6px; font-size: 14.5px; } .dc-item h3 .muted { font-weight: 500; font-size: 12.5px; }
+.dc-item dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; } .dc-item dt { color: var(--muted); } .dc-item dd { margin: 0; overflow-wrap: anywhere; }
+.dc-item textarea { width: 100%; box-sizing: border-box; margin-top: 10px; font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; resize: vertical; }
+.bl-row.bl-dec { grid-template-columns: 18px 38px minmax(0, 1fr) auto; cursor: default; }
+.dc-b { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
 /* local CI: the full gate on local-ci (ci.mjs) */
 .ci-banner { flex-direction: column; align-items: stretch; gap: 6px; background: color-mix(in srgb, var(--ink) 4%, transparent); border-color: var(--line); }
 .ci-banner.red { background: color-mix(in srgb, var(--st-blocked) 10%, transparent); border-color: color-mix(in srgb, var(--st-blocked) 40%, transparent); }
@@ -2338,6 +2346,7 @@ body.split-open::before { content: ''; position: fixed; inset: 0; width: auto; z
 <dialog class="set-dialog pd-dialog" id="propose" aria-labelledby="pd-title"></dialog>
 <dialog class="set-dialog onb-dialog" id="onbdlg" aria-labelledby="onb-title"></dialog>
 <dialog class="set-dialog ci-dialog" id="cilog" aria-labelledby="ci-title"></dialog>
+<dialog class="set-dialog dc-dialog" id="decisions" aria-labelledby="dc-title"></dialog>
 <aside class="drawer agent-panel" id="agent" aria-label="Agent" hidden></aside>
 <aside class="drawer agent-panel gh-panel" id="githist" aria-label="Git history" hidden></aside>
 <div class="rv" id="review" role="dialog" aria-label="Milestone review" hidden></div>
@@ -3048,6 +3057,7 @@ document.addEventListener('click', (e) => {
 
 // ------------------------------------------------------------ render: side
 function renderMilestone(s) {
+  dcRefresh();
   const focusName = ((ui.pinned && s.changes.find((x) => x.name === ui.pinned)) || currentChange(s))?.name;
   const msOf = s.milestones.map((m) => ({ m, cs: s.changes.filter((c) => c.milestone === m.id) }));
   const focusMs = s.changes.find((c) => c.name === focusName)?.milestone;
@@ -3057,7 +3067,7 @@ function renderMilestone(s) {
   const done = cs.filter(isDone).length;
   const next = msOf[idx + 1];
   const td = s.totals;
-  $('milestone').innerHTML = `${plBanner(s)}${rvBanner(s)}${ciBanner(s)}
+  $('milestone').innerHTML = `${plBanner(s)}${rvBanner(s)}${dcBanner(s)}${ciBanner(s)}
     <div class="label">Current milestone</div>
     <div class="ms-title"><span>${esc(m.id)}</span>${esc(m.title)}</div>
     <div class="muted num" style="font-size:12.5px;margin:2px 0 8px">${done} of ${cs.length} changes done</div>
@@ -3234,7 +3244,7 @@ const COLS = [
 ];
 const columnOf = (c) => (c.status === 'proposed' || c.status === 'missing') ? (c.blockedBy.length ? 'blocked' : 'ready') : c.status;
 // a milestone is done when it has changes and all of them are (○ Focus hides its filter, unless it is the one picked)
-const msDone = (s, m) => { const cs = s.changes.filter((c) => c.milestone === m.id); return cs.length > 0 && cs.every(isDone); };
+const msDone = (s, m) => { const cs = s.changes.filter((c) => c.milestone === m.id); return cs.length > 0 ? cs.every(isDone) : m.status === 'complete' && /^Follow-up of M/.test(m.title); };
 
 function renderBoard(s) {
   if (ui.drag) { ui.pendingBoard = true; return; } // never replace the list under a drag
@@ -3287,7 +3297,7 @@ function renderBoard(s) {
       ${s.changes.filter((c) => c.status === 'parking').map((c) => `<button type="button" class="btn" data-pick="${esc(c.name)}" title="Parking lot: deferred items, never archived">Parking lot · ${c.tasks ? `${c.tasks.total - c.tasks.done} open` : esc(c.name)}</button>`).join('')}
       ${(() => { const n = s.changes.filter((c) => !c.inRoadmap && isTicket(c) && !isDone(c)).length; return n ? `<button type="button" class="btn" data-drafts title="Drafts in openspec/backlog without a row in the roadmap: no number, no milestone, so no milestone filter shows them. A row in openspec/roadmap.md plans one (ask the session, as when it plans a milestone)">📝 ${n} draft${n === 1 ? '' : 's'} not in the roadmap</button>` : ''; })()}
       ${(() => { const n = s.changes.filter((c) => c.status === 'idea').length; return n ? `<button type="button" class="btn" data-board-view="backlog" title="Ideas that still need refinement before they are planned">💡 ${n} idea${n > 1 ? 's' : ''}</button>` : ''; })()}
-      <span class="ms-filter">${msBtn('', '<b>All</b>', s.changes.filter(isTicket))}${s.milestones.filter((m) => !focus || ui.ms === m.id || !msDone(s, m)).map((m) => msItem(m, msBtn(m.id, `<b>${esc(m.id)}</b><span class="ms-name">${esc(m.title)}</span>`, s.changes.filter((c) => c.milestone === m.id), m.title))).join('')}</span>
+      <span class="ms-filter">${msBtn('', '<b>All</b>', s.changes.filter(isTicket))}${s.milestones.filter((m) => !focus || ui.ms === m.id || !msDone(s, m)).map((m) => msItem(m, msBtn(m.id, `<b>${esc(m.id)}</b><span class="ms-name">${esc(m.title)}</span>`, [...s.changes.filter((c) => c.milestone === m.id), ...dcAsTasks(s, m.id)], m.title))).join('')}</span>
       <span class="board-actions">${AGENT_TOKEN ? '<button class="btn board-toggle" type="button" data-chat-btn aria-controls="agent">Chat</button>' : ''}
       <button class="btn board-toggle" type="button" data-board-focus aria-pressed="${ui.boardFocus}" title="${ui.boardFocus ? 'Show the archived changes again' : ui.boardView === 'charts' ? 'Open work only: no archived band in the flow, no archived changes in the cycle times and the dependency graph' : 'Hide archived tickets and done milestones and fold empty columns, so the open tickets get the space'}">${ui.boardFocus ? '◉ Focus' : '○ Focus'}</button>
       <button class="btn board-toggle" type="button" data-max aria-pressed="${max}" title="${max ? 'Back to the dashboard (Esc)' : 'Show the board across the whole window'}">${max ? 'Exit full screen ✕' : '⤢ Full screen'}</button></span>
@@ -3849,7 +3859,7 @@ function backlogHtml(s, shown, picked) {
   const focus = ui.boardFocus;
   // with a milestone picked above (ui.ms), only its group: the others would look empty ("Nothing open here") only
   // because the filter hides their tickets
-  const groups = s.milestones.filter((m) => !ui.ms || m.id === ui.ms).map((m) => ({ id: m.id, title: m.title, cs: shown.filter((c) => c.milestone === m.id) }));
+  const groups = s.milestones.filter((m) => !ui.ms || m.id === ui.ms).map((m) => ({ id: m.id, title: m.title, cs: shown.filter((c) => c.milestone === m.id), dec: (s.decisions ?? []).find((f) => f.followUp === m.id && f.pending) }));
   const loose = shown.filter((c) => !c.milestone && isTicket(c));
   if (loose.length) groups.push({ id: '', title: 'Drafts not in the roadmap', cs: loose, loose: true }); // no row yet: no number, no milestone
   const row = (c) => {
@@ -3886,7 +3896,7 @@ function backlogHtml(s, shown, picked) {
       const doneN = g.cs.filter(isDone).length;
       return `<section class="bl-group ${g.loose ? 'bl-loose' : ''}">
         <div class="bl-head"><b>${esc(g.id)}</b> ${esc(g.title)}${g.loose ? '<span class="muted"> · no row in openspec/roadmap.md yet, so no number and no milestone</span>' : ''}<span class="muted num">${doneN}/${g.cs.length} done${focus && g.cs.some((c) => c.status === 'archived') ? ` · ${g.cs.filter((c) => c.status === 'archived').length} archived hidden` : ''}</span></div>
-        <ol class="bl-list" data-blms="${esc(g.id)}">${cs.map(row).join('') || `<li class="bl-empty">${g.cs.length ? 'Nothing open here.' : 'No tickets planned yet.'}</li>`}</ol>
+        <ol class="bl-list" data-blms="${esc(g.id)}">${(g.dec ? g.dec.items.filter(dcPending).map((x) => `<li class="bl-row bl-dec"><span class="bl-grip" aria-hidden="true"></span><span class="bl-o">⚖</span><span class="bl-name">${esc(x.title)}<span class="slug">review decision ${esc(x.id)} of ${esc(g.dec.file)}</span></span><span class="bl-actions"><button class="btn" type="button" data-dc-open="${esc(g.id)}">Review…</button></span></li>`).join('') : '') + cs.map(row).join('') || `<li class="bl-empty">${g.cs.length ? 'Nothing open here.' : 'No tickets planned yet.'}</li>`}</ol>
       </section>`;
     }).join('')}
     ${ideasHtml}
@@ -3901,7 +3911,7 @@ const slugOf = (t) => String(t ?? '').toLowerCase().normalize('NFKD').replace(/[
 function ntDoneHtml() {
   const d = ui.ntDone;
   if (!d) return '';
-  return `<span class="nt-done">${d.mode === 'update' ? `✓ Updated the draft of <b>#${esc(d.order)}</b> <code>${esc(d.name)}</code>.` : d.mode === 'roadmap' ? `✓ Planned as <b>#${esc(d.order)}</b> <code>${esc(d.name)}</code>${d.milestone ? ` in ${esc(d.milestone)}` : ''}.` : `✓ Saved <code>${esc(d.name)}</code> as an idea.`}
+  return `<span class="nt-done">${d.mode === 'update' ? `✓ Updated the draft of <b>#${esc(d.order)}</b> <code>${esc(d.name)}</code>.` : d.mode === 'roadmap' ? `✓ Planned as <b>#${esc(d.order)}</b> <code>${esc(d.name)}</code>${d.milestone ? ` in ${esc(d.milestone)}` : ''}.` : `✓ Saved <code>${esc(d.name)}</code> as an idea.`}${d.decision ? ` It is the follow-up of decision ${esc(d.decision)}.` : ''}${d.decisionError ? ` <span class="warn">Not linked to its decision: ${esc(d.decisionError)}</span>` : ''}
     <button class="link" type="button" data-pick="${esc(d.name)}">Open</button>
     ${d.mode !== 'idea' ? `<button class="link" type="button" data-agent="${esc(d.name)}" data-agent-mode="start">Start a session…</button>` : `<button class="link" type="button" data-idea-refine="${esc(d.name)}">Refine it</button>`}
     <button class="link" type="button" data-nt-dismiss aria-label="Dismiss">✕</button></span>`;
@@ -3956,11 +3966,11 @@ async function ntSave(mode) {
   renderBoard(ui.state);
   try {
     const r = await fetch(withProject('/api/backlog/add'), { method: 'POST', signal: AbortSignal.timeout(20000), headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN },
-      body: JSON.stringify({ name, area: n.area, milestone: n.milestone, dependsOn: n.deps, after: n.after || undefined, goal: n.goal, body: n.body, mode, replaces: n.replaces || undefined }) });
+      body: JSON.stringify({ name, area: n.area, milestone: n.milestone, dependsOn: n.deps, after: n.after || undefined, goal: n.goal, body: n.body, mode, replaces: n.replaces || undefined, decision: n.decision || undefined }) });
     const d = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
     if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
     ui.nt = { open: false };
-    ui.ntDone = { name: d.saved, mode: d.mode, order: d.order, milestone: mode === 'roadmap' ? n.milestone : '' };
+    ui.ntDone = { name: d.saved, mode: d.mode, order: d.order, milestone: mode === 'roadmap' ? n.milestone : '', decision: d.decision, decisionError: d.decisionError };
     ui.lastPick = d.saved;
   } catch (e) { Object.assign(n, { note: '✕ ' + (e.name === 'TimeoutError' ? 'No answer from the dashboard within 20 s (too many dashboard tabs or windows open? Each holds a connection; close some, then try again). Nothing was saved by this click unless the roadmap shows it.' : e.message), error: true }); }
   renderBoard(ui.state);
@@ -3970,13 +3980,13 @@ async function ideaText(name) {
   return r.ok ? (await r.text()).split('\n').filter((l, i) => !(i < 8 && /^>\s*(\*\*Idea\*\*|Goal:)/.test(l))).join('\n').replace(/\n{3,}/g, '\n\n') : '';
 }
 // brainstorming happens in the chat; seed = the first message, idea = the idea it refines
-function startBrainstorm({ seed, idea } = {}) {
+function startBrainstorm({ seed, idea, decision } = {}) {
   if (!AGENT_TOKEN) return;
   ag.max = false;
   openChat('brainstorm');
   if (!seed) return;
   ag.stick = true; ag.fresh.delete('brainstorm');
-  agentPost('chat', { text: seed, mode: 'brainstorm', fresh: true, idea }).catch((e) => { $('ag-route').innerHTML = `<span style="color:var(--st-blocked)">✕ ${esc(e.message)}</span>`; });
+  agentPost('chat', { text: seed, mode: 'brainstorm', fresh: true, idea, decision }).catch((e) => { $('ag-route').innerHTML = `<span style="color:var(--st-blocked)">✕ ${esc(e.message)}</span>`; });
 }
 let ntTimer = null;
 document.addEventListener('input', (e) => {
@@ -4033,7 +4043,9 @@ document.addEventListener('click', async (e) => {
     const tk = ag.tickets.get(hit.dataset.tkSave);
     if (!tk) return;
     const idea = tk.idea && ui.state.changes.some((c) => c.name === tk.idea && c.status === 'idea') ? tk.idea : null;
-    const fields = { name: tk.name, area: tk.area, milestone: tk.milestone, deps: tk.deps, after: tk.after, goal: tk.goal, body: tk.body, replaces: idea, fromBrainstorm: true };
+    // the follow-up of a decision goes into the follow-up milestone, at its end
+    const fu = tk.decision && ui.state.decisions?.find((f) => f.file === tk.decision.file)?.followUp;
+    const fields = { name: tk.name, area: tk.area, milestone: fu || tk.milestone, deps: tk.deps, after: fu ? '' : tk.after, goal: tk.goal, body: tk.body, replaces: idea, decision: tk.decision, fromBrainstorm: true };
     // a popped out chat has no board: the dashboard's window opens the form (it hears it through localStorage)
     if (EMBED) {
       try { localStorage.setItem('osd-tk-open', JSON.stringify({ project: PROJECT, fields, t: Date.now() })); } catch { /* not handed over */ }
@@ -4205,21 +4217,23 @@ function pick(name) {
 // read mode, or a new one in a Terminal window) and the prompt, which can be changed. The message is typed into the
 // session's terminal (a slash command such as /goal only works typed, not through the hook). What was picked (the
 // session, the prompt with the milestone as {id} and {title}) is remembered per project for the next ▶
-// both go with every message that starts work: first the project's own rules, read completely and followed strictly ...
-const MS_RULES = '. Rules: before you start, read the workflow rules of this project completely and carefully: CLAUDE.md and AGENTS.md, openspec/config.yaml, and every skill and document they refer to (e.g. the openspec-ticket-workflow skill). They are binding for every ticket and every task: do all steps in the given order, and do not skip, shorten or combine any, however small the task is. All other rules of the project apply just as strictly. Read them again when you start a new ticket or your context was compacted. If a rule is unclear, contradicts another one or cannot be followed, ask me instead of deciding it yourself';
+// all three go with every message that starts work: first the project's own rules, read completely and followed strictly ...
+const MS_RULES = '. Rules: before you start, read the workflow rules of this project completely and carefully: CLAUDE.md and AGENTS.md, openspec/config.yaml, and every skill and document they refer to (e.g. the openspec-ticket-workflow skill). They are binding for every ticket and every task: do all steps in the given order, and do not skip, shorten or combine any, however small the task is. All other rules of the project apply just as strictly. Read them again when you start a new ticket or your context was compacted.';
+// ... then: questions together at the start, later only for a real blocker (the skill's "Questions first")
+const MS_ASK = '. Questions: ask them as early as possible. Before the first change, go through all open tickets of the milestone (backlog drafts, specs, the code they touch) and the rules, collect everything that is unclear, contradictory or my decision, and ask me all of it together with AskUserQuestion, each with a recommendation and, in addition to the real options, the last option "For now as recommended, review later": when I pick it, go on with the recommendation and also record it as an open decision (see below); if nothing is open, start right away. After that, work through without interrupting me: decide smaller points yourself in line with the rules and specs, and record each one in openspec/decisions/{id}.md and plan the follow-up milestone for its review, both as the ticket workflow says: I review them when it suits me (accept, or reject with my own idea). Never start that milestone yourself. Stop and ask only for a real blocker: you cannot go on without my decision, a wrong choice would be hard to undo, or a rule demands my consent';
 // ... then: only affected tests while working, the full gate once (the skill's "Which tests to run when")
 const MS_TESTS = '. Tests: before running any for a task, check what its changes can affect (callers, shared code, spec scenarios) and run only those tests, once the task is done and before the next one starts; no whole suite and no full quality gate between tasks. The full gate runs once, after the reviews and before the work reaches main (with local CI the dashboard runs it on local-ci, not you); this replaces a full gate per ticket in the project\'s workflow';
 const MS_GO = [
-  ['▶', 'Start / continue', '/goal start/continue with milestone {id} "{title}" until it is finished and merged as soon as all acceptance criteria are done and quality gates passed (into main, or into staging for the milestone review when the project reviews milestones there)' + MS_RULES + MS_TESTS],
+  ['▶', 'Start / continue', '/goal start/continue with milestone {id} "{title}" until it is finished and merged as soon as all acceptance criteria are done and quality gates passed (into main, or into staging for the milestone review when the project reviews milestones there)' + MS_RULES + MS_ASK + MS_TESTS],
   // not a shortcut of its own: the board's "Rework" after a milestone review requested changes ({file}: the feedback)
   // not a shortcut of its own: ▶ in the worktree of a parallel milestone (filled in from the line: parallel.mjs)
-  ['⑂', 'Start in parallel', '/goal start/continue with milestone {id} "{title}" in this worktree (branch {branch}, from {base}), in parallel to {others}. First step, before any change: check for collisions with them. Compare the files, specs and areas the rows of {id} will change with what they changed so far (their branches against {base}, their uncommitted files) and still plan (their backlog drafts and changes).{accepted} If you find a possible collision, stop and ask me with AskUserQuestion: name each cause (the file or spec, and why the merge would be hard) and offer to pause {id} (stop here, the worktree stays) or to continue and accept the merge risk. Then work until it is finished as soon as all acceptance criteria are done and quality gates passed. At the end merge {base} into {branch} (resolve conflicts here), run the full quality gate once (with local CI only the tests the merge can affect), then hand it over for the review: git switch -c {target} {base} (or git switch {target} when it exists), git merge --no-ff {branch} -m \'Milestone {id} "{title}" → {target}\'. In openspec/roadmap.md change only the entry and the rows of {id}' + MS_RULES + MS_TESTS, true],
+  ['⑂', 'Start in parallel', '/goal start/continue with milestone {id} "{title}" in this worktree (branch {branch}, from {base}), in parallel to {others}. First step, before any change: check for collisions with them. Compare the files, specs and areas the rows of {id} will change with what they changed so far (their branches against {base}, their uncommitted files) and still plan (their backlog drafts and changes).{accepted} If you find a possible collision, stop and ask me with AskUserQuestion: name each cause (the file or spec, and why the merge would be hard) and offer to pause {id} (stop here, the worktree stays) or to continue and accept the merge risk. Then work until it is finished as soon as all acceptance criteria are done and quality gates passed. At the end merge {base} into {branch} (resolve conflicts here), run the full quality gate once (with local CI only the tests the merge can affect), then hand it over for the review: git switch -c {target} {base} (or git switch {target} when it exists), git merge --no-ff {branch} -m \'Milestone {id} "{title}" → {target}\'. In openspec/roadmap.md change only the entry and the rows of {id}' + MS_RULES + MS_ASK + MS_TESTS, true],
   // not a shortcut of its own: "Fix" on the board after a red run of the full gate on local-ci ({file}: the failure)
-  ['🛠', 'Gate fix', '/goal fix the full gate after milestone {id} "{title}": local CI run #{run} on local-ci was red, what failed is in {file}. Plan the fix milestone {fix} "Gate fix of {id}" as the ticket workflow says (like a rework milestone), in this worktree (branch {branch}, from local-ci), make the failures pass with the ticket workflow, and merge it into staging-{fixl} for the review as soon as the failures are fixed and the targeted checks pass' + MS_RULES + MS_TESTS, true],
+  ['🛠', 'Gate fix', '/goal fix the full gate after milestone {id} "{title}": local CI run #{run} on local-ci was red, what failed is in {file}. Plan the fix milestone {fix} "Gate fix of {id}" as the ticket workflow says (like a rework milestone), in this worktree (branch {branch}, from local-ci), make the failures pass with the ticket workflow, and merge it into staging-{fixl} for the review as soon as the failures are fixed and the targeted checks pass' + MS_RULES + MS_ASK + MS_TESTS, true],
   // not a shortcut of its own: "Resolve conflict" on the board and in the review; never remembered, as it names the
   // branch and the files. The session of the branch's folder gets it (the gate fix's own one), or a new one
   ['⤵', 'Resolve conflict', 'The review branch {branch}{what} cannot be approved: it does not merge cleanly into {into}. Conflicts: {files}. Merge {into} into {branch} in this folder and resolve them. First check that the folder has no uncommitted work and switch to {branch} if another branch is checked out (if there is uncommitted work, stop and tell me). Look at what each side changed on purpose since their common ancestor, not only at the markers: keep both changes, and where one side has replaced text or rows that the other still has in the older form, keep the newer form. If it is not clear which one is right, ask me with AskUserQuestion. Then run the targeted checks for what the merge touches, commit the merge, and switch back to the branch that was checked out before. Do not change {into} or main, and do not approve anything: I review {branch} again on the board', true],
-  ['🔁', 'Rework', '/goal rework milestone {id} "{title}" after its review on staging: the requested changes (the reason and the comments on files and lines) are in {file}. Plan the rework milestone as the ticket workflow says, do it, and merge it into staging for the next review as soon as all acceptance criteria are done and quality gates passed' + MS_RULES + MS_TESTS, true],
+  ['🔁', 'Rework', '/goal rework milestone {id} "{title}" after its review on staging: the requested changes (the reason and the comments on files and lines) are in {file}. Plan the rework milestone as the ticket workflow says, do it, and merge it into staging for the next review as soon as all acceptance criteria are done and quality gates passed' + MS_RULES + MS_ASK + MS_TESTS, true],
 ];
 const msFill = (tpl, m, extra = {}) => Object.entries(extra).reduce((t, [k, v]) => t.replaceAll(`{${k}}`, v), tpl.replaceAll('{id}', m.id).replaceAll('{title}', m.title));
 // the prompt as a template again: the milestone's title and id become {title} and {id}, for the other milestones
@@ -4255,6 +4269,10 @@ async function msGo(id, k, extra = {}) {
   const once = act?.[1] === 'Resolve conflict'; // its prompt and session are not remembered; a branch may bring no milestone
   if (once) m ??= { id: '', title: '' };
   if (!m || !act || !AGENT_TOKEN) return;
+  // a follow-up milestone starts with the review of its decisions; its tickets come out of that
+  const dec = k === 0 && !extra.reviewed && ui.state?.decisions?.find((f) => f.followUp === id && f.pending);
+  if (dec) return dcOpen(id);
+  if ('reviewed' in extra) { const { reviewed, ...rest } = extra; extra = rest; }
   // ▶ while another milestone is in progress: this one starts in a worktree of its own, after a collision check
   const line = ui.state?.line;
   if (k === 0 && line?.milestone === id) { k = PL_K; act = MS_GO[k]; extra = plExtra(line); }
@@ -5908,7 +5926,7 @@ function threadHtml(c) {
         const id = `${j.id}:${l.t}`;
         rx.msgs.set(id, l.text);
         const got = reacted.get(excerptOf(l.text)) ?? [];
-        out.push(`<div class="msg them ${l.sub ? 'sub' : ''} ${rx.openId === id ? 'rx-open' : ''}" data-msg="${esc(id)}"><div class="md">${c.newproject ? projectMd(l.text, id) : c.brainstorm ? brainstormMd(l.text, id, j.idea ?? c.jobs.find((x) => x.idea)?.idea) : editMd(l.text, id)}</div>
+        out.push(`<div class="msg them ${l.sub ? 'sub' : ''} ${rx.openId === id ? 'rx-open' : ''}" data-msg="${esc(id)}"><div class="md">${c.newproject ? projectMd(l.text, id) : c.brainstorm ? brainstormMd(l.text, id, j.idea ?? c.jobs.find((x) => x.idea)?.idea, j.decision) : editMd(l.text, id)}</div>
           ${l.sub ? '' : appHtml(appOf(l.text, isStart(lastChatAsk)))}${rxFootHtml(id, !l.sub, got, l.t)}
         </div>`);
       }
@@ -5936,11 +5954,11 @@ function parseTicket(src) {
   const after = (f.after ?? '').replace(/[`#]/g, '').trim().match(/^\d+[a-z]*/)?.[0] ?? '';
   return { name: (f.name ?? '').replace(/`/g, ''), area: f.area ?? '', milestone: none(f.milestone) ? '' : f.milestone.split(/\s/)[0], deps: none(f['depends on']) ? '' : f['depends on'], after, goal: f.goal ?? '', body: body.trim() };
 }
-function brainstormMd(text, key, idea) {
+function brainstormMd(text, key, idea, decision) {
   const parts = text.split(/```ticket[^\n]*\n([\s\S]*?)(?:```|$)/);
   return parts.map((p, i) => {
     if (i % 2 === 0) return p.trim() ? md(p) : '';
-    const tk = { ...parseTicket(p), idea };
+    const tk = { ...parseTicket(p), idea, decision };
     const id = `${key}:${i}`;
     ag.tickets.set(id, tk);
     const ms = ui.state?.milestones.find((m) => m.id === tk.milestone);
@@ -6020,8 +6038,8 @@ function barInner(c) {
       ${termLog.get(x2.sessionId)?.err ? `<div class="ag-note warn">✕ ${esc(termLog.get(x2.sessionId).err)}</div>` : ''}`;
   }
   if (c.brainstorm) {
-    const idea = c.jobs.find((j) => j.idea)?.idea;
-    return c.jobs.length ? `<div class="ag-row"><span class="ag-note">Brainstorming${idea ? ` on the idea <code>${esc(idea)}</code>` : ''} · read-only · nothing is saved until you save the ticket</span><button class="link" type="button" data-ag-chat-bg style="margin-left:auto" title="Keep it working in the background: the button with the number in the header shows how it is doing and when the answer is in">⤓ Background</button></div>` : '';
+    const idea = c.jobs.find((j) => j.idea)?.idea, dec = c.jobs.at(-1)?.decision;
+    return c.jobs.length ? `<div class="ag-row"><span class="ag-note">Brainstorming${idea ? ` on the idea <code>${esc(idea)}</code>` : ''}${dec ? ` on decision <b>${esc(dec.id)}</b> of ${esc(dec.file)}: each ticket you save becomes its follow-up` : ''} · read-only · nothing is saved until you save the ticket</span><button class="link" type="button" data-ag-chat-bg style="margin-left:auto" title="Keep it working in the background: the button with the number in the header shows how it is doing and when the answer is in">⤓ Background</button></div>` : '';
   }
   if (!c.session) return c.jobs.length ? `<div class="ag-row"><span class="ag-note">Read-only assistant · remembers this conversation</span><button class="link" type="button" data-ag-chat-bg style="margin-left:auto" title="Keep it working in the background: the button with the number in the header shows how it is doing and when the answer is in">⤓ Background</button></div>` : '';
   const j = c.last;
@@ -7549,6 +7567,66 @@ document.addEventListener('click', (e) => {
   const o = e.target.closest?.('[data-rv-open]'); if (o) { e.stopPropagation(); return rvOpen(o.dataset.rvOpen); }
   const rw = e.target.closest?.('[data-rv-rework]'); if (rw && !rw.closest('#review')) { e.stopPropagation(); return msGo(rw.dataset.rvRework, MS_GO.findIndex((a) => a[1] === 'Rework'), { file: rw.dataset.rvFile }); }
 }, true);
+// the board: decisions a session made on its own (openspec/decisions/<milestone>.md, decisions.mjs). The dialog goes through
+// them: accept, or reject with an own suggestion, which starts a brainstorming; its tickets become the follow-up
+// the review tasks of a follow-up milestone count like its tickets
+const dcAsTasks = (s, id) => (s.decisions ?? []).filter((f) => f.followUp === id).flatMap((f) => f.items.map((x) => ({ status: dcPending(x) ? 'proposed' : 'archived' })));
+const dcPending = (x) => x.status === 'open' || (x.status === 'rejected' && !x.followUps.length);
+function dcBanner(s) {
+  const fs = (s.decisions ?? []).filter((f) => f.pending), n = fs.reduce((a, f) => a + f.pending, 0);
+  if (!n) return '';
+  return `<div class="rv-banner">⚖ <span>${n} decision${n === 1 ? '' : 's'} to review: ${fs.map((f) => `<b>${esc(f.followUp ?? f.file)}</b>${f.followUp ? ` (follow-up of ${esc(f.file)})` : ''}`).join(', ')}<span class="muted">, whenever you like</span></span><span class="rv-banner-b"><button class="btn" type="button" data-dc-open title="What a session decided on its own: accept it, or reject it with your own idea">Review…</button></span></div>`;
+}
+const dc = { edit: null, text: '', note: '', busy: false, ms: null }; // edit: "<file>/<id>" whose rejection is being written
+function dcItemHtml(f, x) {
+  const key = `${f}/${x.id}`, row = (k, v) => (v ? `<dt>${k}</dt><dd>${esc(v)}</dd>` : ''), pending = dcPending(x), dis = dc.busy ? 'disabled' : '';
+  const b = (act, label, primary) => `<button class="btn ${primary ? 'primary' : ''}" type="button" ${dis} data-dc-act="${act}" data-dc-key="${esc(key)}">${label}</button>`;
+  const actions = !AGENT_TOKEN || !pending ? '' : dc.edit === key
+    ? `<textarea rows="4" data-dc-text placeholder="What would you do instead, and why? It may be rough: the brainstorming works it out with you." aria-label="Your suggestion">${esc(dc.text)}</textarea><div class="dc-b">${b('reject', 'Reject and brainstorm', true)}${b('cancel', 'Cancel')}</div>`
+    : x.status === 'rejected' ? `<div class="dc-b">${b('brainstorm', '💡 Brainstorm again…', true)}${b('accept', 'Accept after all')}<span class="muted">rejected, no follow-up ticket saved yet</span></div>`
+    : `<div class="dc-b">${b('accept', '✓ Accept', true)}${b('edit', '✕ Reject…')}</div>`;
+  return `<section class="dc-item ${pending ? '' : 'done'}"><h3>${esc(x.id)} ${esc(x.title)} <span class="muted">· ${esc(f)}${x.ticket ? ` · ${esc(x.ticket)}` : ''}</span></h3>
+    <dl>${row('Origin', x.origin)}${row('Decided', x.decided)}${row('Why', x.why)}${row('Alternatives', x.alternatives)}${row('Changing it later', x.later)}${row('Your suggestion', x.suggestion)}${row('Follow-up', x.followUps.join(', '))}${pending ? '' : row('Result', `${x.status}${x.reviewed ? ` on ${x.reviewed}` : ''}`)}</dl>${actions}</section>`;
+}
+function dcDraw() {
+  const files = (ui.state?.decisions ?? []).filter((f) => !dc.ms || f.followUp === dc.ms), hasRows = dc.ms && ui.state.changes.some((c) => c.milestone === dc.ms && !isDone(c));
+  const all = files.flatMap((f) => f.items.map((x) => [f.file, x])), open = all.filter(([, x]) => dcPending(x)), done = all.filter(([, x]) => !dcPending(x));
+  const was = $('decisions').querySelector('[data-dc-done]')?.open, ta = $('decisions').querySelector('[data-dc-text]'), sel = ta && document.activeElement === ta ? [ta.selectionStart, ta.selectionEnd] : null;
+  $('decisions').innerHTML = `<div class="set-head"><h2 id="dc-title">${dc.ms ? `${esc(dc.ms)}: decisions to review` : 'Decisions to review'}</h2><span class="muted">${open.length} open</span><button class="link" type="button" data-dc-close>Close ✕</button></div>
+    <div class="ag-note">Sessions decide smaller points themselves so that they do not interrupt you. Accept each one, or reject it with your own idea: a brainstorming finishes it with you and creates the follow-up tickets${dc.ms ? ` in ${esc(dc.ms)}` : ''}.</div>
+    ${dc.note ? `<div class="ag-note warn">${esc(dc.note)}</div>` : ''}
+    ${open.map(([f, x]) => dcItemHtml(f, x)).join('') || '<p class="muted">Nothing open.</p>'}
+    ${hasRows && AGENT_TOKEN ? `<div class="dc-b"><button class="btn ${open.length ? '' : 'primary'}" type="button" data-dc-start>▶ Start the tickets of ${esc(dc.ms)}…</button>${open.length ? '<span class="muted">the open decisions can wait</span>' : ''}</div>` : ''}
+    ${done.length ? `<details data-dc-done ${was ? 'open' : ''} style="margin-top:14px"><summary class="muted">Reviewed (${done.length})</summary>${done.map(([f, x]) => dcItemHtml(f, x)).join('')}</details>` : ''}`;
+  const now = sel && $('decisions').querySelector('[data-dc-text]');
+  if (now) { now.focus(); now.setSelectionRange(...sel); }
+}
+function dcOpen(ms = null) { Object.assign(dc, { edit: null, text: '', note: '', ms }); dcDraw(); if (!$('decisions').open) $('decisions').showModal(); }
+function dcRefresh() { if ($('decisions').open) dcDraw(); }
+const dcSeed = (f, x, suggestion) => [`I reject decision ${x.id} "${x.title}" (openspec/decisions/${f}.md)${x.ticket ? `, made in \`${x.ticket}\`` : ''}.`, x.decided && `Decided was: ${x.decided}`, `My idea instead: ${suggestion}`, 'Help me finish this idea, then write the follow-up ticket or tickets.'].filter(Boolean).join('\n\n');
+async function dcAct(act, key) {
+  const [file, id] = key.split('/'), x = ui.state?.decisions?.find((f) => f.file === file)?.items.find((y) => y.id === id);
+  if (!x) return;
+  if (act === 'edit' || act === 'cancel') { Object.assign(dc, { edit: act === 'edit' ? key : null, text: '', note: '' }); dcDraw(); return $('decisions').querySelector('[data-dc-text]')?.focus(); }
+  const go = (suggestion) => { $('decisions').close(); startBrainstorm({ seed: dcSeed(file, x, suggestion), decision: { file, id } }); };
+  if (act === 'brainstorm') return go(x.suggestion ?? '');
+  const text = dc.text.trim();
+  Object.assign(dc, { busy: true, note: '' }); dcDraw();
+  try {
+    const r = await fetch(withProject('/api/decisions'), { method: 'POST', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: JSON.stringify({ file, id, op: act, text }) });
+    const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error ?? `HTTP ${r.status}`);
+    Object.assign(x, { suggestion: undefined }, d); Object.assign(dc, { edit: null, text: '' });
+    if (act === 'reject') go(text);
+  } catch (e) { dc.note = '✕ ' + e.message; }
+  dc.busy = false; dcRefresh();
+}
+document.addEventListener('input', (e) => { if (e.target.matches?.('[data-dc-text]')) dc.text = e.target.value; });
+document.addEventListener('click', (e) => {
+  const o = e.target.closest?.('[data-dc-open]'); if (o) { e.stopPropagation(); return dcOpen(o.dataset.dcOpen || null); }
+  if (e.target.closest?.('[data-dc-start]')) { const id = dc.ms; $('decisions').close(); return msGo(id, 0, { reviewed: true }); }
+  if (e.target === $('decisions') || e.target.closest?.('[data-dc-close]')) return $('decisions').close();
+  const a = e.target.closest?.('[data-dc-act]'); if (a) { e.stopPropagation(); return dcAct(a.dataset.dcAct, a.dataset.dcKey); }
+});
 // the board: local CI, the full gate on local-ci (ci.mjs): what runs, what failed and waits for a fix, what is held
 const CI_ST = { queued: 'queued', running: 'running', green: 'green', red: 'red', held: 'held', superseded: 'covered', stopped: 'stopped' };
 // a run's milestones, and those of the held runs it covers (they came along in its revision)
@@ -7703,7 +7781,7 @@ document.addEventListener('click', (e) => {
   if (back) return travelBack();
   if (st) { const i = gh.commits.findIndex((c) => c.h === tt.h) + Number(st.dataset.ttStep); if (gh.commits[i]) { ghSelect(gh.commits[i].h); travelTo(gh.commits[i].h); } return; }
   // while looking at an earlier state, nothing can be changed: the controls that would are hidden or blocked
-  if (tt.rev && e.target.closest?.('[data-agent], [data-ic-send], [data-ic-propose], [data-nt-open], [data-nt-save], [data-idea-plan], [data-idea-delete], [data-idea-refine], [data-ed-accept], [data-tk-save], [data-np-open], [data-brainstorm]')) {
+  if (tt.rev && e.target.closest?.('[data-agent], [data-ic-send], [data-ic-propose], [data-nt-open], [data-nt-save], [data-idea-plan], [data-idea-delete], [data-idea-refine], [data-ed-accept], [data-tk-save], [data-np-open], [data-brainstorm], [data-dc-act]')) {
     e.preventDefault(); e.stopPropagation();
     tt.err = 'This is an earlier state, read-only: Back to now to change things.'; ttBar();
     setTimeout(() => { if (tt.err.startsWith('This is an earlier')) { tt.err = ''; ttBar(); } }, 3500);

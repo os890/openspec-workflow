@@ -39,6 +39,57 @@ Take the first roadmap row whose change is not archived and whose prerequisites 
 named a ticket, use that one and say which prerequisites are still open. A change that already exists in
 `openspec/changes/` is continued, not recreated.
 
+## Questions first
+
+Ask as early as possible, so that the work on a milestone is only interrupted by a real blocker.
+
+1. **Before the first change of a milestone** (or of a single ticket), go through all its open rows: backlog drafts,
+   the specs and code they touch, the project's rules, and what the tickets need from outside (access, tools, consent).
+   Read only: the changes themselves are still elaborated just in time.
+2. **Collect** what is unclear, contradictory or the user's decision, and ask all of it together, each question with
+   options and a recommendation. Add one more option to the real ones, always the last and never the recommended one:
+   **"For now as recommended, review later"**. It lets the user answer quickly and think about it in the meantime (a
+   question tool with at most four options leaves three real ones). What the code, the specs or the rules answer is no question. Nothing open: start.
+3. **Record the answers** in the backlog drafts they belong to, so a later ticket or session does not ask again.
+   For "review later", go on with the recommendation as if it had been chosen, and record it as an entry for the
+   follow-up milestone too (see **Decisions to review**), with the line `Origin: your answer, for now`.
+4. **Afterwards, work through.** Decide smaller points yourself in line with the rules and specs, and record each one
+   (see **Decisions to review**). Stop and ask only for a real blocker:
+   - you cannot go on without the user's decision, and no other ticket can be done first;
+   - a wrong choice would be hard to undo (data, security, a public interface, a large rework);
+   - a rule of the project or this workflow demands the user's consent.
+
+   Then again ask everything that is open at that point in one go.
+
+## Decisions to review
+
+A decision you made without the user, or one they took only for now ("review later"), is a follow-up task for them: they
+review it later in the OpenSpec dashboard.
+
+- **Record it when you make it**, in `openspec/decisions/<milestone>.md` (without milestones: `<change>.md`), one entry
+  per decision in the form of [references/templates.md](references/templates.md), and commit it with its ticket. The
+  reason also belongs into the change's `design.md`.
+- **What counts:** a choice between real alternatives that the user could want differently (behaviour, UI, data, names in
+  an interface, scope, a dependency, a trade-off). Not: what the specs, the rules or the code already settle.
+- **The follow-up milestone.** With the first entry, plan a milestone for the review right below the reviewed one, with
+  the next free letter and exactly this title and form, in the same commit:
+
+  ```markdown
+  - **M5b "Follow-up of M5"** (no rows; planned): the review of the decisions in
+    openspec/decisions/M5.md, and the tickets that come out of it.
+  ```
+
+  It has no rows until tickets come out of the review. The user decides when to work on it: never start it yourself, and
+  skip its rows when you pick the next ticket.
+- **The status is the user's.** Write `open` only; never accept or reject an entry yourself, and never reuse a number.
+  A rework milestone continues the file of its milestone.
+- **The review:** the user accepts an entry, or rejects it with an own suggestion. That starts a brainstorming in the
+  dashboard, and the tickets saved from it are the entry's follow-up: rows of the follow-up milestone. Once the user
+  starts it, do them like any other ticket. Everything accepted and no ticket: the milestone is `complete`. The dashboard changes the file, the backlog and the roadmap without committing: include these
+  changes in your next commit.
+- **Without the dashboard**, go through the open entries with the user when they ask for it: same choices, same result.
+- Open entries do not block the hand-over of the milestone.
+
 ## The workflow
 
 Work through the steps in order. Do not skip a step; if a step does not apply (no docs affected), say so.
@@ -216,7 +267,7 @@ goal is that the two lines never touch the same code, so they merge without conf
 
    Causes the developer already accepted in the dashboard (the prompt lists them) need no second question.
 2. **While working:**
-   - in `openspec/roadmap.md`, change only the entry and the rows of your own milestone;
+   - in `openspec/roadmap.md`, change only the entry and the rows of your own milestone (and its follow-up milestone);
    - add parking-lot items at the end of its list;
    - never edit a change of another milestone.
 3. **Hand it over.** When the last row is archived (with local CI: read `local-ci` for `main` in this step):
@@ -271,6 +322,7 @@ localCi:
 ## Rules
 
 - One change, one ticket, one commit; never archive a change in a later commit than its code.
+- Ask questions together before a milestone starts; interrupt it later only for a real blocker.
 - Create changes just in time; future work stays a short draft in the backlog.
 - Fresh agents get only what their prompt lists, never your reasoning or conclusions.
 - Behaviour changes go through the spec; never silently implement something different from a scenario.
@@ -289,5 +341,5 @@ Answer such a message briefly at the next sensible point and continue, unless it
 ## Report
 
 At the end of a ticket, report in a few lines: the change name and commit, the acceptance result (scenarios
-satisfied / deviations recorded), findings fixed / deferred and where they went, docs touched, and the next
+satisfied / deviations recorded), how many decisions wait for the user's review, findings fixed / deferred and where they went, docs touched, and the next
 ticket the roadmap allows.

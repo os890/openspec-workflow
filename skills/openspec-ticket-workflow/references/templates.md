@@ -56,6 +56,30 @@ proposal as far as it is known:
 > Goal: <one line>
 ```
 
+## openspec/decisions/&lt;milestone&gt;.md
+
+Decisions a session made without the user, and answers the user gave only for now, for their review. One field per line; a long value wraps onto lines indented
+by two spaces.
+
+```markdown
+# Decisions to review: M5 "Whisper transcription"
+
+## D1: What happens to a recording when the transcription fails?
+
+- Status: open
+- Ticket: `add-whisper-transcription`
+- Decided: it stays in memory until the window closes, with a Retry button.
+- Why: the spec only says that nothing is written to disk.
+- Alternatives: discard it at once; ask the user every time.
+- Changing it later: small, one dialog and its test.
+```
+
+An answer "For now as recommended, review later" gets one more line after the ticket: `- Origin: your answer, for now`; the
+alternatives are the other options of the question.
+
+The status is `open`, `accepted` or `rejected`; the dashboard sets it, adds `Reviewed: <date>`, and for a rejected one
+`Suggestion: <the user's idea>` and `Follow-up: <the tickets>`.
+
 ## Parking lot: openspec/changes/&lt;parking-lot&gt;/tasks.md
 
 ```markdown

@@ -402,6 +402,15 @@ shared by all worktrees and not versioned.
 **Endpoints:** `GET /api/review?branch=` and `GET /api/review/file?base=&head=&path=&from=` read (also on paired
 read-only devices). `POST /api/review/comment` and `POST /api/review/decide` need `--agent` and the page's token.
 
+## Decisions to review
+
+`openspec/decisions/<milestone>.md` lists what sessions decided on their own (`decisions.mjs`; format in the ticket
+workflow skill's templates). The state has them as `decisions`; `POST /api/decisions` (`{file, id, op: accept|reject,
+text}`, with `--agent` and the page's token) sets the status. A rejection starts a brainstorming with `decision`
+(`{file, id}`), and `POST /api/backlog/add` with the same `decision` adds the saved ticket as its follow-up. The follow-up milestone
+(`Follow-up of <id>`: `ensureFollowUp`, `completeFollowUp` in `roadmap.mjs`) takes those tickets; ▶ on it opens the
+review while decisions are open, and "next" skips it while it is planned.
+
 ## Local CI (the full gate on local-ci)
 
 With a `localCi:` block in `openspec/config.yaml` (`gate`, optional `precheck`, `requires`, `parallel`, `timeoutMin`;

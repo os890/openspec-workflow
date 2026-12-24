@@ -180,8 +180,8 @@ ones first) and **＋ New session** (a Terminal window in the project's folder).
 read mode, so you can see what it is doing. **Prompt** holds the message, by default `/goal start/continue with
 milestone <id> "<title>" until it is finished and merged as soon as all acceptance criteria are done and quality
 gates passed (into main, or into staging for the milestone review when the project reviews milestones there)`, plus
-two rules: read the project's workflow rules and referenced skills completely and follow them strictly for every task;
-and run only the tests the changes of a task can affect, with the full gate once, before main. You can change it. While another milestone is in progress, ▶ starts this one in a worktree of its own after a
+three rules: read the project's workflow rules and referenced skills completely and follow them strictly for every task;
+ask open questions together before the first change, later only when something really blocks the work; and run only the tests the changes of a task can affect, with the full gate once, before main. You can change it. While another milestone is in progress, ▶ starts this one in a worktree of its own after a
 collision check (see [Parallel milestones](#parallel-milestones-worktrees)). **Send** types the prompt into the session's terminal; a working
 session takes it after its current turn. Your choice of session and prompt is remembered for ▶ in this project,
 with the milestone's id and title filled in for the next one. The message is typed, so the session must run in
@@ -697,6 +697,24 @@ The dashboard refuses to merge, and changes nothing, when:
   Afterwards review the branch again and approve it.
 
 The next milestone starts only when you start it, for example with ▶.
+
+### Decisions to review
+
+A session asks its questions before a milestone starts and then decides smaller points itself. Each question also has the
+answer **For now as recommended, review later**: the session goes on with its recommendation, and you come back to it when
+you have thought about it. Each of these answers, and each decision the session makes itself, is
+recorded in `openspec/decisions/<milestone>.md`, and a planned milestone collects their review, e.g. **M5b "Follow-up of
+M5"**. You decide when to work on it: **▶** on it (or **Review…** in the backlog and above the board) goes through them, with what was decided, why, and the alternatives:
+
+- **Accept:** done.
+- **Reject…:** write what you would do instead; it may be rough. **Reject and brainstorm** opens a brainstorming that knows
+  the decision and works your idea out with you. It ends in one or more tickets; each one you save (**Review and save…**)
+  becomes the follow-up of the decision, as a ticket of M5b. Until one is saved, the decision stays on the list.
+
+Once everything is reviewed, **▶** on M5b starts its tickets like those of any milestone. When no ticket came out of the
+review, M5b is complete.
+
+The dashboard writes this into the project's files without committing, as it does for new tickets.
 
 ### Local CI: the full gate after the approval
 
