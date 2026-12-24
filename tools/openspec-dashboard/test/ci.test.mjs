@@ -360,6 +360,26 @@ describe('regressions', { concurrency: 4 }, () => {
     } finally { await c.close(); }
   });
 
+  test('a running gate says how far it is against the last green one, and the board hears of it', async () => {
+    const { dir } = repo();
+    commit(dir, 'ok', 'start');
+    await ci.ensureBranch(dir);
+    let changes = 0;
+    const c = ci.create(dir, { pollMs: 200, onChange: () => { changes++; } });
+    try {
+      await c.enqueue({ rev: onLocalCi(dir, 'ok', 'M1'), milestones: ['M1'] });
+      const g = runOf(await until(c, (x) => runOf(x, 1)?.merged), 1);
+      assert.equal(g.progress, undefined);
+      await c.enqueue({ rev: onLocalCi(dir, 'slow-ok', 'M2'), milestones: ['M2'] });
+      const r = runOf(await until(c, (x) => runOf(x, 2)?.state === 'running' && runOf(x, 2).phase === 'gate'), 2);
+      assert.deepEqual([r.progress, r.lastMs], [0, g.t1 - g.t0]);
+      const before = changes;
+      fs.appendFileSync(r.log, 'all green\n'); // what the green run printed
+      await until(c, (x) => runOf(x, 2).progress === 99);
+      await wait(() => changes > before, 'the board hears of the progress');
+    } finally { await c.close(); }
+  });
+
   test('a second dashboard leaves the running gate alone, can stop it, and takes over when the first one is gone', async () => {
     const { dir } = repo();
     commit(dir, 'ok', 'start');

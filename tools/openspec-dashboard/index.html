@@ -1626,6 +1626,11 @@ body.board-max { overflow: hidden; }
 .ov-stack span { display: block; height: 100%; }
 .ov-row { display: flex; gap: 4px 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
 .ov-row .warn { color: var(--st-blocked); font-weight: 600; }
+/* the project's terminal sessions: blocked (red), finished (green), working */
+.ov-sess { --c: var(--st-progress); color: var(--c); font-weight: 600; }
+.ov-sess.blocked { --c: var(--st-blocked); } .ov-sess.finished { --c: var(--st-complete); }
+.ov-sess.gate { --c: var(--st-specified); } /* a full gate runs */
+.ov-sess .dot { background: var(--c); } .ov-sess:is(.working, .gate) .dot { animation: pulse 2.4s infinite; }
 .ov-empty { color: var(--muted); }
 @media (max-width: 720px) { .ov-grid { grid-template-columns: 1fr; } }
 /* settings › Phone and tablet */
@@ -1864,7 +1869,10 @@ body.remote #folder-btn, body.remote #hm-install { display: none !important; }
 /* since when: the colour of "Activity"; on the terminal's dark ground a dark accent is lightened, a light one stays */
 .term-state .muted b { color: var(--accent); animation: since-pulse 2.4s ease-in-out infinite; } /* in time with the dot */
 @keyframes since-pulse { 50% { opacity: .4; } }
-.agent-panel.term-look .term-state .muted b { color: oklch(from var(--accent) max(l, .65) c h); }
+/* the same for what still runs in the background, as long as that is the thread's last line */
+.bg-live { font-weight: inherit; }
+:is(.term-bg, .term-done):last-child .bg-live { font-weight: bold; color: var(--accent); animation: since-pulse 2.4s ease-in-out infinite; }
+.agent-panel.term-look :is(.term-state .muted b, :is(.term-bg, .term-done):last-child .bg-live) { color: oklch(from var(--accent) max(l, .65) c h); }
 .term-setup { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); font-size: 13px; }
 .term-only { margin: 6px 0 2px; font-size: 13px; line-height: 1.5; }
 .term-only .link { margin-left: 4px; }
@@ -4774,7 +4782,7 @@ const btwHtml = (b) => `<div class="btw"><div class="btw-q"><span class="btw-tag
   b.state === 'answering' ? '<div class="btw-a muted"><span class="ag-spin"></span>Answering…</div>' : b.state === 'failed' ? `<div class="btw-a warn">✕ ${esc(b.error || 'No answer.')}</div>` : `<div class="btw-a md">${md(b.answer || '(empty)')}</div>${b.closeHint ? `<div class="btw-open warn">${esc(b.closeHint)}</div>` : ''}`}</div>`;
 // what the session still runs in the background (Claude Code's "· 1 shell"): each command, its ports, how long it runs
 const bgDur = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min` : s >= 60 ? `${Math.floor(s / 60)} min` : `${s} s`);
-const bgHtml = (T) => (T.background?.length ? `<div class="term-bg"><span class="muted">Still running in the background, started by the session (⏹️ in the quick messages stops the app):</span>${T.background.map((b) => `<div class="term-bg-row"><code title="${esc(b.cmd)}">${esc(b.cmd.length > 90 ? b.cmd.slice(0, 89) + '…' : b.cmd)}</code><span class="muted">${b.ports.length ? `port ${b.ports.map((p) => esc(p)).join(', ')} · ` : ''}for ${bgDur(b.secs)}</span></div>`).join('')}</div>` : '');
+const bgHtml = (T) => (T.background?.length ? `<div class="term-bg"><span class="muted"><b class="bg-live">Still running in the background</b>, started by the session (⏹️ in the quick messages stops the app):</span>${T.background.map((b) => `<div class="term-bg-row"><code title="${esc(b.cmd)}">${esc(b.cmd.length > 90 ? b.cmd.slice(0, 89) + '…' : b.cmd)}</code><span class="muted">${b.ports.length ? `port ${b.ports.map((p) => esc(p)).join(', ')} · ` : ''}for ${bgDur(b.secs)}</span></div>`).join('')}</div>` : '');
 // a session not read for a while (the panel showed another one, was closed, popped out): read anew, like a reload,
 // rather than drawing the old state and catching up with everything written since
 const termStale = (T) => !!T?.polledAt && Date.now() - T.polledAt > 180e3;
@@ -5053,7 +5061,7 @@ function termStateHtml(T, items, canAnswer) {
     const app = i >= 0 ? appOf(items[i].text, isStart(ask?.kind === 'mine' ? ask.m.text : ask?.text)) : null;
     if (app && /^https?:/.test(app)) return `<div class="term-done-row"><div class="term-done">✓ Done · the app runs${T.shell ? ' in the background' : ''}</div>${appHtml(app).replace('class="app-row"', 'class="app-row inline"')}</div>${bgHtml(T)}`;
   }
-  if (T.state === 'waiting') return items.length ? `<div class="term-done">✓ Done · waiting for your next message${T.shell && !T.background?.length ? '<span class="muted"> · something it started still runs in the background (e.g. the app)</span>' : ''}</div>${bgHtml(T)}` : '<div class="term-done">Waiting for its first prompt</div>';
+  if (T.state === 'waiting') return items.length ? `<div class="term-done">✓ Done · waiting for your next message${T.shell && !T.background?.length ? '<span class="muted"> · something it started <b class="bg-live">still runs in the background</b> (e.g. the app)</span>' : ''}</div>${bgHtml(T)}` : '<div class="term-done">Waiting for its first prompt</div>';
   if (T.state === 'ended') return '<div class="term-done muted">Session ended</div>';
   return '';
 }
@@ -5150,7 +5158,43 @@ async function ovTermFetch() {
   ag.view.elsewhere = [...ag.view.sessions.filter((x) => !x.ended && !x.dashboardJob).map((x) => ({ ...x, elsewhere: true, projectId: ag.ovProject, projectLabel: ov?.label ?? ov?.name ?? ag.ovProject })), ...ag.view.elsewhere];
   ag.view.sessions = [];
   if (ag.open && ag.convo === 'terminal') renderAgentLive(); else updateAgentBtn();
+  await ovErrFetch();
+  // the cards say which sessions are blocked or finished: drawn again when that (or its "… ago") changed
+  const sig = (ui.overview?.projects ?? []).map((p) => ovSessHtml(ovSessOf(p.id)) + ovGateHtml(p.gates) + ago(ovActive(p))).join('|');
+  if (!PROJECT && ui.overview && sig !== ovSessSig) { ovSessSig = sig; renderOverview(ui.overview); }
 }
+// ---- the terminal sessions on the project cards
+let ovSessSig = '';
+const ovErrs = new Map(); // session id -> { t, error }: did its last reply end in an API error; asked once per change of the session
+async function ovErrFetch() {
+  const due = (ag.view?.elsewhere ?? []).filter((x) => x.projectId && x.pid && x.waiting && ovErrs.get(x.sessionId)?.t !== x.t).slice(0, 30);
+  if (!due.length) return;
+  try {
+    const r = await fetch('/api/sessions/status?ids=' + due.map((x) => x.sessionId).join(','), { headers: { 'x-osd-token': AGENT_TOKEN } });
+    const got = new Map((await r.json()).map((x) => [x.sessionId, x.state === 'error']));
+    for (const x of due) ovErrs.set(x.sessionId, { t: x.t, error: !!got.get(x.sessionId) });
+  } catch { /* next round */ }
+}
+const ovSessOf = (id) => (ag.view?.elsewhere ?? []).filter((x) => x.projectId === id).map((x) => ({ ...x, error: !!x.waiting && !!ovErrs.get(x.sessionId)?.error }));
+// a project's last activity: the server's, or what its sessions and their sub-agents did since
+const ovActive = (p) => Math.max(p.lastActivity ?? 0, ...ovSessOf(p.id).map((x) => x.active ?? 0)) || null;
+// the most recently active first; those active within the last 10 minutes keep their places (cards would swap all the time)
+function ovSort(list, active, now = Date.now()) {
+  const key = (p) => { const t = active(p) ?? 0; return now - t < 10 * 60e3 ? Infinity : t; };
+  return [...list].sort((a, b) => { const x = key(a), y = key(b); return x === y ? 0 : y - x; });
+}
+// one entry per state, the blocked ones first; one whose sub-agents still work is working, though it waits itself; a session that was never given anything to do is not "finished"
+function ovSessHtml(sessions) {
+  const by = { asking: [], error: [], waiting: [], working: [] };
+  for (const x of sessions) if (x.pid && !x.ended && !x.dashboardJob) by[x.asking ? 'asking' : x.agentsWorking ? 'working' : x.error ? 'error' : x.listening || x.waiting ? 'waiting' : 'working'].push(x);
+  by.waiting = by.waiting.filter((x) => x.prompt || x.ctx); // ctx: it replied (one under /goal has no prompt of its own)
+  const item = (cls, list, text, title, when = true) => (list.length ? `<span class="ov-sess ${cls}" title="${title}"><span class="dot"></span>${list.length > 1 ? `${list.length} sessions ` : 'session '}${text}${when ? ` · ${ago(Math.max(...list.map((x) => x.since ?? x.t ?? 0)))}` : ''}</span>` : '');
+  return item('blocked', by.asking, 'blocked: needs your answer', 'It asks a question or for a permission and waits for you')
+    + item('blocked', by.error, 'blocked: ended with an error', 'Its last reply is an error (e.g. a usage limit)')
+    + item('finished', by.waiting, 'finished', 'Its turn is done; it waits for your next message')
+    + item('working', by.working, 'working', 'Claude Code is working', false);
+}
+const ovGateHtml = (gates) => (gates ?? []).map((r) => `<span class="ov-sess gate" title="${esc(`Local CI run #${r.id}${r.phase ? `: ${r.phase}` : ''}${r.host ? ` on ${r.host}` : ''}${r.progress != null ? ' · %: how much of the last green run’s output it has printed so far' : ''}`)}"><span class="dot"></span>full gate running${r.milestones.length ? ` for ${esc(r.milestones.join(', '))}` : ''}${gateFar(r)}</span>`).join('');
 async function openTermOverview() {
   if (sc.open) closeScout();
   await ovTermFetch();
@@ -5805,8 +5849,8 @@ function paintThread(th, html) {
   if (threadLast.get(th) === html) return;
   threadLast.set(th, html);
   if (threadMouse || selIn(th)) morphHtml(th, html); else th.innerHTML = html;
-  // the "Working" line's dot and time pulse on: drawn anew, they would start over with every step
-  for (const x of th.querySelector('.term-state')?.getAnimations({ subtree: true }) ?? []) x.startTime = 0;
+  // what pulses in the last line (working since, still running) pulses on: drawn anew, it would start over every time
+  for (const el of th.querySelectorAll('.term-state, .bg-live')) for (const x of el.getAnimations({ subtree: true })) x.startTime = 0;
 }
 function threadHtml(c) {
   if (!c) return '';
@@ -7484,6 +7528,8 @@ const ciMs = (r, runs = []) => {
   return with_.length ? `${own} <span class="muted">with</span> ${with_.map((x) => `<b>${esc(x)}</b>`).join(', ')}` : own;
 };
 const ciTook = (r) => (r.t0 ? dur((r.t1 ?? Date.now()) - r.t0) : '');
+// how far a running full gate is: its output so far against that of the last green one, and how long that one took
+const gateFar = (r) => `${r.progress != null ? ` · ${r.progress} %` : ''}${r.t0 ? ` · ${dur(Date.now() - r.t0)}` : ''}${r.lastMs ? ` (last time ${dur(r.lastMs)})` : ''}`;
 const ciWhere = (r) => (r.host ? `on ${esc(r.host)}` : r.runner === 'local' || r.state === 'running' ? 'here' : '');
 function ciBanner(s) {
   const c = s.ci; if (!c) return '';
@@ -7492,7 +7538,7 @@ function ciBanner(s) {
   const log = (r) => (AGENT_TOKEN && r.log ? btn('Log', `data-ci-log="${r.id}"`) : '');
   const lines = [];
   for (const r of runs.filter((x) => x.state === 'running')) {
-    lines.push(`<div class="ci-line">⚙ Full gate for ${ciMs(r, runs)} <span class="muted">· run #${r.id}${r.phase ? ` · ${esc(r.phase)}` : ''} · ${ciTook(r)} ${ciWhere(r)}</span><span class="rv-banner-b">${log(r)}${btn('Stop', `data-ci-act="stop" data-ci-id="${r.id}"`)}</span></div>`);
+    lines.push(`<div class="ci-line">⚙ Full gate for ${ciMs(r, runs)} <span class="muted">· run #${r.id}${r.phase ? ` · ${esc(r.phase)}` : ''}${gateFar(r)} ${ciWhere(r)}</span><span class="rv-banner-b">${log(r)}${btn('Stop', `data-ci-act="stop" data-ci-id="${r.id}"`)}</span></div>`);
   }
   const reds = runs.filter((x) => x.state === 'red' && !x.resolvedBy && !x.dismissed);
   for (const r of reds) {
@@ -7866,7 +7912,7 @@ function renderOverview(o) {
   $('git-btn').hidden = true;
   const prev = new Map((ui.overview?.projects ?? []).map((p) => [p.id, p.lastEvent?.t ?? 0]));
   ui.overview = o;
-  const list = [...o.projects].sort((a, b) => (b.lastActivity ?? 0) - (a.lastActivity ?? 0));
+  const list = ovSort(o.projects, ovActive);
   const working = list.filter((p) => p.current?.status === 'in-progress').length;
   const nP = `${list.length} project${list.length === 1 ? '' : 's'}`;
   $('title').innerHTML = `OpenSpec <span>· ${nP}</span>`;
@@ -7875,7 +7921,7 @@ function renderOverview(o) {
   const order = ['archived', 'complete', 'in-progress', 'specified', 'proposed', 'missing'];
   const card = (p) => {
     if (p.loading) return `<a class="panel ov-card" href="${esc(hrefFor(p.id))}"><div class="ov-top"><span class="ov-name">${labelHtml(p.label ?? p.name)}</span></div><div class="ov-empty">Reading openspec/…</div></a>`;
-    const c = p.current;
+    const c = p.current, sess = AGENT_TOKEN ? ovSessHtml(ovSessOf(p.id)) : '', gate = ovGateHtml(p.gates);
     const fresh = prev.has(p.id) && (p.lastEvent?.t ?? 0) > prev.get(p.id);
     const n = Object.entries(p.counts).filter(([k]) => k !== 'parking' && k !== 'idea').reduce((a, [, v]) => a + v, 0) || 1;
     const cur = c ? `<div class="ov-cur">
@@ -7890,7 +7936,8 @@ function renderOverview(o) {
       ${cur}
       <div class="ov-stack" title="${order.filter((k) => p.counts[k]).map((k) => `${STATUS[k].label}: ${p.counts[k]}`).join(' · ')}">${order.filter((k) => p.counts[k]).map((k) => `<span style="width:${(p.counts[k] / n) * 100}%;background:${stVar(k)}"></span>`).join('')}</div>
       <div class="ov-row"><span class="num">${p.done}/${p.changes} changes done</span><span class="num">${p.totals.done}/${p.totals.total} tasks</span>${p.milestone ? `<span>${esc(p.milestone.id)} ${esc(p.milestone.title)} · <span class="num">${p.milestone.done}/${p.milestone.total}</span></span>` : ''}</div>
-      <div class="ov-row"><span>last activity ${ago(p.lastActivity)}</span>${p.filesLast15m ? `<span class="num">${p.filesLast15m} files written in 15 min</span>` : ''}${p.invalid ? `<span class="warn">✕ ${p.invalid} failing validation</span>` : ''}${p.agent?.session ? `<span><span class="dot on"></span>session on ${esc(title(p.agent.session))}</span>` : p.agent?.external ? '<span><span class="dot on"></span>Claude Code active</span>' : ''}${p.agent?.queued ? `<span>${p.agent.queued} message${p.agent.queued > 1 ? 's' : ''} queued</span>` : ''}${p.cli?.error ? '<span class="warn">CLI error</span>' : ''}</div>
+      ${sess || gate ? `<div class="ov-row">${sess}${gate}</div>` : ''}
+      <div class="ov-row"><span>last activity ${ago(ovActive(p))}</span>${p.filesLast15m ? `<span class="num">${p.filesLast15m} files written in 15 min</span>` : ''}${p.invalid ? `<span class="warn">✕ ${p.invalid} failing validation</span>` : ''}${p.agent?.session ? `<span><span class="dot on"></span>session on ${esc(title(p.agent.session))}</span>` : p.agent?.external && !sess ? '<span><span class="dot on"></span>Claude Code active</span>' : ''}${p.agent?.queued ? `<span>${p.agent.queued} message${p.agent.queued > 1 ? 's' : ''} queued</span>` : ''}${p.cli?.error ? '<span class="warn">CLI error</span>' : ''}</div>
       ${AGENT_TOKEN ? `<div class="ov-acts"><button class="link" type="button" data-proj-act="archive" data-id="${esc(p.id)}" data-name="${esc(p.label ?? p.name)}" title="Stop following it for now; it stays below, folded, with its last status">Archive</button><button class="link" type="button" data-proj-act="unfollow" data-id="${esc(p.id)}" data-name="${esc(p.label ?? p.name)}" title="Stop following it; its files stay as they are">Unfollow</button></div>` : ''}
     </a>`;
   };

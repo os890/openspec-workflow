@@ -174,6 +174,19 @@ export function fixOpen(status, milestone) {
   return !!run && !run.resolvedBy;
 }
 
+// the full gates running right now, for the project's card on the overview (from status())
+export const gatesRunning = (status) => (status?.runs ?? []).filter((r) => r.state === 'running')
+  .map((r) => ({ id: r.id, milestones: r.milestones ?? [], phase: r.phase ?? null, t0: r.t0 ?? null, host: r.host ?? null, progress: r.progress ?? null, lastMs: r.lastMs ?? null }));
+
+// how far a running gate is (0-99 %): how much of the last green run's output it has printed already. Works for any
+// command; the order does not matter (parallel steps), nor do numbers (test counters, times, ports)
+const lineCounts = (text) => { const m = new Map(); for (const l of text.split('\n')) { const n = normalise(l).replace(/\d+/g, '0'); if (n && !n.startsWith('#')) m.set(n, (m.get(n) ?? 0) + 1); } return m; };
+export function progressOf(text, reference) {
+  const now = lineCounts(text); let seen = 0, all = 0;
+  for (const [l, n] of lineCounts(reference)) { all += n; seen += Math.min(n, now.get(l) ?? 0); }
+  return all ? Math.min(99, Math.floor((seen / all) * 100)) : null;
+}
+
 // ---------------------------------------------------------------- the branch
 // local-ci starts at main; when main got commits of its own (a fix made there), local-ci follows by a fast-forward
 export async function ensureBranch(root) {
@@ -589,6 +602,15 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
   const pick = (r) => ({ rev: r.rev, subject: r.subject, milestones: r.milestones, by: r.by, fixFor: r.fixFor ?? [] });
 
   // ---------------------------------------------------------------- what the board shows
+  // a running gate against the last green one: { progress (%), lastMs (how long that one took) }, {} without one
+  let ref = null;
+  async function progress(run, all) {
+    const last = all.findLast((x) => x.state === 'green' && x.log && x.t0 && x.t1);
+    if (!last || !run.log) return {};
+    if (ref?.log !== last.log) ref = { log: last.log, text: await fsp.readFile(last.log, 'utf8').catch(() => '') };
+    const text = await fsp.readFile(run.log, 'utf8').catch(() => '');
+    return { progress: progressOf(text, ref.text), lastMs: last.t1 - last.t0 };
+  }
   async function status() {
     const cfg = config(root);
     if (!cfg) return null;
@@ -598,6 +620,7 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     const mainHead = main ? await revOf(root, `refs/heads/${main}`) : null;
     const ahead = head && mainHead ? Number((await git(root, ['rev-list', '--count', `${mainHead}..${head}`])).out.trim()) || 0 : 0;
     const runs = s.runs.slice(-20).reverse().map((r) => ({ ...r, failures: (r.failures ?? []).slice(0, 12), signature: undefined, live: live.has(r.id) }));
+    for (const r of runs) if (r.state === 'running') Object.assign(r, await progress(r, s.runs));
     return { branch: BRANCH, head, main, mainHead, ahead, remote: !!s.remote, remoteWarn: s.remote ? s.remoteWarn ?? null : null, parallel: cfg.parallel, precheck: cfg.precheck, gate: cfg.gate, requires: cfg.requires, runs, fixes: s.fixes ?? {} };
   }
   async function logTail(id, lines = 200) {
@@ -620,7 +643,15 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     try { dropLock(path.join((await files(root)).dir, 'ci.owner'), me); } catch { /* the repository is gone */ }
   }
   // now and then on its own: main may be clean again, and other dashboards write into the state too
-  const poll = setInterval(() => poke(0), pollMs);
+  let shown = '';
+  const poll = setInterval(async () => {
+    poke(0);
+    try { // the board follows a running gate's progress
+      const s = await loadState(root), now = [];
+      for (const r of s.runs) if (r.state === 'running') now.push(`${r.id}:${(await progress(r, s.runs)).progress}`);
+      if (now.join() !== shown) { shown = now.join(); if (!closed) onChange(); }
+    } catch { /* the next round */ }
+  }, pollMs);
   poll.unref();
   poke(500);
   return Object.assign(ctl, { enqueue, tick: poke, action, status, logTail, close, config: () => config(root) });

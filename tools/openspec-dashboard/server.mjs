@@ -994,7 +994,7 @@ function createProject(root, id, historyFile, onChange) {
     const msOf = (mid) => s.milestones.find((m) => m.id === mid);
     const ms = msOf(cur?.milestone) ?? s.milestones.find((m) => s.changes.some((c) => c.milestone === m.id && !isDone(c)));
     const msChanges = ms ? s.changes.filter((c) => c.milestone === ms.id) : [];
-    const lastActivity = Math.max(s.events[0]?.t ?? 0, s.workspace.recent[0]?.mtime ?? 0, ...s.changes.map((c) => c.lastModified ?? 0)) || null;
+    const lastActivity = Math.max(s.events[0]?.t ?? 0, s.workspace.recent[0]?.mtime ?? 0, project.agent?.activity() ?? 0, ...s.changes.map((c) => c.lastModified ?? 0)) || null;
     return {
       id, name: s.project, root, label: labelOf(root), displayPath: displayPath(root),
       totals: s.totals,
@@ -1013,6 +1013,7 @@ function createProject(root, id, historyFile, onChange) {
       lastEvent: s.events[0] ?? null,
       filesLast15m: s.workspace.changedLast15m,
       agent: project.agent?.brief() ?? null,
+      gates: s.line?.milestone ? [] : ci.gatesRunning(s.ci), // one per repository: on the main folder's card, not on its worktrees'
     };
   }
 
@@ -1262,6 +1263,46 @@ function contextScan(file, size) {
   })();
   return c;
 }
+// when something last happened in a conversation: the last time stamp in its transcript (Claude Code also touches the
+// files of idle sessions, so their own time says nothing), and the newest file of its sub-agents, which write their own
+const stampCache = new Map(); // file -> { mtime, at }
+function lastStamp(file, mtime) {
+  const c = stampCache.get(file);
+  if (c?.mtime === mtime) return c.at;
+  let at = 0;
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      for (const n of [65536, 2 << 20]) { // large entries at the end: a longer look
+        const b = Buffer.alloc(Math.min(size, n)); fs.readSync(fd, b, 0, b.length, size - b.length);
+        at = Date.parse([...b.toString('utf8').matchAll(/"timestamp":"([^"]+)"/g)].at(-1)?.[1] ?? '') || 0;
+        if (at || n >= size) break;
+      }
+    } finally { fs.closeSync(fd); }
+  } catch { /* unreadable */ }
+  stampCache.set(file, { mtime, at });
+  return at;
+}
+const mtimeOf = (f) => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+function subagentsAt(transcript) {
+  const dir = path.join(transcript.replace(/\.jsonl$/, ''), 'subagents');
+  let names = []; try { names = fs.readdirSync(dir); } catch { return 0; }
+  return names.reduce((t, n) => (n.endsWith('.jsonl') ? Math.max(t, mtimeOf(path.join(dir, n))) : t), 0);
+}
+// the last activity of all conversations in a folder, also of the ended ones
+function folderActivity(root) {
+  let best = 0;
+  for (const dir of new Set([encDir(root), encDir(realOf(root))])) {
+    let names = []; try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl')); } catch { continue; }
+    for (const n of names) {
+      const f = path.join(dir, n), m = mtimeOf(f);
+      if (m > best) best = Math.max(best, lastStamp(f, m));
+      best = Math.max(best, subagentsAt(f));
+    }
+  }
+  return best;
+}
 let runningCache = { t: 0, list: [] };
 function runningSessions() {
   if (Date.now() - runningCache.t < 3000) return runningCache.list;
@@ -1274,7 +1315,9 @@ function runningSessions() {
     try { process.kill(d.pid, 0); } catch (e) { if (e.code !== 'EPERM') continue; } // the process is gone
     const tf = [encDir(d.cwd), encDir(realOf(d.cwd))].map((x) => path.join(x, `${d.sessionId}.jsonl`)).find((x) => fs.existsSync(x)) ?? null;
     const ti = tf ? transcriptInfo(tf) : null;
-    out.push({ sessionId: d.sessionId, pid: d.pid, startedAt: d.startedAt ?? null, t: Math.max(d.updatedAt ?? 0, ti?.mtime ?? 0), cwd: d.cwd, transcript: tf, prompt: ti?.prompt ?? null, ctx: ti?.ctx ?? null, waiting: d.status === 'idle' || d.status === 'shell', shell: d.status === 'shell', asking: d.status === 'waiting', ended: false, typeable: typeableOf(d.pid) }); // status "waiting": it waits for an answer (a permission, a question); "shell": done, while a command it started runs on in the background (e.g. the app)
+    const agentAt = tf ? subagentsAt(tf) : 0, said = tf ? lastStamp(tf, mtimeOf(tf)) : 0;
+    // since: its state (working, waiting, asking) is the same since then; active: the last activity, sub-agents included
+    out.push({ sessionId: d.sessionId, pid: d.pid, startedAt: d.startedAt ?? null, since: d.statusUpdatedAt ?? d.updatedAt ?? null, active: Math.max(said, agentAt) || null, agentAt, t: Math.max(d.updatedAt ?? 0, ti?.mtime ?? 0), cwd: d.cwd, transcript: tf, prompt: ti?.prompt ?? null, ctx: ti?.ctx ?? null, waiting: d.status === 'idle' || d.status === 'shell', shell: d.status === 'shell', asking: d.status === 'waiting', ended: false, typeable: typeableOf(d.pid) }); // status "waiting": it waits for an answer (a permission, a question); "shell": done, while a command it started runs on in the background (e.g. the app)
   }
   runningCache = { t: Date.now(), list: out };
   return out;
@@ -2456,7 +2499,7 @@ function createAgent(project) {
     return runningSessions().filter((x) => !inRoot(x.cwd)).map((x) => {
       const owner = ownerOf(x.cwd);
       const folder = owner ? owner.root : findHookRoot(x.cwd) ?? realOf(x.cwd);
-      const e = { ...x, hookless: true, elsewhere: true, projectId: owner?.id ?? null, projectLabel: owner ? labelOf(owner.root) : null, folder, display: homeDisplay(folder), openspec: fs.existsSync(path.join(folder, 'openspec')) };
+      const e = { ...x, agentsWorking: agentsWorking(x), hookless: true, elsewhere: true, projectId: owner?.id ?? null, projectLabel: owner ? labelOf(owner.root) : null, folder, display: homeDisplay(folder), openspec: fs.existsSync(path.join(folder, 'openspec')) };
       if (owner) return e;
       // session only: with the hook in that folder, it can be written to like a session of this project
       const ib = inboxOf(folder), hb = ib.sessions.find((y) => y.sessionId === x.sessionId && !y.ended);
@@ -2469,10 +2512,12 @@ function createAgent(project) {
     const now = Date.now();
     // Claude Code's own idle/busy is more exact than the hook's last event (no hook runs while a session waits)
     const live = new Map(runningSessions().map((x) => [x.sessionId, x]));
-    const hooked = inbox.sessions.filter((x) => now - x.t < 12 * 3600e3).map((x) => { const l = live.get(x.sessionId); return l && !x.ended ? { ...x, waiting: x.listening ? false : l.waiting, asking: l.asking, pid: l.pid, typeable: l.typeable, startedAt: l.startedAt, ctx: l.ctx } : x; });
+    const hooked = inbox.sessions.filter((x) => now - x.t < 12 * 3600e3).map((x) => { const l = live.get(x.sessionId); return l && !x.ended ? { ...x, waiting: x.listening ? false : l.waiting, asking: l.asking, pid: l.pid, typeable: l.typeable, startedAt: l.startedAt, ctx: l.ctx, since: l.since, active: l.active, agentAt: l.agentAt } : x; });
     const ids = new Set(hooked.map((x) => x.sessionId));
-    return [...hooked, ...foundSessions().filter((x) => !ids.has(x.sessionId))].sort((a, b) => b.t - a.t).slice(0, 16);
+    return [...hooked, ...foundSessions().filter((x) => !ids.has(x.sessionId))].sort((a, b) => b.t - a.t).slice(0, 16).map((x) => ({ ...x, agentsWorking: agentsWorking(x) }));
   }
+  // its sub-agents that still work (in the background: the session itself waits meanwhile)
+  const agentsWorking = (x) => (x.transcript && Date.now() - (x.agentAt ?? 0) < 10 * 60e3 ? agentsOf(x.transcript).filter((a) => a.state === 'working').length : 0);
   function transcriptEntries(line) {
     let m; try { m = JSON.parse(line); } catch { return []; }
     // a message typed while the session works: Claude Code takes it in mid-turn and keeps it as an attachment
@@ -2643,6 +2688,12 @@ function createAgent(project) {
       queued: inbox.messages.filter((m) => m.state === 'queued').length,
     };
   }
+  // the last activity of its conversations (sub-agents included), for the overview
+  let activityCache = { t: 0, v: 0 };
+  function activity() {
+    if (Date.now() - activityCache.t > 5000) activityCache = { t: Date.now(), v: folderActivity(root) };
+    return activityCache.v;
+  }
   let inboxWatch = null, inboxTimer = null;
   function startWatching() {
     const dir = inboxDir(root);
@@ -2671,7 +2722,7 @@ function createAgent(project) {
     changed(0);
     return { tagged: true };
   }
-  return { view, ask, chat, start, message, control, cancel, brief, jobState, startWatching, stopWatching, busy, onboard, listen, transcript, hook, type, btw, interrupt, newSession, answer, agentSteps, tag, commands };
+  return { view, ask, chat, start, message, control, cancel, brief, activity, jobState, startWatching, stopWatching, busy, onboard, listen, transcript, hook, type, btw, interrupt, newSession, answer, agentSteps, tag, commands };
 }
 let stopping = false;
 for (const sig of ['SIGINT', 'SIGTERM']) {
