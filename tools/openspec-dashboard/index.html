@@ -1862,7 +1862,8 @@ body.remote #folder-btn, body.remote #hm-install { display: none !important; }
 .term-done { align-self: center; font-size: 12.5px; color: var(--muted); padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); margin: 4px 0 2px; }
 .term-state .muted { margin-left: 4px; }
 /* since when: the colour of "Activity"; on the terminal's dark ground a dark accent is lightened, a light one stays */
-.term-state .muted b { color: var(--accent); }
+.term-state .muted b { color: var(--accent); animation: since-pulse 2.4s ease-in-out infinite; } /* in time with the dot */
+@keyframes since-pulse { 50% { opacity: .4; } }
 .agent-panel.term-look .term-state .muted b { color: oklch(from var(--accent) max(l, .65) c h); }
 .term-setup { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); font-size: 13px; }
 .term-only { margin: 6px 0 2px; font-size: 13px; line-height: 1.5; }
@@ -5804,6 +5805,8 @@ function paintThread(th, html) {
 function threadHtml(c) {
   if (!c) return '';
   if (c.terminal && ag.term) return termThreadHtml(ag.term);
+  // the "Working" line's dot and time pulse on: drawn anew, they would start over with every step
+  for (const x of th.querySelector('.term-state')?.getAnimations({ subtree: true }) ?? []) x.startTime = 0;
   if (c.terminal) {
     const msgs = (ag.view?.messages ?? []).filter((m) => !m.session && (m.state === 'queued' || String(m.via ?? '').startsWith('hook'))).slice().reverse();
     return msgs.map((m) => `<div class="msg me">${esc(m.text)}<span class="meta">${hhmm(m.t)} · ${m.state === 'queued' ? 'queued' : 'delivered ' + hhmm(m.deliveredAt)}${m.state === 'queued' ? ` · <button class="link" type="button" data-ag-cancel="${esc(m.id)}">cancel</button>` : ''}</span></div>`).join('')
