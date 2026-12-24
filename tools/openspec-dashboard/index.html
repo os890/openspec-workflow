@@ -7749,8 +7749,12 @@ function ciBanner(s) {
     lines.push(`<div class="ci-line">⚙ Full gate for ${ciMs(r, runs)} <span class="muted">· run #${r.id}${r.phase ? ` · ${esc(r.phase)}` : ''}${gateFar(r)} ${ciWhere(r)}</span><span class="rv-banner-b">${log(r)}${btn('Stop', `data-ci-act="stop" data-ci-id="${r.id}"`)}</span></div>`);
   }
   const reds = runs.filter((x) => x.state === 'red' && !x.resolvedBy && !x.dismissed);
+  // the run that decides about a red one: itself again, or its fix (also that of the run it has the same failure as)
+  const againOf = (r) => runs.find((x) => x.rerunOf === r.id && ['queued', 'running', 'held'].includes(x.state));
+  const fixOf = (r) => runs.find((x) => x.id > r.id && ['queued', 'running'].includes(x.state) && (x.milestones ?? []).some((m) => c.fixes?.[m] && [r.id, r.duplicateOf].includes(c.fixes[m]))); // not fixFor: "Run anyway" sets it too
   for (const r of reds) {
-    const again = runs.find((x) => x.rerunOf === r.id && ['queued', 'running', 'held'].includes(x.state));
+    const again = againOf(r), fixRun = again ? null : fixOf(r);
+    if (fixRun) { lines.push(`<div class="ci-line">✕ Full gate red for ${ciMs(r)} <span class="muted">· run #${r.id} · its fix ${fixRun.state === 'running' ? 'runs' : 'waits to run'} as #${fixRun.id}</span><span class="rv-banner-b">${log(r)}</span></div>`); continue; }
     if (again) { lines.push(`<div class="ci-line">✕ Full gate red for ${ciMs(r)} <span class="muted">· run #${r.id} · runs again as #${again.id}</span><span class="rv-banner-b">${log(r)}</span></div>`); continue; }
     const dup = r.duplicateOf ? ` <span class="muted">(the same failure as run #${r.duplicateOf})</span>` : '';
     const fix = r.duplicateOf ? '' : btn(`🛠 ${r.fix ? `Fix ${esc(r.fix)}` : `Fix ${esc(r.milestones?.at(-1)?.replace(/\.\d+$/, '') ?? '')}`}…`, `data-ci-fix="${r.id}"`, true);
@@ -7775,7 +7779,7 @@ function ciBanner(s) {
   const warn = c.remote && (c.remoteWarn || down || lacks.length) ? `<span class="ci-warn" title="${esc([c.remoteWarn ? `Last run here instead: ${c.remoteWarn.why}` : '', down ? 'No build Mac answers.' : '', ...lacks].filter(Boolean).join('\n'))}">⚠</span>` : '';
   const remote = `<button class="ci-remote" type="button" ${AGENT_TOKEN ? '' : 'disabled'} data-ci-remote aria-pressed="${c.remote}" title="${c.remote ? 'Full gates run on a build Mac (offload), here when none answers. Click: always here.' : 'Full gates run on this computer. Click: on a build Mac when one answers (set them up in the offload icon).'}">☁ Remote ${c.remote ? 'on' : 'off'}</button>${warn}`;
   const table = runs.length ? `<details class="ci-runs" ${ui.ciRunsOpen ? 'open' : ''} data-ci-runs><summary>Last runs</summary><table>${runs.slice(0, 10).map((r) => `<tr><td>#${r.id}</td><td class="ci-st ${r.state}">${CI_ST[r.state] ?? esc(r.state)}${r.kind === 'fix' ? ' · fix' : r.kind === 'rerun' ? ' · again' : ''}</td><td>${ciMs(r)}</td><td class="muted">${ciTook(r)} ${ciWhere(r)}${r.fallback ? ' <span class="ci-warn" title="' + esc(r.fallback) + '">⚠</span>' : ''}${r.stopReason ? ` · ${esc(r.stopReason)}` : ''}${r.supersededBy ? ` · in run #${r.supersededBy}` : ''}</td><td>${AGENT_TOKEN && r.log ? `<button class="link" type="button" data-ci-log="${r.id}">Log</button>` : ''}</td></tr>`).join('')}</table></details>` : '';
-  const cls = reds.length ? 'red' : runs.some((x) => x.state === 'running') ? 'run' : '';
+  const cls = reds.some((r) => !againOf(r) && !fixOf(r)) ? 'red' : runs.some((x) => x.state === 'running') ? 'run' : '';
   return `<div class="rv-banner ci-banner ${cls}"><div class="ci-line"><span class="label" style="margin:0">Local CI</span><span class="muted" style="font-size:12px">${esc(c.branch)} · ${c.ahead} ahead of ${esc(c.main ?? 'main')}</span><span class="rv-banner-b">${remote}</span></div>${lines.join('')}${table}</div>`;
 }
 const ciPost = (what, body) => fetch(withProject(`/api/ci/${what}`), { method: 'POST', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: JSON.stringify(body) })

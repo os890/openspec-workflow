@@ -726,7 +726,8 @@ runs later, while the next milestone goes on:
 - **Approve** merges staging into the branch `local-ci`, not into main. The dashboard runs the full gate on exactly
   that revision, in a worktree of its own (`<project>.worktrees/local-ci`), one run after the other.
 - **Green:** that revision goes into main. A milestone approved meanwhile gets its own run afterwards.
-- **Red:** the board shows **✕ Full gate red for M2** with the failing tests, **Log**, **Run again** and **Dismiss**.
+- **Red:** the board shows **✕ Full gate red for M2** with the failing tests, **Log**, **Run again** and **Dismiss**
+  (only the line and **Log** while its fix or a new run is in the gate).
   Milestones approved after it wait (**⏸ M3 waits for the fix**). **🛠 Fix…** creates the fix milestone
   (`M2.1 "Gate fix of M2"`) in a worktree from `local-ci` and opens its ▶ dialog with the failure report; a session
   there fixes it like a rework, and you review and approve it as usual. Its run then checks everything together, and

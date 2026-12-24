@@ -32,6 +32,17 @@ test('a red run that runs again offers neither a fix nor another run meanwhile',
   assert.ok(!h.includes('data-ci-fix') && !h.includes('data-ci-act="rerun"'));
 });
 
+test('a red run whose fix is in the gate has no buttons and is not red, until that fails too', () => {
+  const red = run(1, 'red', { fix: 'M1.1', failures: ['test a ... FAILED'] }), fix = (state) => run(2, state, { milestones: ['M1.1'] });
+  const drawn = (...runs) => draw(runs, { fixes: { 'M1.1': 1 } });
+  const loud = (h) => ['data-ci-fix="1"', 'data-ci-act="rerun" data-ci-id="1"', 'data-ci-act="dismiss" data-ci-id="1"', 'test a ... FAILED', 'ci-banner red'].map((x) => h.includes(x));
+  assert.match(drawn(fix('running'), red), /its fix runs as #2/);
+  assert.match(drawn(fix('queued'), red), /its fix waits to run as #2/);
+  for (const s of ['running', 'queued']) assert.deepEqual(loud(drawn(fix(s), red)), [false, false, false, false, false]);
+  for (const s of ['red', 'stopped', 'held']) assert.deepEqual(loud(drawn(fix(s), red)), [true, true, true, true, true], s);
+  assert.deepEqual(loud(drawn(run(2, 'running', { fixFor: [1] }), red)), [true, true, true, true, true]); // "Run anyway" of another milestone, not its fix
+});
+
 test('with remote on, the board says that no build Mac answers, or what one lacks', () => {
   assert.match(draw([], { remote: true, ui: { ciHosts: [{ name: 'mini', ok: false }] } }), /No build Mac answers/);
   assert.match(draw([], { remote: true, ui: { ciHosts: [{ name: 'mini', ok: true, missing: ['cargo'] }] } }), /mini lacks cargo/);
