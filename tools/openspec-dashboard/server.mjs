@@ -3527,6 +3527,7 @@ async function addTicket(project, body) {
 }
 async function decideOn(project, { file, id, op, text }) {
   if (!['accept', 'reject'].includes(op)) throw httpError(400, 'Accept or reject it.');
+  if (!decisions.isReady(file, project.state ?? {})) throw httpError(409, `${file} is not handed over yet: its session may still change this decision. Review it afterwards.`);
   const x = await decisions.act(project.root, { file, id, op, text }, writeAtomic);
   // the follow-up milestone: there for the tickets of a rejection; complete when all is reviewed and none came
   const rm = path.join(project.root, 'openspec', 'roadmap.md'), md = await readText(rm);

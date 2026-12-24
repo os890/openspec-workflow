@@ -88,7 +88,7 @@ review it later in the OpenSpec dashboard.
   starts it, do them like any other ticket. Everything accepted and no ticket: the milestone is `complete`. The dashboard changes the file, the backlog and the roadmap without committing: include these
   changes in your next commit.
 - **Without the dashboard**, go through the open entries with the user when they ask for it: same choices, same result.
-- Open entries do not block the hand-over of the milestone.
+- Open entries do not block the hand-over of the milestone. The dashboard offers their review only after it.
 
 ## The workflow
 
@@ -218,6 +218,7 @@ before it reaches main.
 2. **Hand it over for review.** When the last row is archived and the full quality gate, run once now, is green (with
    local CI: the targeted checks):
    - triage the parking lot;
+   - go through `openspec/decisions/<id>.md`: every entry still says what was built, and none is missing;
    - set the milestone's status to `in review` and commit;
    - merge the branch into staging with exactly this message:
      `git merge --no-ff milestone/<id> -m 'Milestone <id> "<title>" → staging'`. The dashboard finds the milestone

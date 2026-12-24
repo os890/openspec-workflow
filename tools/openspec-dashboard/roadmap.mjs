@@ -40,7 +40,9 @@ export function parseDeps(raw) {
 
 // the rows of a milestone: the range (or single row) at the start of its parentheses, "(22–40; …)" or "(41)"; a number
 // later in the text ("not planned in rows yet; after M3") is not one. A row with a letter ("(57a; rework)") is no range.
-export function parseRange(s) {
+export function parseRange(text) {
+  // rows with letters may come first: "1h, 2–4, 4a"
+  const s = String(text).replace(/^\s*(?:\d+[a-z]+(?:\s*[–—-]\s*\d+[a-z]+)?\s*,\s*)+/, '');
   const m = String(s).match(/^\s*(\d+)\s*[–—-]\s*(\d+)(?![\w])/);
   if (m) return [Number(m[1]), Number(m[2])];
   const n = String(s).match(/^\s*(\d+)(?![\w])/);

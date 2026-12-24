@@ -69,13 +69,37 @@ test('the follow-up milestone: planned right below, once, with the next free let
   assert.equal(ensureFollowUp('- **M5 "W"** (1; planned): x\n', 'M5').md, `- **M5 "W"** (1; planned): x\n${form}`); // the skill's form
 });
 
+test('the review waits until the milestone is handed over; server and page agree', () => {
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const page = new Function(`${html.slice(html.indexOf('const dcReady ='), html.indexOf('const dcPending ='))}; return dcReady;`)();
+  const on = (milestones, approved = []) => ({ branches: [{ milestones, approved: approved.map((x) => ({ milestones: [x] })) }] });
+  const m = (...x) => x.map(([id, status]) => ({ id, status }));
+  for (const [want, s, file = 'M5'] of [
+    [false, { milestones: m(['M5', 'in progress']) }],
+    [false, { milestones: m(['M5', 'in progress']), review: on([]) }],
+    [false, { milestones: m(['M5', 'in review']), review: on([]) }], // status set, not merged into staging yet
+    [true, { milestones: m(['M5', 'in review']), review: on(['M5']) }],
+    [true, { milestones: m(['M5', 'in review']), review: on([], ['M5']) }],
+    [true, { milestones: m(['M5', 'in review']) }], // no review branch
+    [true, { milestones: m(['M5', 'complete']), review: on([]) }],
+    [false, { milestones: m(['M5', 'in review'], ['M5.1', 'rework']), review: on(['M5']) }],
+    [true, { milestones: m(['M5', 'in review'], ['M5.1', 'in review']), review: on(['M5', 'M5.1']) }],
+    [false, { milestones: m(['M5', null]), changes: [{ milestone: 'M5', status: 'archived' }, { milestone: 'M5', status: 'proposed' }] }], // no statuses
+    [true, { milestones: m(['M5', null]), changes: [{ milestone: 'M5', status: 'archived' }] }],
+    [true, { milestones: [], changes: [{ name: 'a', status: 'archived' }] }, 'a'],
+    [false, { milestones: [], changes: [{ name: 'a', status: 'complete' }] }, 'a'],
+  ]) { assert.equal(decisions.isReady(file, s), want, JSON.stringify(s)); assert.equal(page({ ...s }, file), want, JSON.stringify(s)); }
+});
+
 test('the board shows the box only while something is open', () => {
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  const src = html.slice(html.indexOf('const dcPending ='), html.indexOf('function dcDraw()'));
+  const src = html.slice(html.indexOf('const dcReady ='), html.indexOf('function dcDraw()'));
   const { dcBanner, dcItemHtml } = new Function('esc', 'AGENT_TOKEN', `${src}; return { dcBanner, dcItemHtml };`)((s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'), 't');
-  const items = decisions.parse(MD);
-  assert.match(dcBanner({ decisions: [{ file: 'M5', items, pending: 2 }] }), /2 decisions to review: <b>M5<\/b>/);
-  assert.match(dcBanner({ decisions: [{ file: 'M5', items, pending: 2, followUp: 'M5b' }] }), /<b>M5b<\/b> \(follow-up of M5\)/);
+  const items = decisions.parse(MD), milestones = [{ id: 'M5', status: 'complete' }];
+  assert.equal(dcBanner({ milestones: [{ id: 'M5', status: 'in progress' }], decisions: [{ file: 'M5', items, pending: 2 }] }), '');
+  assert.ok(!dcItemHtml('M5', items[0], false).includes('data-dc-act'));
+  assert.match(dcBanner({ milestones, decisions: [{ file: 'M5', items, pending: 2 }] }), /2 decisions to review: <b>M5<\/b>/);
+  assert.match(dcBanner({ milestones, decisions: [{ file: 'M5', items, pending: 2, followUp: 'M5b' }] }), /<b>M5b<\/b> \(follow-up of M5\)/);
   assert.equal(dcBanner({ decisions: [{ file: 'M5', items, pending: 0 }] }), '');
   assert.equal(dcBanner({}), '');
   assert.match(dcItemHtml('M5', items[0]), /data-dc-act="accept"[\s\S]*data-dc-act="edit"/);

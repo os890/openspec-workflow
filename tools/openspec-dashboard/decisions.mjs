@@ -96,3 +96,19 @@ export async function act(root, { file, id, op, text, ticket }, write) {
   await write(f, update(await fsp.readFile(f, 'utf8'), id, fields));
   return get(root, { file, id });
 }
+
+// The user reviews the decisions of a milestone once it is handed over, not while its session still works on it: it is
+// complete, or in review and (with a review branch) merged there, which is the last step of the session. While its rework
+// is being done it is not ready. A roadmap without statuses: all its tickets are archived. A file named after a change (no milestones): once the change is archived.
+export function isReady(file, { milestones = [], changes = [], review = null }) {
+  const m = milestones.find((x) => x.id === file);
+  if (!m) return changes.find((c) => c.name === file)?.status === 'archived';
+  const handed = (x) => {
+    if (x.status === 'complete') return true;
+    if (!x.status) { const own = changes.filter((c) => c.milestone === x.id); return own.length > 0 && own.every((c) => c.status === 'archived'); }
+    if (x.status !== 'in review') return false;
+    const bs = review?.branches ?? [];
+    return !bs.length || bs.some((b) => b.milestones?.includes(x.id) || b.approved?.some((a) => a.milestones?.includes(x.id)));
+  };
+  return handed(m) && milestones.filter((x) => x.id.startsWith(`${file}.`)).every(handed);
+}

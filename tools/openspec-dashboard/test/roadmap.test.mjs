@@ -113,3 +113,8 @@ test('tasks: a number that is there twice keeps both tasks and warns', () => {
   assert.deepEqual(t.warnings, [{ kind: 'task', task: '7.1', why: 'task 7.1 is there more than once' }]);
   assert.equal(parseTasks('- [ ] 1.1 a\n- [ ] 1.2 b\n').warnings, undefined);
 });
+
+test('rows with letters named before the range do not hide it', () => {
+  const r = parseRoadmap(`${table(['1h', '2', '3', '4', '4a', '5a', '6', '7'])}\n- **M2 "Shared"** (1h, 2–4, 4a; in progress): x\n- **M4 "Text"** (5a, 6–7; complete): y\n`);
+  assert.deepEqual(r.rows.map((x) => milestoneOf(r.milestones, x.order)?.id), ['M2', 'M2', 'M2', 'M2', 'M2', 'M4', 'M4', 'M4']);
+});

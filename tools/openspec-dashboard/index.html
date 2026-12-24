@@ -3896,7 +3896,7 @@ function backlogHtml(s, shown, picked) {
       const doneN = g.cs.filter(isDone).length;
       return `<section class="bl-group ${g.loose ? 'bl-loose' : ''}">
         <div class="bl-head"><b>${esc(g.id)}</b> ${esc(g.title)}${g.loose ? '<span class="muted"> · no row in openspec/roadmap.md yet, so no number and no milestone</span>' : ''}<span class="muted num">${doneN}/${g.cs.length} done${focus && g.cs.some((c) => c.status === 'archived') ? ` · ${g.cs.filter((c) => c.status === 'archived').length} archived hidden` : ''}</span></div>
-        <ol class="bl-list" data-blms="${esc(g.id)}">${(g.dec ? g.dec.items.filter(dcPending).map((x) => `<li class="bl-row bl-dec"><span class="bl-grip" aria-hidden="true"></span><span class="bl-o">⚖</span><span class="bl-name">${esc(x.title)}<span class="slug">review decision ${esc(x.id)} of ${esc(g.dec.file)}</span></span><span class="bl-actions"><button class="btn" type="button" data-dc-open="${esc(g.id)}">Review…</button></span></li>`).join('') : '') + cs.map(row).join('') || `<li class="bl-empty">${g.cs.length ? 'Nothing open here.' : 'No tickets planned yet.'}</li>`}</ol>
+        <ol class="bl-list" data-blms="${esc(g.id)}">${(g.dec && !dcReady(s, g.dec.file) ? `<li class="bl-empty">⚖ ${g.dec.pending} decision${g.dec.pending === 1 ? '' : 's'} so far, to review once ${esc(g.dec.file)} is handed over</li>` : g.dec ? g.dec.items.filter(dcPending).map((x) => `<li class="bl-row bl-dec"><span class="bl-grip" aria-hidden="true"></span><span class="bl-o">⚖</span><span class="bl-name">${esc(x.title)}<span class="slug">review decision ${esc(x.id)} of ${esc(g.dec.file)}</span></span><span class="bl-actions"><button class="btn" type="button" data-dc-open="${esc(g.id)}">Review…</button></span></li>`).join('') : '') + cs.map(row).join('') || `<li class="bl-empty">${g.cs.length ? 'Nothing open here.' : 'No tickets planned yet.'}</li>`}</ol>
       </section>`;
     }).join('')}
     ${ideasHtml}
@@ -7571,17 +7571,25 @@ document.addEventListener('click', (e) => {
 // them: accept, or reject with an own suggestion, which starts a brainstorming; its tickets become the follow-up
 // the review tasks of a follow-up milestone count like its tickets
 const dcAsTasks = (s, id) => (s.decisions ?? []).filter((f) => f.followUp === id).flatMap((f) => f.items.map((x) => ({ status: dcPending(x) ? 'proposed' : 'archived' })));
+// handed over? the same rule as isReady in decisions.mjs, which the server checks again
+const dcReady = (s, file) => {
+  const ms = s.milestones ?? [], m = ms.find((x) => x.id === file), bs = s.review?.branches ?? [];
+  if (!m) return s.changes?.find((c) => c.name === file)?.status === 'archived';
+  const own = (x) => (s.changes ?? []).filter((c) => c.milestone === x.id);
+  const handed = (x) => x.status === 'complete' || (!x.status && own(x).length > 0 && own(x).every((c) => c.status === 'archived')) || (x.status === 'in review' && (!bs.length || bs.some((b) => b.milestones?.includes(x.id) || b.approved?.some((a) => a.milestones?.includes(x.id)))));
+  return handed(m) && ms.filter((x) => x.id.startsWith(`${file}.`)).every(handed);
+};
 const dcPending = (x) => x.status === 'open' || (x.status === 'rejected' && !x.followUps.length);
 function dcBanner(s) {
-  const fs = (s.decisions ?? []).filter((f) => f.pending), n = fs.reduce((a, f) => a + f.pending, 0);
+  const fs = (s.decisions ?? []).filter((f) => f.pending && dcReady(s, f.file)), n = fs.reduce((a, f) => a + f.pending, 0);
   if (!n) return '';
   return `<div class="rv-banner">⚖ <span>${n} decision${n === 1 ? '' : 's'} to review: ${fs.map((f) => `<b>${esc(f.followUp ?? f.file)}</b>${f.followUp ? ` (follow-up of ${esc(f.file)})` : ''}`).join(', ')}<span class="muted">, whenever you like</span></span><span class="rv-banner-b"><button class="btn" type="button" data-dc-open title="What a session decided on its own: accept it, or reject it with your own idea">Review…</button></span></div>`;
 }
 const dc = { edit: null, text: '', note: '', busy: false, ms: null }; // edit: "<file>/<id>" whose rejection is being written
-function dcItemHtml(f, x) {
+function dcItemHtml(f, x, ready = true) {
   const key = `${f}/${x.id}`, row = (k, v) => (v ? `<dt>${k}</dt><dd>${esc(v)}</dd>` : ''), pending = dcPending(x), dis = dc.busy ? 'disabled' : '';
   const b = (act, label, primary) => `<button class="btn ${primary ? 'primary' : ''}" type="button" ${dis} data-dc-act="${act}" data-dc-key="${esc(key)}">${label}</button>`;
-  const actions = !AGENT_TOKEN || !pending ? '' : dc.edit === key
+  const actions = !AGENT_TOKEN || !pending || !ready ? '' : dc.edit === key
     ? `<textarea rows="4" data-dc-text placeholder="What would you do instead, and why? It may be rough: the brainstorming works it out with you." aria-label="Your suggestion">${esc(dc.text)}</textarea><div class="dc-b">${b('reject', 'Reject and brainstorm', true)}${b('cancel', 'Cancel')}</div>`
     : x.status === 'rejected' ? `<div class="dc-b">${b('brainstorm', '💡 Brainstorm again…', true)}${b('accept', 'Accept after all')}<span class="muted">rejected, no follow-up ticket saved yet</span></div>`
     : `<div class="dc-b">${b('accept', '✓ Accept', true)}${b('edit', '✕ Reject…')}</div>`;
@@ -7589,13 +7597,14 @@ function dcItemHtml(f, x) {
     <dl>${row('Origin', x.origin)}${row('Decided', x.decided)}${row('Why', x.why)}${row('Alternatives', x.alternatives)}${row('Changing it later', x.later)}${row('Your suggestion', x.suggestion)}${row('Follow-up', x.followUps.join(', '))}${pending ? '' : row('Result', `${x.status}${x.reviewed ? ` on ${x.reviewed}` : ''}`)}</dl>${actions}</section>`;
 }
 function dcDraw() {
-  const files = (ui.state?.decisions ?? []).filter((f) => !dc.ms || f.followUp === dc.ms), hasRows = dc.ms && ui.state.changes.some((c) => c.milestone === dc.ms && !isDone(c));
+  const files = (ui.state?.decisions ?? []).filter((f) => (dc.ms ? f.followUp === dc.ms : dcReady(ui.state, f.file))), early = files.filter((f) => f.pending && !dcReady(ui.state, f.file)).map((f) => f.file), hasRows = dc.ms && ui.state.changes.some((c) => c.milestone === dc.ms && !isDone(c));
   const all = files.flatMap((f) => f.items.map((x) => [f.file, x])), open = all.filter(([, x]) => dcPending(x)), done = all.filter(([, x]) => !dcPending(x));
   const was = $('decisions').querySelector('[data-dc-done]')?.open, ta = $('decisions').querySelector('[data-dc-text]'), sel = ta && document.activeElement === ta ? [ta.selectionStart, ta.selectionEnd] : null;
   $('decisions').innerHTML = `<div class="set-head"><h2 id="dc-title">${dc.ms ? `${esc(dc.ms)}: decisions to review` : 'Decisions to review'}</h2><span class="muted">${open.length} open</span><button class="link" type="button" data-dc-close>Close ✕</button></div>
     <div class="ag-note">Sessions decide smaller points themselves so that they do not interrupt you. Accept each one, or reject it with your own idea: a brainstorming finishes it with you and creates the follow-up tickets${dc.ms ? ` in ${esc(dc.ms)}` : ''}.</div>
+    ${early.length ? `<div class="ag-note"><b>${esc(early.join(', '))} is not handed over yet.</b> Its session may still change or add decisions; you can review them afterwards.</div>` : ''}
     ${dc.note ? `<div class="ag-note warn">${esc(dc.note)}</div>` : ''}
-    ${open.map(([f, x]) => dcItemHtml(f, x)).join('') || '<p class="muted">Nothing open.</p>'}
+    ${open.map(([f, x]) => dcItemHtml(f, x, !early.includes(f))).join('') || '<p class="muted">Nothing open.</p>'}
     ${hasRows && AGENT_TOKEN ? `<div class="dc-b"><button class="btn ${open.length ? '' : 'primary'}" type="button" data-dc-start>▶ Start the tickets of ${esc(dc.ms)}…</button>${open.length ? '<span class="muted">the open decisions can wait</span>' : ''}</div>` : ''}
     ${done.length ? `<details data-dc-done ${was ? 'open' : ''} style="margin-top:14px"><summary class="muted">Reviewed (${done.length})</summary>${done.map(([f, x]) => dcItemHtml(f, x)).join('')}</details>` : ''}`;
   const now = sel && $('decisions').querySelector('[data-dc-text]');

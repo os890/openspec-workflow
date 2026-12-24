@@ -704,7 +704,8 @@ A session asks its questions before a milestone starts and then decides smaller 
 answer **For now as recommended, review later**: the session goes on with its recommendation, and you come back to it when
 you have thought about it. Each of these answers, and each decision the session makes itself, is
 recorded in `openspec/decisions/<milestone>.md`, and a planned milestone collects their review, e.g. **M5b "Follow-up of
-M5"**. You decide when to work on it: **▶** on it (or **Review…** in the backlog and above the board) goes through them, with what was decided, why, and the alternatives:
+M5"**. The review opens once M5 is handed over, because its
+session may still change a decision until then. You decide when to work on it: **▶** on it (or **Review…** in the backlog and above the board) goes through them, with what was decided, why, and the alternatives:
 
 - **Accept:** done.
 - **Reject…:** write what you would do instead; it may be rough. **Reject and brainstorm** opens a brainstorming that knows
