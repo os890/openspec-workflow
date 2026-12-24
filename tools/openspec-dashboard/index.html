@@ -3442,7 +3442,7 @@ function chartsHtml(s, shown) {
   const idle = chartsIdle(s);
   return `<div class="charts" data-col="charts">
     ${tl.error ? `<div class="bl-note warn">✕ Timeline not available: ${esc(tl.error)}</div>` : ''}
-    ${idle ? `<div class="empty wide">${esc(idle.text)} <button class="link" type="button" data-ms="">Show all milestones</button></div>${idle.tickets ? card('deps', 'Dependencies and critical path', 'The roadmap as a graph. The highlighted chain is the longest one still open.', true) : ''}` : `${card('cfd', 'Cumulative flow', 'Changes per status, on the days with changes, the latest one the widest (a dashed line: days without any are left out). A widening band is work piling up there.', true)}
+    ${idle ? `<div class="empty wide">${esc(idle.text)} <button class="link" type="button" data-ms="">Show all milestones</button></div>${idle.tickets ? card('deps', 'Dependencies and critical path', 'The roadmap as a graph. The highlighted chain is the longest one still open.', true) : ''}` : `${card('cfd', 'Cumulative flow', 'Changes per status, the latest day the widest (a dashed line: a pause without changes is left out). A widening band is work piling up there.', true)}
     ${card('burn', 'Milestone burn-up', '', false)}
     ${card('aging', 'Work in progress: age', 'How long each open change has been in its status, against the typical time.', false)}
     ${card('gantt', 'Cycle time per change', 'Each change from specified to archived, split into its phases.', true)}
@@ -3469,30 +3469,37 @@ function drawCharts(s) {
 }
 const chartShown = (s) => s.changes.filter((c) => isTicket(c) && c.status !== 'missing' && (!ui.ms || c.milestone === ui.ms));
 
-// A time axis of the days with changes only, each from its first change to its last one (full hours): days on which
-// nothing happened would push the others together. The latest day is the widest, the one before at most half of it, then
-// a third, …, and less when little happened (a day on which tickets were only planned is a strip): what happens now is
-// what one looks for. at(t): 0…1; breaks: where days were left out
+// A time axis of the times with changes only: it starts at the first one, and a pause of more than 15 minutes is left out
+// but for its first 5 (the state after the change); pauses would push the changes together. The latest day is the widest,
+// the one before at most half of it, then a third, …, and less when little happened (a day on which tickets were only
+// planned is a strip): what happens now is what one looks for. at(t): 0…1; breaks: where time was left out
 function dayAxis(ts, now) {
-  const H = 3600e3, days = new Map();
-  for (const t of ts) { const d = new Date(t).setHours(0, 0, 0, 0), x = days.get(d); if (x) x.push(t); else days.set(d, [t]); }
-  const segs = [...days].sort((a, b) => a[0] - b[0]).map(([d, xs]) => {
+  const PAUSE = 15 * 60e3, REST = 5 * 60e3, days = new Map();
+  for (const t of [...ts].sort((a, b) => a - b)) { const d = new Date(t).setHours(0, 0, 0, 0), x = days.get(d); if (x) x.push(t); else days.set(d, [t]); }
+  const list = [...days].map(([d, xs]) => {
     const next = new Date(d); next.setDate(next.getDate() + 1); // not + 24 h: the day the clocks change has 23 or 25
-    const a = d + Math.floor((Math.min(...xs) - d) / H) * H;
-    return { d, k: new Set(xs.map((t) => Math.floor(t / 60e3))).size, next: next.getTime(), a, b: Math.max(a + 60e3, Math.min(now, next.getTime(), d + (Math.floor((Math.max(...xs) - d) / H) + 1) * H)) };
+    const runs = [];
+    for (const t of xs) { const r = runs.at(-1); if (r && t - r.last <= PAUSE) r.last = t; else runs.push({ d, first: !r, a: t, last: t }); }
+    for (const r of runs) { r.b = Math.max(r.a + 1, Math.min(now, next.getTime(), r.last + REST)); r.len = Math.max(60e3, r.b - r.a); }
+    return { k: new Set(xs.map((t) => Math.floor(t / 60e3))).size, runs, len: runs.reduce((a, r) => a + r.len, 0) }; // k: the minutes with a change
   });
-  const n = segs.length, most = Math.max(...segs.map((s) => s.k)); // k: the minutes with a change
-  const share = (s, i) => (i === n - 1 ? 1 : Math.max(.15, s.k / most) / (n - i)), sum = segs.reduce((a, s, i) => a + share(s, i), 0);
+  const n = list.length, most = Math.max(...list.map((s) => s.k));
+  const share = (s, i) => (i === n - 1 ? 1 : Math.max(.15, s.k / most) / (n - i)), sum = list.reduce((a, s, i) => a + share(s, i), 0);
+  const segs = list.flatMap((s) => s.runs);
   let x0 = 0;
-  segs.forEach((s, i) => { s.x = x0; s.w = share(s, i) / sum; x0 += s.w; });
+  list.forEach((s, i) => { for (const r of s.runs) { r.x = x0; r.w = (share(s, i) / sum) * (r.len / s.len); x0 += r.w; } });
+  const jumps = segs.filter((s, i) => i && s.a - segs[i - 1].last > PAUSE);
   const at = (t) => { const s = segs.find((x) => t < x.b); return s ? s.x + s.w * Math.max(0, (t - s.a) / (s.b - s.a)) : 1; };
   const ticks = (max) => {
-    const day = (t) => new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' });
-    let right = Infinity; // from the latest day back: a day too narrow for its label has none
-    const named = new Set(segs.toReversed().filter((s) => (right - s.x) * max >= .9 && ((right = s.x), true)));
-    return segs.flatMap((s) => { const per = Math.floor(s.w * max), d = named.has(s) ? [{ t: s.a, label: day(s.d) }] : []; return per < 2 ? d : [...d, ...timeTicks(s.a, s.b, per).filter((k) => (k.t - s.a) / (s.b - s.a) > .6 / per && (s.b - k.t) / (s.b - s.a) > .4 / per)]; });
+    const day = (t) => new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' }), out = [];
+    const add = (t, label, gap) => { const x = at(t); if (out.every((k) => Math.abs(k.x - x) * max >= gap)) out.push({ t, label, x }); };
+    for (const s of segs.toReversed()) if (s.first) add(s.a, day(s.d), .9); // from the latest day back: a day too narrow for its label has none
+    // then the times after a pause, then round ones in between: each only where there is room
+    for (const s of jumps) if (!s.first) add(s.a, hhmm(s.a), .65);
+    for (const s of segs) { const per = Math.floor(s.w * max); if (per >= 2) for (const k of timeTicks(s.a, s.b, per)) if (k.t < s.b && (1 - at(k.t)) * max > .4) add(k.t, k.label, .65); }
+    return out.sort((a, b) => a.t - b.t).map(({ t, label }) => ({ t, label }));
   };
-  return { at, ticks, breaks: segs.filter((s, i) => i && segs[i - 1].next !== s.d).map((s) => s.a) };
+  return { at, ticks, breaks: jumps.map((s) => s.a) };
 }
 // The same axis with a forecast: from now to eta on the right, a fixed share of the width, however far away it is
 function forecastAxis(axis, now, eta, share = .25) {
@@ -3570,7 +3577,7 @@ function burnChart(s, shownNames, times, W) {
   const m = s.milestones.find((x) => x.id === ms);
   const scope = s.changes.filter((c) => isTicket(c) && c.status !== 'missing' && (!ms || c.milestone === ms));
   const sub = $('ch-burn-sub');
-  if (sub) sub.textContent = ms ? `${ms} "${m?.title ?? ''}": changes done against the changes planned${ui.ms ? '' : ' (the current milestone; pick another above)'}. Days without changes are left out.` : 'All changes: done against planned. Days without changes are left out.';
+  if (sub) sub.textContent = ms ? `${ms} "${m?.title ?? ''}": changes done against the changes planned${ui.ms ? '' : ' (the current milestone; pick another above)'}. Pauses without changes are left out.` : 'All changes: done against planned. Pauses without changes are left out.';
   const born = (c) => { const t = times.get(c.name); return t ? Math.min(...Object.values(t)) : null; };
   const doneAt = (c) => { const t = times.get(c.name) ?? {}; const xs = [t.complete, t.archived].filter((v) => v != null); return xs.length ? Math.min(...xs) : null; };
   const evs = scope.map((c) => ({ c, born: born(c), done: doneAt(c) })).filter((e) => e.born != null);

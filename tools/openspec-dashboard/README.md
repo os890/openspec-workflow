@@ -342,11 +342,11 @@ An idea is an ordinary backlog draft with a marker after its title, so it stays 
 
 **Charts** (next to Board and Backlog, or `?view=charts`) shows, for the milestone picked above or all changes:
 
-- **Cumulative flow**: the number of changes per status over time; a band that widens is work piling up there. Days
-  without a status change are left out (a dashed line); the latest day is the widest, older ones and those with few changes are narrower.
+- **Cumulative flow**: the number of changes per status over time; a band that widens is work piling up there. Pauses
+  of more than 15 minutes without a status change are left out (a dashed line); the latest day is the widest, older ones and those with few changes are narrower.
 - **Milestone burn-up**: changes done against changes planned (the line rises when a change is added), with a
   forecast from the recent pace once two changes are done. It counts changes, not tasks, because tasks only exist
-  once a change is specified. Days without changes are left out here too; the forecast has the right quarter.
+  once a change is specified. Pauses are left out here too; the forecast has the right quarter.
 - **Work in progress: age**: how long each open change has been in its status, against the typical (median) time
   of finished changes in that status; much longer than usual is flagged.
 - **Cycle time per change**: each change from specified to archived, split into specifying, implementing and
