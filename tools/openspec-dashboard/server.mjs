@@ -845,6 +845,11 @@ function createProject(root, id, historyFile, onChange) {
     // local CI (localCi in openspec/config.yaml): the full gate on local-ci; an approval merges there instead of into main
     const ciStatus = at ? null : await ciFor(root).then((c) => c?.status()).catch(() => null);
     const reviewStatus = at ? null : await review.status(root, { target: ciStatus ? ci.BRANCH : null }).catch(() => null);
+    // where each of them is worked on (a worktree, else the main folder): its sessions resolve a conflict with the target
+    if (reviewStatus) {
+      const ws = await parallel.worktrees(root).catch(() => []), idOf = (dir) => projects.find((p) => p.root === dir || p.root === realOf(dir))?.id ?? null;
+      for (const b of reviewStatus.branches) { const w = ws.find((x) => x.line?.target === b.name || x.branch === b.name); b.project = idOf(w ? w.path : root.replace(/\.worktrees[\\/][^\\/]+$/, '')); }
+    }
     // parallel milestones: the line this folder is (a worktree), or the worktrees of this project (the main checkout)
     const line = at ? null : await parallel.lineOf(root).catch(() => null);
     const lines = at || line ? null : await parallelLines(root).catch(() => null);

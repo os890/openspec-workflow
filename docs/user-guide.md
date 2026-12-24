@@ -691,7 +691,9 @@ The board then shows a box above the current milestone: **🔍 M1 waits for the 
 The dashboard refuses to merge, and changes nothing, when:
 - main is checked out with uncommitted changes;
 - staging got new commits since you opened the review (**Reload** shows them);
-- the merge would conflict.
+- the merge would conflict. The board and the review show that beforehand, with the files: **⤵ Resolve conflict…** opens
+  the ▶ dialog for the session that works in the branch's folder (for a gate fix the one that made it) or a new one.
+  Afterwards review the branch again and approve it.
 
 The next milestone starts only when you start it, for example with ▶.
 

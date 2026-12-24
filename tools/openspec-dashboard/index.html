@@ -340,6 +340,7 @@ body.rv-on { overflow: hidden; }
 .rv-banner { display: flex; gap: 8px 10px; align-items: center; flex-wrap: wrap; padding: 8px 10px; margin: -2px 0 12px; border-radius: 10px; font-size: 13px;
   background: color-mix(in srgb, var(--accent) 10%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
 .rv-banner.rej { background: color-mix(in srgb, var(--st-blocked) 10%, transparent); border-color: color-mix(in srgb, var(--st-blocked) 40%, transparent); }
+.rv-conf { color: var(--st-blocked); }
 .rv-banner-b { display: inline-flex; gap: 6px; margin-left: auto; }
 .rv-banner .btn { padding: 3px 10px; font-size: 12.5px; }
 /* local CI: the full gate on local-ci (ci.mjs) */
@@ -4175,6 +4176,9 @@ const MS_GO = [
   ['⑂', 'Start in parallel', '/goal start/continue with milestone {id} "{title}" in this worktree (branch {branch}, from {base}), in parallel to {others}. First step, before any change: check for collisions with them. Compare the files, specs and areas the rows of {id} will change with what they changed so far (their branches against {base}, their uncommitted files) and still plan (their backlog drafts and changes).{accepted} If you find a possible collision, stop and ask me with AskUserQuestion: name each cause (the file or spec, and why the merge would be hard) and offer to pause {id} (stop here, the worktree stays) or to continue and accept the merge risk. Then work until it is finished as soon as all acceptance criteria are done and quality gates passed. At the end merge {base} into {branch} (resolve conflicts here), run the quality gate again, then hand it over for the review: git switch -c {target} {base} (or git switch {target} when it exists), git merge --no-ff {branch} -m \'Milestone {id} "{title}" → {target}\'. In openspec/roadmap.md change only the entry and the rows of {id}', true],
   // not a shortcut of its own: "Fix" on the board after a red run of the full gate on local-ci ({file}: the failure)
   ['🛠', 'Gate fix', '/goal fix the full gate after milestone {id} "{title}": local CI run #{run} on local-ci was red, what failed is in {file}. Plan the fix milestone {fix} "Gate fix of {id}" as the ticket workflow says (like a rework milestone), in this worktree (branch {branch}, from local-ci), make the failures pass with the ticket workflow, and merge it into staging-{fixl} for the review as soon as the failures are fixed and the targeted checks pass', true],
+  // not a shortcut of its own: "Resolve conflict" on the board and in the review; never remembered, as it names the
+  // branch and the files. The session of the branch's folder gets it (the gate fix's own one), or a new one
+  ['⤵', 'Resolve conflict', 'The review branch {branch}{what} cannot be approved: it does not merge cleanly into {into}. Conflicts: {files}. Merge {into} into {branch} in this folder and resolve them. First check that the folder has no uncommitted work and switch to {branch} if another branch is checked out (if there is uncommitted work, stop and tell me). Look at what each side changed on purpose since their common ancestor, not only at the markers: keep both changes, and where one side has replaced text or rows that the other still has in the older form, keep the newer form. If it is not clear which one is right, ask me with AskUserQuestion. Then run the targeted checks for what the merge touches, commit the merge, and switch back to the branch that was checked out before. Do not change {into} or main, and do not approve anything: I review {branch} again on the board', true],
   ['🔁', 'Rework', '/goal rework milestone {id} "{title}" after its review on staging: the requested changes (the reason and the comments on files and lines) are in {file}. Plan the rework milestone as the ticket workflow says, do it, and merge it into staging for the next review as soon as all acceptance criteria are done and quality gates passed', true],
 ];
 const msFill = (tpl, m, extra = {}) => Object.entries(extra).reduce((t, [k, v]) => t.replaceAll(`{${k}}`, v), tpl.replaceAll('{id}', m.id).replaceAll('{title}', m.title));
@@ -4208,6 +4212,8 @@ function plExtra(line) {
 }
 async function msGo(id, k, extra = {}) {
   let m = ui.state?.milestones.find((x) => x.id === id), act = MS_GO[k];
+  const once = act?.[1] === 'Resolve conflict'; // its prompt and session are not remembered; a branch may bring no milestone
+  if (once) m ??= { id: '', title: '' };
   if (!m || !act || !AGENT_TOKEN) return;
   // ▶ while another milestone is in progress: this one starts in a worktree of its own, after a collision check
   const line = ui.state?.line;
@@ -4224,10 +4230,10 @@ async function msGo(id, k, extra = {}) {
   }
   if ('checked' in extra) { const { checked, ...rest } = extra; extra = rest; } // only a marker for the check above
   try { ag.view = await (await fetch(withProject('/api/agent'))).json(); } catch { /* the last known sessions */ }
-  const mem = msMem(k), ss = termSessions().filter((x) => !x.ended);
+  const mem = once ? {} : msMem(k), ss = termSessions().filter((x) => !x.ended);
   // the remembered choice while it can still get it; else the latest idle session; else a new one
-  const sel = mem.session === 'new' ? 'new' : ss.find((x) => x.sessionId === mem.session && !msWhyNot(x))?.sessionId ?? ss.find(termIdle)?.sessionId ?? 'new';
-  ag.msPick = { k, m, extra, text: msFill(mem.prompt ?? act[2], m, extra), sel, back: { term: ag.term, termWrite: ag.termWrite } };
+  const sel = mem.session === 'new' ? 'new' : ss.find((x) => x.sessionId === mem.session && !msWhyNot(x))?.sessionId ?? ss.find(termIdle)?.sessionId ?? (once ? ss.find((x) => !msWhyNot(x))?.sessionId : null) ?? 'new'; // a conflict: also a working one, it takes the prompt after its turn
+  ag.msPick = { k, m, extra, once, text: msFill(mem.prompt ?? act[2], m, extra), sel, back: { term: ag.term, termWrite: ag.termWrite } };
   Object.assign(ag, { term: sel === 'new' ? ag.term : sel, termWrite: false, termDetails: false, note: '', stick: true });
   openChat('terminal'); termPoll(true);
   setTimeout(() => document.querySelector('[data-msp-send]')?.focus(), 50);
@@ -4264,7 +4270,7 @@ function msPickHtml() {
     <div class="ag-note">${p.sel === 'new' ? 'Claude Code starts in a new Terminal window; the prompt is typed there once it runs.' : why ? `✕ This session cannot get it: ${esc(why)}.` : x && !termIdle(x) ? 'It is working: Claude Code takes the prompt after its current turn. Its thread is below, in read mode.' : 'Idle, waiting at its prompt. Its thread is below, in read mode.'}</div>
     <label class="ms-pick-l">Prompt ${changed ? '<button class="link" type="button" data-msp-default title="Back to the default prompt">Default</button>' : ''}
       <textarea data-msp-text data-keep-children rows="4">${esc(p.text)}</textarea></label>
-    <div class="ag-row"><span class="ag-note">Remembered for ${esc(act[0])} in this project (the milestone's id and title are filled in).</span>
+    <div class="ag-row"><span class="ag-note">${p.once ? 'Afterwards, review the branch again and approve it.' : `Remembered for ${esc(act[0])} in this project (the milestone's id and title are filled in).`}</span>
       <button class="btn primary" type="button" data-msp-send ${why || !p.text.trim() ? 'disabled' : ''} style="margin-left:auto">${p.sel === 'new' ? 'Start and send' : 'Send'}</button><button class="btn" type="button" data-msp-cancel>Cancel</button></div></div>`;
 }
 document.addEventListener('click', (e) => {
@@ -4282,9 +4288,9 @@ document.addEventListener('click', (e) => {
   }
   if (t.closest('[data-msp-default]')) { p.text = msFill(MS_GO[p.k][2], p.m, p.extra); const ta = document.querySelector('[data-msp-text]'); if (ta) ta.value = p.text; return renderAgentLive(); }
   if (t.closest('[data-msp-cancel]')) { Object.assign(ag, { ...p.back, msPick: null }); return renderAgentLive(); }
-  const text = p.text.trim(), tpl = text === msFill(MS_GO[p.k][2], p.m, p.extra).trim() ? MS_GO[p.k][2] : msTpl(text, p.m, p.extra);
-  try { localStorage.setItem(msMemKey(p.k), JSON.stringify({ session: p.sel, prompt: tpl === MS_GO[p.k][2] ? null : tpl })); } catch { /* not remembered */ }
-  if (p.sel === 'new') { ag.msPick = null; return termNew(text, { milestone: p.m.id, title: p.m.title }); }
+  const text = p.text.trim(), tpl = p.once ? null : text === msFill(MS_GO[p.k][2], p.m, p.extra).trim() ? MS_GO[p.k][2] : msTpl(text, p.m, p.extra);
+  if (!p.once) try { localStorage.setItem(msMemKey(p.k), JSON.stringify({ session: p.sel, prompt: tpl === MS_GO[p.k][2] ? null : tpl })); } catch { /* not remembered */ }
+  if (p.sel === 'new') { ag.msPick = null; return termNew(text, p.m.id ? { milestone: p.m.id, title: p.m.title } : null); }
   msTypeTo(p.sel, text);
 }, true);
 document.addEventListener('change', (e) => {
@@ -7291,11 +7297,12 @@ function rvFoot() {
   const res = rv.result;
   el.innerHTML = `${rounds.length ? `<details class="rv-rounds"><summary>${rounds.length === 1 ? 'An earlier round' : `${rounds.length} earlier rounds`} requested changes</summary>${rounds.map((x) => `<div class="rv-round"><b>${esc(x.by || 'A reviewer')}</b> <span class="muted">${esc(ghFull(x.at))} · ${x.comments.length} comment${x.comments.length === 1 ? '' : 's'}</span><div>${esc(x.reason)}</div></div>`).join('')}</details>` : ''}
     ${cs.length ? `<div class="rv-clist"><span class="muted">Comments</span>${cs.map((c, i) => `<button type="button" class="rv-cref" data-rv-goto="${c.id}" title="${esc(c.text)}">[${i + 1}] ${esc(where(c))}</button>`).join('')}</div>` : ''}
+    ${!res && v.conflicts?.length ? `<div class="rv-res"><span class="rv-conf">⚠ ${esc(v.branch)} conflicts with ${esc(v.main)} in ${esc(rvFilesText(v.conflicts))}: it can be approved once that is resolved.</span>${AGENT_TOKEN ? ` <button class="btn primary" type="button" data-rv-resolve="${esc(v.branch)}">⤵ Resolve conflict…</button>` : ''}</div>` : ''}
     ${res ? `<div class="rv-res">${res}</div>` : AGENT_TOKEN ? `<div class="rv-decide">
       <input class="rv-by" data-rv-by placeholder="Your name" value="${esc(rvBy() || v.me || '')}" aria-label="Your name (in the review record)">
       <textarea data-rv-reason rows="2" placeholder="${cs.length ? `The reason, or a note for the approval; the comments [1]–[${cs.length}] go with it` : 'The reason (needed to request changes), or a note for the approval'}">${esc(rv.reason ?? '')}</textarea>
       <button class="btn" type="button" data-rv-reject ${rv.busy ? 'disabled' : ''}>Request changes</button>
-      <button class="btn primary" type="button" data-rv-approve ${rv.busy || rv.stale ? 'disabled' : ''} title="Merge ${esc(v.branch)} (${esc(v.head.slice(0, 8))}) into ${esc(v.main)}, with the review record">Approve and merge into ${esc(v.main)}</button></div>`
+      <button class="btn primary" type="button" data-rv-approve ${rv.busy || rv.stale || v.conflicts?.length ? 'disabled' : ''} title="Merge ${esc(v.branch)} (${esc(v.head.slice(0, 8))}) into ${esc(v.main)}, with the review record">Approve and merge into ${esc(v.main)}</button></div>`
       : '<div class="muted">Read-only here: the review can be looked at, not decided.</div>'}
     <div class="ag-note" id="rv-note">${esc(rv.note)}</div>`;
 }
@@ -7342,6 +7349,7 @@ function rvOnState() {
   if (!rv.open || !rv.v) return;
   const b = ui.state?.review?.branches?.find((x) => x.name === rv.v.branch);
   const stale = !!b && b.head !== rv.v.head && b.ahead > 0;
+  if (b && !stale && JSON.stringify(b.conflicts ?? []) !== JSON.stringify(rv.v.conflicts ?? [])) { rv.reason = document.querySelector('[data-rv-reason]')?.value ?? rv.reason; rv.v.conflicts = b.conflicts ?? []; rvFoot(); }
   if (stale !== rv.stale) { rv.stale = stale; const s = $('rv-stale'); if (s) s.innerHTML = stale ? `${esc(rv.v.branch)} has new commits · <button class="link" type="button" data-rv-reload>Reload</button>` : ''; rvFoot(); }
 }
 $('review').addEventListener('click', (e) => {
@@ -7417,16 +7425,32 @@ document.addEventListener('click', (e) => {
     .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`); })
     .catch((err) => { b.disabled = false; alert(err.message); });
 }, true);
+// a review branch that conflicts with what it is approved into: the ▶ dialog on the page of the folder it is worked on
+// in, with that folder's session (for a gate fix the one that made it) or a new one
+const rvFilesText = (fs) => (fs.length > 5 ? `${fs.slice(0, 5).join(', ')} and ${fs.length - 5} more` : fs.join(', '));
+function rvResolveSpec(s, name, conflicts = null) {
+  const b = s?.review?.branches?.find((x) => x.name === name), files = conflicts ?? b?.conflicts ?? [];
+  if (!b || !files.length) return null;
+  const id = b.milestones[0] ?? '', title = s.milestones?.find((m) => m.id === id)?.title;
+  return { project: b.project ?? null, id, extra: { branch: name, into: s.review.main, files: rvFilesText(files), what: id ? ` of milestone ${id}${title ? ` "${title}"` : ''}` : '' } };
+}
+function rvResolve(name, conflicts = null) {
+  const r = rvResolveSpec(ui.state, name, conflicts); if (!r) return;
+  rvClose();
+  if (r.project && r.project !== PROJECT) { location.href = plHref(r.project, r.id || name, 'Resolve conflict', r.extra); return; }
+  return msGo(r.id, MS_GO.findIndex((a) => a[1] === 'Resolve conflict'), r.extra);
+}
 // the board: what waits for a review on staging, and what came back with requested changes
 function rvBanner(s) {
   return (s.review?.branches ?? []).filter((b) => b.state !== 'none').map((b) => {
     const ids = b.milestones.length ? b.milestones.map((x) => `<b>${esc(x)}</b>`).join(', ') : `${b.ahead} commit${b.ahead === 1 ? '' : 's'}`;
     const rej = b.state === 'changes-requested' && b.lastReject;
-    return `<div class="rv-banner ${rej ? 'rej' : ''}">${rej ? `✎ Changes requested for ${ids}${b.lastReject.by ? ` by ${esc(b.lastReject.by)}` : ''}` : `🔍 ${ids} ${b.milestones.length === 1 ? 'waits' : 'wait'} for the review on ${esc(b.name)}`}
-      <span class="rv-banner-b">${rej && AGENT_TOKEN && b.milestones[0] ? `<button class="btn" type="button" data-rv-rework="${esc(b.milestones[0])}" data-rv-file="${esc(b.lastReject.file ?? '')}">🔁 Rework…</button>` : ''}<button class="btn ${rej ? '' : 'primary'}" type="button" data-rv-open="${esc(b.name)}">Review…</button></span></div>`;
+    return `<div class="rv-banner ${rej ? 'rej' : ''}">${rej ? `✎ Changes requested for ${ids}${b.lastReject.by ? ` by ${esc(b.lastReject.by)}` : ''}` : `🔍 ${ids} ${b.milestones.length === 1 ? 'waits' : 'wait'} for the review on ${esc(b.name)}`}${b.conflicts?.length ? ` <span class="rv-conf" title="${esc(b.conflicts.join('\n'))}">⚠ conflicts with ${esc(s.review.main)} in ${b.conflicts.length} file${b.conflicts.length === 1 ? '' : 's'}: resolve that first</span>` : ''}
+      <span class="rv-banner-b">${rej && AGENT_TOKEN && b.milestones[0] ? `<button class="btn" type="button" data-rv-rework="${esc(b.milestones[0])}" data-rv-file="${esc(b.lastReject.file ?? '')}">🔁 Rework…</button>` : ''}${b.conflicts?.length && AGENT_TOKEN ? `<button class="btn ${rej ? '' : 'primary'}" type="button" data-rv-resolve="${esc(b.name)}">⤵ Resolve conflict…</button>` : ''}<button class="btn ${rej || b.conflicts?.length ? '' : 'primary'}" type="button" data-rv-open="${esc(b.name)}">Review…</button></span></div>`;
   }).join('');
 }
 document.addEventListener('click', (e) => {
+  const rc = e.target.closest?.('[data-rv-resolve]'); if (rc) { e.stopPropagation(); return rvResolve(rc.dataset.rvResolve, rc.closest('#review') ? rv.v?.conflicts : null); }
   const o = e.target.closest?.('[data-rv-open]'); if (o) { e.stopPropagation(); return rvOpen(o.dataset.rvOpen); }
   const rw = e.target.closest?.('[data-rv-rework]'); if (rw && !rw.closest('#review')) { e.stopPropagation(); return msGo(rw.dataset.rvRework, MS_GO.findIndex((a) => a[1] === 'Rework'), { file: rw.dataset.rvFile }); }
 }, true);

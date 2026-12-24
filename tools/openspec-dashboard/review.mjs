@@ -80,6 +80,20 @@ async function stagingMerges(root, main, head) {
 // the decisions since the last approval: one review round after the other until it is approved
 const sinceApproval = (log) => log.slice(log.findLastIndex((x) => x.decision === 'approve') + 1);
 
+// the files that conflict when a staging branch is merged into main (or local-ci), as an approval would: nothing is
+// written to a branch; remembered per pair of commits
+const conflictCache = new Map();
+async function conflictsWith(root, mainHead, head) {
+  const key = `${mainHead} ${head}`;
+  if (!conflictCache.has(key)) {
+    const r = await git(root, ['-c', 'core.quotePath=false', 'merge-tree', '--write-tree', '--no-messages', '--name-only', mainHead, head]);
+    if (r.code !== 0 && r.code !== 1) return []; // not known (e.g. an older git): the approval says it
+    if (conflictCache.size > 200) conflictCache.clear();
+    conflictCache.set(key, r.code ? [...new Set(r.out.split('\n').slice(1).filter(Boolean))] : []);
+  }
+  return conflictCache.get(key);
+}
+
 // what the board needs on every scan: the staging branches with something to review, and their decision so far
 export async function status(root, { target = null } = {}) {
   const branches = await stagingBranches(root);
@@ -87,6 +101,7 @@ export async function status(root, { target = null } = {}) {
   const main = await mainBranch(root, target);
   if (!main) return null;
   const st = await loadState(root);
+  const mainHead = (await git(root, ['rev-parse', `refs/heads/${main}`])).out.trim();
   const out = [];
   for (const b of branches) {
     const ahead = Number((await git(root, ['rev-list', '--count', `${main}..${b.head}`])).out.trim()) || 0;
@@ -100,6 +115,7 @@ export async function status(root, { target = null } = {}) {
       lastReject: sinceApproval(bs.log).filter((x) => x.decision === 'reject').map(({ at, by, reason, file, head }) => ({ at, by, reason, file, head })).at(-1) ?? null,
       approved: bs.log.filter((x) => x.decision === 'approve').map((x) => ({ milestones: x.milestones, at: x.at, by: x.by, merge: x.merge })),
       drafts: bs.comments.length,
+      conflicts: ahead ? await conflictsWith(root, mainHead, b.head) : [],
     });
   }
   return { main, branches: out };
@@ -148,7 +164,7 @@ export async function view(root, branch, { target = null } = {}) {
   return {
     branch: b.name, branches: branches.map((x) => x.name), main, mainHead, head: b.head, base,
     milestones: [...new Set(merges.map((m) => m.milestone).filter(Boolean))],
-    commits, files, comments: bs.comments, log: bs.log, me,
+    commits, files, comments: bs.comments, log: bs.log, me, conflicts: await conflictsWith(root, mainHead, b.head),
     mainCheckout: wt ? { path: wt, clean: await isClean(wt) } : null,
   };
 }
