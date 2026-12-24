@@ -11,7 +11,7 @@ node <path-to>/tools/openspec-dashboard/server.mjs  # opens http://127.0.0.1:459
 
 **As an app:** `node launcher.mjs install [--name=…] [--port=4590] [--tab] [--service] [--no-app] -- <server options>` creates a
 launcher with the logo (`logo.svg`, and `logo-1024.png` for the macOS icon): on macOS `~/Applications/<name>.app`
-(an `Info.plist`, an `.icns` made with `sips` and `iconutil`, and a start script), on Linux a `.desktop` entry in
+(an `Info.plist`, an `.icns` made with `sips` and `iconutil`, and the small program `app-main.c`, compiled and signed locally), on Linux a `.desktop` entry in
 `~/.local/share/applications`. The start script checks `http://localhost:<port>/api/projects`; if nothing answers,
 it starts `server.mjs` with the options in the folder `install` ran in (with that Node.js, by its stable path, and
 that PATH, since an app from the Dock has no shell), logs to `~/Library/Logs/<name>.log` (macOS) or the state
@@ -21,9 +21,10 @@ once the page is installed as a web app (`/manifest.webmanifest`, `icon-192.png`
 into `~/Applications/Chrome Apps.localized/`), it opens that app, which has its own icon in the Dock.
 `--service --no-app` installs only the service and removes the launcher app (with the web app installed, it is not
 needed). `--service` runs the dashboard from login on: a LaunchAgent (`~/Library/LaunchAgents/local.openspec-dashboard.<name>-<port>.plist`,
-`RunAtLoad`, `KeepAlive`; it starts Node.js through a link named after the app (`<state>/bin/<name>`), and names
-the launcher app, if there is one, in `AssociatedBundleIdentifiers`, so Activity Monitor and the login items show the dashboard's name instead of
-"node") or a systemd user unit (`~/.config/systemd/user/<name>-<port>.service`). `launcher.mjs stop` ends a dashboard it started (its pid is in the state folder), `uninstall`
+`RunAtLoad`, `KeepAlive`; it runs the app, which runs Node.js as its child, so System Settings, the login items and
+Activity Monitor show the dashboard's name instead of "node". With `--no-app` that app is `<state>/bin/<name>.app`. Permissions belong to one build
+of the app: it is only built again when it changed itself, not for other options or a new Node.js. Without the
+Command Line Tools there is no such app, and macOS says "node") or a systemd user unit (`~/.config/systemd/user/<name>-<port>.service`). `launcher.mjs stop` ends a dashboard it started (its pid is in the state folder), `uninstall`
 removes the launcher. The logo is also the page's icon and sits in the header (`GET /logo.svg`).
 
 ## Several projects

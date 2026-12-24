@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -76,27 +77,41 @@ function openLine() {
   return 'xdg-open "$URL" >/dev/null 2>&1';
 }
 
-function installMac() {
-  const app = path.join(os.homedir(), 'Applications', `${name}.app`);
-  const contents = path.join(app, 'Contents');
-  fs.rmSync(app, { recursive: true, force: true });
-  fs.mkdirSync(path.join(contents, 'MacOS'), { recursive: true });
-  fs.mkdirSync(path.join(contents, 'Resources'), { recursive: true });
-  fs.writeFileSync(path.join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
+// The app: a small program (app-main.c) with an identity of its own, so that macOS lists the dashboard's permissions
+// under its name and keeps them when Node.js is updated. They belong to exactly this build: what changes with the
+// options (the start script) stays outside of it, and it is only built again when the app itself changed.
+const startScript = path.join(STATE_DIR, `${slug}-start.sh`);
+const exeName = name.replace(/\//g, '-');
+const hiddenApp = path.join(STATE_DIR, 'bin', `${exeName}.app`); // --no-app: the service's own, not among the applications
+const exeOf = (app) => path.join(app, 'Contents', 'MacOS', exeName);
+const hasCompiler = () => { try { execFileSync('xcode-select', ['-p'], { stdio: 'ignore' }); return true; } catch { return false; } }; // without it, clang would open a dialog
+// → is it the program (true), or without a compiler the start script itself (false: macOS then says "node")
+function buildApp(app) {
+  const contents = path.join(app, 'Contents'), source = path.join(HERE, 'app-main.c'), native = hasCompiler();
+  const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>${name.replace(/[<&]/g, '')}</string>
   <key>CFBundleDisplayName</key><string>${name.replace(/[<&]/g, '')}</string>
   <key>CFBundleIdentifier</key><string>${bundleId}</string>
-  <key>CFBundleExecutable</key><string>launcher</string>
+  <key>CFBundleExecutable</key><string>${xml(exeName)}</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>LSUIElement</key><true/>
 </dict></plist>
-`);
-  const exe = path.join(contents, 'MacOS', 'launcher');
-  fs.writeFileSync(exe, launcherScript({ open: openLine() }), { mode: 0o755 });
+`;
+  fs.mkdirSync(STATE_DIR, { recursive: true });
+  fs.writeFileSync(startScript, launcherScript({ open: openLine() }), { mode: 0o755 });
+  const stampFile = path.join(STATE_DIR, `${slug}-app.sha256`);
+  const stamp = createHash('sha256').update([app, startScript, plist, native, fs.readFileSync(source), fs.readFileSync(path.join(HERE, 'logo-1024.png'))].join('\0')).digest('hex');
+  try {
+    if (native && fs.readFileSync(stampFile, 'utf8') === stamp) { execFileSync('codesign', ['--verify', '--strict', app], { stdio: 'ignore' }); console.log(`${app} is up to date (its permissions stay).`); return true; }
+  } catch { /* not built yet, or changed */ }
+  fs.rmSync(app, { recursive: true, force: true });
+  fs.mkdirSync(path.join(contents, 'MacOS'), { recursive: true });
+  fs.mkdirSync(path.join(contents, 'Resources'), { recursive: true });
+  fs.writeFileSync(path.join(contents, 'Info.plist'), plist);
   // the icon: logo-1024.png in all the sizes macOS wants, made into an .icns with the system's own tools
   try {
     const set = path.join(os.tmpdir(), `${slug}-${process.pid}.iconset`);
@@ -108,6 +123,19 @@ function installMac() {
     execFileSync('iconutil', ['-c', 'icns', set, '-o', path.join(contents, 'Resources', 'AppIcon.icns')], { stdio: 'ignore' });
     fs.rmSync(set, { recursive: true, force: true });
   } catch (e) { console.log(`The icon could not be made (${e.message.split('\n')[0]}); the app works without it.`); }
+  if (native) {
+    execFileSync('clang', ['-O2', '-Wall', `-DSTART_SCRIPT=${JSON.stringify(startScript)}`, '-o', exeOf(app), source], { stdio: ['ignore', 'ignore', 'inherit'] });
+    execFileSync('codesign', ['--force', '--sign', '-', '--identifier', bundleId, app], { stdio: 'ignore' });
+    fs.writeFileSync(stampFile, stamp);
+  } else {
+    fs.copyFileSync(startScript, exeOf(app)); fs.chmodSync(exeOf(app), 0o755); fs.rmSync(stampFile, { force: true });
+    console.log('No Command Line Tools (xcode-select --install): macOS will list the permissions of the dashboard under "node".');
+  }
+  return native;
+}
+function installMac() {
+  const app = appDir;
+  buildApp(app);
   try { execFileSync('touch', [app]); } catch { /* Finder refreshes the icon anyway */ }
   console.log(`Installed ${app}\nStart it from Launchpad, Spotlight or the Applications folder; drag it to the Dock to keep it there.`);
 }
@@ -127,9 +155,8 @@ const label = `local.openspec-dashboard.${slug}-${port}`;
 const agentPlist = path.join(os.homedir(), 'Library', 'LaunchAgents', `${label}.plist`);
 const unitFile = path.join(os.homedir(), '.config', 'systemd', 'user', `${slug}-${port}.service`);
 const xml = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-// macOS names a process (Activity Monitor, the login items) after the program it runs: the service starts Node.js
-// through a link named after the dashboard (in the state folder, so it works without the launcher app), and is
-// associated with the launcher app when there is one
+// macOS names a process (Activity Monitor) after the program it runs: the app starts Node.js through a link named
+// after the dashboard (in the state folder)
 const appDir = path.join(os.homedir(), 'Applications', `${name}.app`);
 const bundleId = `local.openspec-dashboard.${slug}`;
 function namedNode() {
@@ -139,12 +166,15 @@ function namedNode() {
 function installService() {
   const prog = [process.platform === 'darwin' ? namedNode() : nodeBin, path.join(HERE, 'server.mjs'), ...args];
   if (process.platform === 'darwin') {
+    const app = opt('no-app') ? hiddenApp : appDir;
+    if (opt('no-app') ? buildApp(app) : fs.existsSync(exeOf(app)) && hasCompiler()) prog.unshift(exeOf(app), '--serve');
     fs.mkdirSync(path.dirname(agentPlist), { recursive: true });
     fs.writeFileSync(agentPlist, `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>${label}</string>
-${fs.existsSync(appDir) ? `  <key>AssociatedBundleIdentifiers</key><array><string>${xml(bundleId)}</string></array>\n` : ''}  <key>ProgramArguments</key><array>${prog.map((a) => `<string>${xml(a)}</string>`).join('')}</array>
+  <key>AssociatedBundleIdentifiers</key><array><string>${xml(bundleId)}</string></array>
+  <key>ProgramArguments</key><array>${prog.map((a) => `<string>${xml(a)}</string>`).join('')}</array>
   <key>WorkingDirectory</key><string>${xml(process.cwd())}</string>
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(process.env.PATH ?? '/usr/bin:/bin')}</string></dict>
   <key>RunAtLoad</key><true/>
@@ -178,7 +208,7 @@ function removeService() {
 }
 function uninstall() {
   removeService();
-  const targets = process.platform === 'darwin' ? [path.join(os.homedir(), 'Applications', `${name}.app`)]
+  const targets = process.platform === 'darwin' ? [appDir, hiddenApp, startScript, path.join(STATE_DIR, `${slug}-app.sha256`)]
     : [path.join(os.homedir(), '.local', 'share', 'applications', `${slug}.desktop`), path.join(os.homedir(), '.local', 'share', 'openspec-dashboard', `${slug}.sh`)];
   for (const t of targets) if (fs.existsSync(t)) { fs.rmSync(t, { recursive: true, force: true }); console.log(`Removed ${t}`); }
 }
@@ -200,7 +230,7 @@ if (cmd === 'install') {
     if (process.platform === 'darwin' && fs.existsSync(appDir)) { fs.rmSync(appDir, { recursive: true, force: true }); console.log(`Removed the launcher app ${appDir}`); }
   } else if (process.platform === 'darwin') installMac();
   else if (process.platform === 'linux') installLinux();
-  if (opt('service') && ['darwin', 'linux'].includes(process.platform)) installService();
+  if (['darwin', 'linux'].includes(process.platform)) { if (opt('service')) installService(); }
   else { console.error('The launcher supports macOS and Linux; on Windows, start server.mjs from a shortcut.'); process.exit(1); }
 } else if (cmd === 'uninstall') uninstall();
 else if (cmd === 'stop') stop();

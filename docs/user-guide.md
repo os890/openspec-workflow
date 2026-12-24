@@ -450,7 +450,7 @@ only types while Claude Code itself is in the foreground of that tab (never into
 asks you something there (a permission, a choice), since Return would answer it. macOS asks once whether the
 dashboard may control Terminal; when the dashboard runs as a service (`launcher.mjs install --service`), that
 question can stay unanswered in the background: the panel then says so, and the switch is in **System Settings ›
-Privacy & Security › Automation**.
+Privacy & Security › Automation**, under the dashboard's name.
 
 **Its agents.** When the session starts agents (subagents, also in the background), they gather as a small stack
 in the lower left corner of the conversation: folded, a small chip without text (🤖, the spinner with how many
