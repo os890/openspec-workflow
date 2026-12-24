@@ -16,7 +16,7 @@ flowchart TD
 
     subgraph BUILD["Build"]
         IM["Implement with tests<br/>tick each task once verified"]
-        QG1{"Quality gate<br/>full build"}
+        QG1{"Affected tests<br/>only what the change can break"}
     end
 
     subgraph ACCEPT["Accept"]
@@ -32,7 +32,7 @@ flowchart TD
 
     subgraph DOCUMENT["Document"]
         DO{{"Docs and diagrams<br/>fresh agents, only if affected"}}
-        QG2{"Quality gate<br/>full build"}
+        QG2{"Affected tests<br/>full quality gate once, before main"}
     end
 
     subgraph CLOSE["Close"]

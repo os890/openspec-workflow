@@ -17,7 +17,7 @@ flowchart LR
     subgraph BUILD["Build"]
         direction TB
         IM["Implement with tests<br/>tick tasks once verified"]
-        QG1{"Quality gate"}
+        QG1{"Affected tests"}
         IM --> QG1
         QG1 -- red --> IM
     end
@@ -40,7 +40,7 @@ flowchart LR
     subgraph DOCUMENT["Document"]
         direction TB
         DO{{"Docs + diagrams<br/>fresh agents, if affected"}}
-        QG2{"Quality gate"}
+        QG2{"Affected tests<br/>full gate before main"}
         DO --> QG2
     end
 

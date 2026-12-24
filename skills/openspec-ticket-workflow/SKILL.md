@@ -1,6 +1,6 @@
 ---
 name: openspec-ticket-workflow
-description: Runs one OpenSpec change as a ticket through a spec-driven workflow with fresh agents - elaborate just in time, implement with tests, quality gate, acceptance check, diff review, independent validation of findings, Pareto fixes, docs, quality gate, archive and one commit. Use when starting, continuing or finishing a ticket (an OpenSpec change), when picking the next ticket from a roadmap/backlog, or when setting this workflow up in a project that uses OpenSpec.
+description: Runs one OpenSpec change as a ticket through a spec-driven workflow with fresh agents - elaborate just in time, implement with tests, affected tests, acceptance check, diff review, independent validation of findings, Pareto fixes, docs, quality gate before main, archive and one commit. Use when starting, continuing or finishing a ticket (an OpenSpec change), when picking the next ticket from a roadmap/backlog, or when setting this workflow up in a project that uses OpenSpec.
 ---
 
 # OpenSpec ticket workflow
@@ -14,6 +14,7 @@ Terms used here:
 | Term | Meaning |
 |---|---|
 | Quality gate | The project's single full build command (tests, coverage, linters, architecture rules, E2E). Find it in the project's agent instructions (CLAUDE.md, AGENTS.md) or `openspec/config.yaml`. |
+| Affected tests | The tests that the changes since the last green run can break, found by an impact check: see **Which tests to run when**. |
 | Roadmap | `openspec/roadmap.md`: ordered table of planned changes with their prerequisites. |
 | Backlog | `openspec/backlog/<change>.md`: short draft proposals for changes that have not started. |
 | Parking lot | An OpenSpec change (e.g. `parking-lot`) whose `tasks.md` collects deferred minors, known issues, trade-offs and revisit topics. It is never archived. |
@@ -45,13 +46,14 @@ Work through the steps in order. Do not skip a step; if a step does not apply (n
 1. **Elaborate just in time.** If the change is still a backlog draft, create it (`openspec new change <name>`)
    and move the draft in as `proposal.md`. Write `design.md`, the spec deltas and `tasks.md`
    (`/openspec-continue-change` or `/openspec-ff-change`). Every task ends with `verify: <test, command or
-   observable behaviour>`; spec scenarios are the ticket's acceptance criteria; the last task is "quality gate is
-   green". Run `openspec validate <name>` and fix what it reports. Design it to fit the existing structure: the
+   observable behaviour>`, as narrow as the task (one test file or filter, not the suite); spec scenarios are the
+   ticket's acceptance criteria; the last task is "the affected tests are green", naming them. Run `openspec validate <name>` and fix what it reports. Design it to fit the existing structure: the
    quickest way to the ticket's goal is not the right one when it leaves the code harder to change.
 2. **Implement with tests** (`/openspec-apply-change`). Tick a task in `tasks.md` only when its `verify:`
-   criterion is met, not when the code is written.
-3. **Quality gate.** Run it. Red: fix and repeat. Never lower a threshold, skip a check or weaken a test to get
-   green.
+   criterion is met, not when the code is written. Before running tests for a task, do the impact check and run only
+   the affected tests.
+3. **Affected tests of the ticket.** Impact check over the whole ticket; run what is not green yet for the current
+   code. Red: fix and repeat what failed. Never lower a threshold, skip a check or weaken a test to get green.
 4. **Acceptance check.** Start a fresh agent with the "Acceptance check" prompt from
    [references/agent-prompts.md](references/agent-prompts.md) (`/openspec-verify-change`, read-only). For every
    reported gap decide by Pareto:
@@ -84,13 +86,45 @@ Work through the steps in order. Do not skip a step; if a step does not apply (n
 8. **Docs.** Decide whether user docs, architecture docs or decision records are affected. If so, start a fresh
    docs agent, then a separate fresh diagram agent for diagrams, each with its prompt. Diagrams are validated by
    rendering them.
-9. **Quality gate** again. Red: back to step 7.
+9. **Tests before the commit.** Affected tests of what steps 4 to 8 changed. When this commit goes to main (no
+   milestone branch), run the full quality gate instead: this is its one run for the ticket. Red: back to step 7.
 10. **Archive and commit.** `openspec archive <name>` (`/openspec-archive-change`), then make exactly one commit
     for the whole ticket, archive included, so the next change builds on archived specs. Follow the branch strategy
     in `openspec/config.yaml` or the agent instructions: by default on the main branch; with a branch per ticket,
     the ticket starts on a new branch named after the change and is merged once it is done; with a branch per
     milestone, its tickets are committed to the milestone's branch, merged once the milestone is done; with a branch
     per milestone reviewed on staging, see **Milestone review on staging**.
+
+## Which tests to run when
+
+The full gate runs **once, after the reviews and before the work reaches main**. Until then only affected tests run, so
+nobody waits for a suite that is much broader than the change.
+
+| When | Run |
+|---|---|
+| A task is done | The affected tests of the task, before the next task starts |
+| The ticket's steps 3 and 9 | The affected tests of the ticket, only those not green yet for the current code |
+| Work goes to main | The full quality gate, once: per ticket when tickets are committed on main, at the end of the milestone with a milestone branch, never by you with local CI (the dashboard runs it on `local-ci`) |
+
+**The impact check**, before every test run:
+
+1. Look at what changed since the last green run (`git diff`, plus new files).
+2. Find what that can break: the changed code's own tests, its callers and users (search for the names), the spec
+   scenarios it implements, and contracts across a boundary (API, schema, file format, shared UI component).
+3. Pick the narrowest commands that cover this (test filter, single file, single module, single E2E spec) and say in one
+   line what you run and why. Nothing can break (docs, comments, roadmap): run nothing.
+
+- Run them once, when the task is done, not after every edit. After a red run, repeat only what failed until it is
+  green, then the affected tests once.
+- A change with a wide reach (shared core, build setup, dependency update, test infrastructure) may need a whole module's
+  suite. Say why; it is still not the full gate.
+- Unsure whether something is affected: include that test, not the whole suite.
+- Do not run a suite again to be sure, and do not run the full gate between tasks or tickets.
+- If the project has only one command for everything, look for the filters of the tools it calls (e.g. `cargo test <name>`,
+  `vitest run <file>`, `mvn -pl <module> -Dtest=<Class> test`).
+- This holds for every project, also one set up earlier: where its `openspec/config.yaml` or agent instructions say that
+  the gate is green in steps 3 and 9 or as the last task, read "the affected tests are green" (the older wording of this
+  workflow), and offer the user to update it. Only a rule that explicitly wants the full gate for every ticket stays.
 
 ## Milestones
 
@@ -113,7 +147,7 @@ A milestone groups roadmap rows into one deliverable. The OpenSpec dashboard rea
 - **Status:** keep it current. It is `in progress` when the first ticket starts, `in review` when the milestone is
   merged into staging for its review (review strategy only), and `complete` when it is done (with local CI: when it
   is in main).
-- **The end of a milestone:** its last row is archived and the quality gate is green (with local CI: the targeted
+- **The end of a milestone:** its last row is archived and the full quality gate is green, run once now (with local CI: the targeted
   checks of its tickets; the full gate runs on local-ci, see **Local CI**). Triage the parking lot then:
   FIX-NOW items are done inside the milestone, the rest stay or become roadmap candidates. A closing row
   (`close-milestone-<id>`) is optional.
@@ -130,8 +164,8 @@ before it reaches main.
 1. **Start.** Every milestone starts only when the user starts it, for example with ▶ in the dashboard. Create the
    branch `milestone/<id in lower case>` (for example `milestone/m3c`) from `staging`. If `staging` does not exist
    yet, create it from main first. Each ticket is one commit on the milestone branch.
-2. **Hand it over for review.** When the last row is archived and the quality gate is green (with local CI: the
-   targeted checks):
+2. **Hand it over for review.** When the last row is archived and the full quality gate, run once now, is green (with
+   local CI: the targeted checks):
    - triage the parking lot;
    - set the milestone's status to `in review` and commit;
    - merge the branch into staging with exactly this message:
@@ -185,9 +219,9 @@ goal is that the two lines never touch the same code, so they merge without conf
    - in `openspec/roadmap.md`, change only the entry and the rows of your own milestone;
    - add parking-lot items at the end of its list;
    - never edit a change of another milestone.
-3. **Hand it over.** When the last row is archived and the quality gate is green (with local CI: the targeted checks;
-   read `local-ci` for `main` in this step):
-   - merge main into `milestone/<id>`, resolve the conflicts in the worktree, and run the quality gate again;
+3. **Hand it over.** When the last row is archived (with local CI: read `local-ci` for `main` in this step):
+   - merge main into `milestone/<id>`, resolve the conflicts in the worktree, then run the full quality gate once (with
+     local CI: the targeted checks of what the merge touches);
    - create the line's staging branch: `git switch -c staging-<id> main`, or `git switch staging-<id>` when it
      exists;
    - merge with exactly this message: `git merge --no-ff milestone/<id> -m 'Milestone <id> "<title>" → staging-<id>'`.
@@ -242,6 +276,7 @@ localCi:
 - Behaviour changes go through the spec; never silently implement something different from a scenario.
 - The parking lot is never archived. At every milestone, triage it and promote items to real changes early.
 - Never lower a quality-gate threshold.
+- Between tasks and tickets, run only the tests the changes can affect; the full gate runs once, before main.
 
 ## Messages from the OpenSpec dashboard
 

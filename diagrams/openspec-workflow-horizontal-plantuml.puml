@@ -46,7 +46,7 @@ package "Specify" {
 }
 package "Build" {
   rectangle "Implement with tests\ntick tasks once verified" as IM
-  rectangle "Quality gate" as QG1 <<gate>>
+  rectangle "Affected tests" as QG1 <<gate>>
 }
 package "Accept" {
   hexagon "Acceptance check\nfresh agent, read-only" as AC
@@ -59,7 +59,7 @@ package "Review" {
 }
 package "Document" {
   hexagon "Docs + diagrams\nfresh agents, if affected" as DO
-  rectangle "Quality gate" as QG2 <<gate>>
+  rectangle "Affected tests\nfull gate before main" as QG2 <<gate>>
 }
 package "Close" {
   rectangle "Archive the change\none ticket = one commit" as AR <<done>>
@@ -92,7 +92,7 @@ AC ..> PL : rest, by Pareto
 PL .[norank].> BL : triage every\nmilestone
 
 legend right
-  rectangle = step · orange = quality gate · hexagon = fresh agent
+  rectangle = step · orange = tests · hexagon = fresh agent
   cylinder = carries work between tickets · dotted = deferred findings
 endlegend
 @enduml

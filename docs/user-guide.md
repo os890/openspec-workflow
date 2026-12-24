@@ -179,8 +179,8 @@ Code. It first opens a dialog at the top of the chat panel. **Session** lists th
 ones first) and **＋ New session** (a Terminal window in the project's folder). The session you pick shows below in
 read mode, so you can see what it is doing. **Prompt** holds the message, by default `/goal start/continue with
 milestone <id> "<title>" until it is finished and merged as soon as all acceptance criteria are done and quality
-gates passed (into main, or into staging for the milestone review when the project reviews milestones there)`, and
-you can change it. While another milestone is in progress, ▶ starts this one in a worktree of its own after a
+gates passed (into main, or into staging for the milestone review when the project reviews milestones there)`, plus
+the rule for tests: only those the changes of a task can affect, and the full gate once, before main. You can change it. While another milestone is in progress, ▶ starts this one in a worktree of its own after a
 collision check (see [Parallel milestones](#parallel-milestones-worktrees)). **Send** types the prompt into the session's terminal; a working
 session takes it after its current turn. Your choice of session and prompt is remembered for ▶ in this project,
 with the milestone's id and title filled in for the next one. The message is typed, so the session must run in
@@ -939,7 +939,7 @@ defaults; **+ add** takes your own entries:
 
 - **Quality gates**: build and unit tests, linting, type checks, integration and end-to-end tests, coverage,
   mutation testing, architecture rules, vulnerability and license scans, performance budgets;
-- **Checked for every task**: e.g. a test proves it, the quality gate is green, no TODOs;
+- **Checked for every task**: e.g. a test proves it, only the tests its changes can affect run (the full gate runs once, before main), no TODOs;
 - **Reviewed for every change**: e.g. matches the specs, security, error handling, test quality, accessibility,
   API compatibility, migrations;
 - **Workflow steps**: one commit per ticket, acceptance check, diff review with validated findings, a long-term

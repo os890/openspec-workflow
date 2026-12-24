@@ -65,7 +65,7 @@ flowchart TD
 
     subgraph BUILD["Build"]
         IM["Implement with tests<br/>tick each task once verified"]
-        QG1{"Quality gate<br/>full build"}
+        QG1{"Affected tests<br/>only what the change can break"}
     end
 
     subgraph ACCEPT["Accept"]
@@ -81,7 +81,7 @@ flowchart TD
 
     subgraph DOCUMENT["Document"]
         DO{{"Docs and diagrams<br/>fresh agents, only if affected"}}
-        QG2{"Quality gate<br/>full build"}
+        QG2{"Affected tests<br/>full quality gate once, before main"}
     end
 
     subgraph CLOSE["Close"]
@@ -147,6 +147,8 @@ Horizontal versions for slides and wide pages:
   Review findings are confirmed by another agent before anyone acts on them.
 - **Pareto.** Fix what is high value and low effort now. A behaviour change becomes a spec update plus a
   follow-up on the roadmap; minors go to a parking lot that is triaged at every milestone.
+- **Only affected tests while working.** Each task runs the tests its changes can break; the full gate runs once,
+  after the reviews and before main.
 - **The gate never gets weaker.** No threshold is lowered to make a ticket pass.
 
 ## Steps and their OpenSpec support
@@ -155,13 +157,13 @@ Horizontal versions for slides and wide pages:
 |---|---|---|---|
 | 1 | Specify | Create the change from its backlog draft; write design, spec deltas, tasks with `verify:` | `openspec new change`, `/openspec-continue-change`, `/openspec-ff-change`, `openspec validate` |
 | 2 | Build | Implement with tests, tick each task once verified | `/openspec-apply-change` |
-| 3 | Build | Quality gate | your build |
+| 3 | Build | The tests the ticket can affect | your build |
 | 4 | Accept | Fresh agent checks every scenario and task criterion against evidence; deviations are recorded | `/openspec-verify-change`, `/openspec-update-change` |
 | 5 | Review | Fresh agent reviews the staged diff only; optionally another fresh agent checks whether the quick way hurts the structure and maintainability in the long run | any agent |
 | 6 | Review | Another fresh agent confirms or rejects each finding, classifies pareto / minor | any agent |
 | 7 | Review | Fix pareto findings; route the rest to spec + roadmap, backlog draft or parking lot; a tactical shortcut goes to the parking lot as a trade-off, a harmful one is restructured or decided by the user | `/openspec-update-change` |
 | 8 | Document | Fresh docs agent and diagram agent, only if docs are affected | any agent |
-| 9 | Document | Quality gate | your build |
+| 9 | Document | Affected tests again; the full quality gate once, before the work reaches main | your build |
 | 10 | Close | Archive the change and commit the ticket | `openspec archive`, `/openspec-archive-change` |
 
 The slash commands are the agent skills that `openspec init` installs; names can differ between OpenSpec versions
