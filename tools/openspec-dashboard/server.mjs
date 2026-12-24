@@ -1014,6 +1014,7 @@ function createProject(root, id, historyFile, onChange) {
       filesLast15m: s.workspace.changedLast15m,
       agent: project.agent?.brief() ?? null,
       gates: s.line?.milestone ? [] : ci.gatesRunning(s.ci), // one per repository: on the main folder's card, not on its worktrees'
+      reviews: s.line?.milestone ? [] : review.reviewsPending(s.review), // the same
     };
   }
 
@@ -2512,7 +2513,7 @@ function createAgent(project) {
     const now = Date.now();
     // Claude Code's own idle/busy is more exact than the hook's last event (no hook runs while a session waits)
     const live = new Map(runningSessions().map((x) => [x.sessionId, x]));
-    const hooked = inbox.sessions.filter((x) => now - x.t < 12 * 3600e3).map((x) => { const l = live.get(x.sessionId); return l && !x.ended ? { ...x, waiting: x.listening ? false : l.waiting, asking: l.asking, pid: l.pid, typeable: l.typeable, startedAt: l.startedAt, ctx: l.ctx, since: l.since, active: l.active, agentAt: l.agentAt } : x; });
+    const hooked = inbox.sessions.filter((x) => now - x.t < 12 * 3600e3).map((x) => { const l = live.get(x.sessionId); return l && !x.ended ? { ...x, waiting: x.listening ? false : l.waiting, asking: l.asking, shell: l.shell, pid: l.pid, typeable: l.typeable, startedAt: l.startedAt, ctx: l.ctx, since: l.since, active: l.active, agentAt: l.agentAt } : x; });
     const ids = new Set(hooked.map((x) => x.sessionId));
     return [...hooked, ...foundSessions().filter((x) => !ids.has(x.sessionId))].sort((a, b) => b.t - a.t).slice(0, 16).map((x) => ({ ...x, agentsWorking: agentsWorking(x) }));
   }
@@ -3766,7 +3767,11 @@ function parseUsage(text) {
   let period = null;
   for (const l of lines) {
     let m;
-    if ((m = l.match(/^(Current [^:]+):\s*(\d+(?:\.\d+)?)% used(?:\s*·\s*resets (.*))?$/))) { out.limits.push({ label: m[1].replace(/^Current /, ''), pct: Number(m[2]), resets: m[3] ?? null }); period = null; continue; }
+    if ((m = l.match(/^Current ([^:]+):\s*(\d+(?:\.\d+)?)% used(.*)$/))) { // then parts, newer versions with more of them: "· day 3 of 7 · resets Dec 29 at 6am"
+      const parts = m[3].split('·').map((x) => x.trim()).filter(Boolean), resets = parts.find((x) => x.startsWith('resets '));
+      out.limits.push({ label: m[1], pct: Number(m[2]), resets: resets?.slice(7) ?? null, elapsed: parts.filter((x) => x !== resets).join(' · ') || null });
+      period = null; continue;
+    }
     if ((m = l.match(/^Last (\S+) · ([\d,]+) requests · ([\d,]+) sessions/))) { period = { label: m[1], requests: Number(m[2].replace(/,/g, '')), sessions: Number(m[3].replace(/,/g, '')), hints: [], tops: [] }; out.periods.push(period); continue; }
     if (period && (m = l.match(/^\s+(\d+)%\s+(.*)$/))) { const [what, ...how] = m[2].split(' · '); period.hints.push({ pct: Number(m[1]), what, how: how.join(' · ') }); continue; }
     if (period && (m = l.match(/^\s+Top ([^:]+):\s*(.*)$/))) { period.tops.push({ label: m[1], items: m[2].split(/,\s*/).map((x) => { const k = x.match(/^(.*?)\s+(\d+)%$/); return k ? { name: k[1], pct: Number(k[2]) } : { name: x, pct: null }; }) }); continue; }

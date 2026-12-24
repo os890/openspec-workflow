@@ -121,6 +121,10 @@ export async function status(root, { target = null } = {}) {
   return { main, branches: out };
 }
 
+// what waits for a decision, for the project's card on the overview (from status()); not what was sent back
+export const reviewsPending = (status) => (status?.branches ?? []).filter((b) => b.state === 'in-review')
+  .map((b) => ({ branch: b.name, milestones: b.milestones ?? [], ahead: b.ahead, conflicts: b.conflicts?.length ?? 0 }));
+
 // ---------------------------------------------------------------- the review: files, commits, comments
 function parseNumstat(numstat, status) {
   const st = status.split('\n').filter(Boolean).map((l) => l.split('\t'));

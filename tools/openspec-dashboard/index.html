@@ -1630,6 +1630,7 @@ body.board-max { overflow: hidden; }
 .ov-sess { --c: var(--st-progress); color: var(--c); font-weight: 600; }
 .ov-sess.blocked { --c: var(--st-blocked); } .ov-sess.finished { --c: var(--st-complete); }
 .ov-sess.gate { --c: var(--st-specified); } /* a full gate runs */
+.ov-sess.review { --c: color-mix(in oklab, #a855f7 75%, var(--ink)); } /* a review waits: violet, no status has it */
 .ov-sess .dot { background: var(--c); } .ov-sess:is(.working, .gate) .dot { animation: pulse 2.4s infinite; }
 .ov-empty { color: var(--muted); }
 @media (max-width: 720px) { .ov-grid { grid-template-columns: 1fr; } }
@@ -4442,7 +4443,7 @@ function renderUsage() {
   const d = us.data, lvl = (p) => (p >= 85 ? 'hi' : p >= 60 ? 'mid' : '');
   const limit = (l) => `<div class="us-limit"><div class="us-row"><b>${esc(l.label[0].toUpperCase() + l.label.slice(1))}</b><span class="us-pct ${lvl(l.pct)}">${l.pct}% used</span></div>
       <div class="us-bar ${lvl(l.pct)}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${l.pct}" aria-label="${esc(l.label)}: ${l.pct}% used"><i style="width:${Math.max(1, Math.min(100, l.pct))}%"></i></div>
-      ${l.resets ? `<div class="us-sub">resets ${esc(l.resets)}</div>` : ''}</div>`;
+      ${l.elapsed || l.resets ? `<div class="us-sub">${[l.elapsed, l.resets && `resets ${l.resets}`].filter(Boolean).map(esc).join(' · ')}</div>` : ''}</div>`;
   const period = (p) => `<div class="us-period"><div class="us-row"><b>Last ${esc(p.label)}</b><span class="muted">${p.requests.toLocaleString()} requests · ${p.sessions.toLocaleString()} sessions</span></div>
       ${p.hints.map((h) => `<div class="us-hint"><div class="us-row"><span>${esc(h.what)}</span><span class="us-share">${h.pct}%</span></div><div class="us-bar thin"><i style="width:${Math.max(1, Math.min(100, h.pct))}%"></i></div>${h.how ? `<div class="us-sub">${esc(h.how)}</div>` : ''}</div>`).join('')}
       ${p.tops.map((t) => `<div class="us-tops"><span class="us-sub">Top ${esc(t.label)}</span>${t.items.map((i) => `<span class="us-chip">${esc(i.name)}${i.pct != null ? ` <b>${i.pct}%</b>` : ''}</span>`).join('')}</div>`).join('')}</div>`;
@@ -5158,9 +5159,14 @@ async function ovTermFetch() {
   ag.view.elsewhere = [...ag.view.sessions.filter((x) => !x.ended && !x.dashboardJob).map((x) => ({ ...x, elsewhere: true, projectId: ag.ovProject, projectLabel: ov?.label ?? ov?.name ?? ag.ovProject })), ...ag.view.elsewhere];
   ag.view.sessions = [];
   if (ag.open && ag.convo === 'terminal') renderAgentLive(); else updateAgentBtn();
-  await ovErrFetch();
+  ovSessDraw();
+  await ovErrFetch(); // can take a while (it looks at Terminal): the cards do not wait for it
+  ovSessDraw();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !PROJECT && ui.overview) ovTermFetch(); }); // browsers slow down or stop the timers of a hidden page
+function ovSessDraw() {
   // the cards say which sessions are blocked or finished: drawn again when that (or its "… ago") changed
-  const sig = (ui.overview?.projects ?? []).map((p) => ovSessHtml(ovSessOf(p.id)) + ovGateHtml(p.gates) + ago(ovActive(p))).join('|');
+  const sig = (ui.overview?.projects ?? []).map((p) => ovSessHtml(ovSessOf(p.id)) + ovGateHtml(p.gates) + ovReviewHtml(p.reviews) + ago(ovActive(p))).join('|');
   if (!PROJECT && ui.overview && sig !== ovSessSig) { ovSessSig = sig; renderOverview(ui.overview); }
 }
 // ---- the terminal sessions on the project cards
@@ -5185,15 +5191,17 @@ function ovSort(list, active, now = Date.now()) {
 }
 // one entry per state, the blocked ones first; one whose sub-agents still work is working, though it waits itself; a session that was never given anything to do is not "finished"
 function ovSessHtml(sessions) {
-  const by = { asking: [], error: [], waiting: [], working: [] };
-  for (const x of sessions) if (x.pid && !x.ended && !x.dashboardJob) by[x.asking ? 'asking' : x.agentsWorking ? 'working' : x.error ? 'error' : x.listening || x.waiting ? 'waiting' : 'working'].push(x);
+  const by = { asking: [], error: [], shell: [], waiting: [], working: [] };
+  for (const x of sessions) if (x.pid && !x.ended && !x.dashboardJob) by[x.asking ? 'asking' : x.agentsWorking ? 'working' : x.error ? 'error' : x.shell && x.waiting ? 'shell' : x.listening || x.waiting ? 'waiting' : 'working'].push(x);
   by.waiting = by.waiting.filter((x) => x.prompt || x.ctx); // ctx: it replied (one under /goal has no prompt of its own)
   const item = (cls, list, text, title, when = true) => (list.length ? `<span class="ov-sess ${cls}" title="${title}"><span class="dot"></span>${list.length > 1 ? `${list.length} sessions ` : 'session '}${text}${when ? ` · ${ago(Math.max(...list.map((x) => x.since ?? x.t ?? 0)))}` : ''}</span>` : '');
   return item('blocked', by.asking, 'blocked: needs your answer', 'It asks a question or for a permission and waits for you')
     + item('blocked', by.error, 'blocked: ended with an error', 'Its last reply is an error (e.g. a usage limit)')
     + item('finished', by.waiting, 'finished', 'Its turn is done; it waits for your next message')
+    + item('working', by.shell, 'still running in the background', 'Its turn is done, but a command it started still runs (e.g. tests, or the app)', false)
     + item('working', by.working, 'working', 'Claude Code is working', false);
 }
+const ovReviewHtml = (reviews) => (reviews ?? []).map((r) => `<span class="ov-sess review" title="${esc(`${r.branch} waits for your review: approve it or request changes on the project's board`)}"><span class="dot"></span>review pending: ${r.milestones.length ? esc(r.milestones.join(', ')) : `${r.ahead} commit${r.ahead === 1 ? '' : 's'}`}${r.conflicts ? ' (has conflicts)' : ''}</span>`).join('');
 const ovGateHtml = (gates) => (gates ?? []).map((r) => `<span class="ov-sess gate" title="${esc(`Local CI run #${r.id}${r.phase ? `: ${r.phase}` : ''}${r.host ? ` on ${r.host}` : ''}${r.progress != null ? ' · %: how much of the last green run’s output it has printed so far' : ''}`)}"><span class="dot"></span>full gate running${r.milestones.length ? ` for ${esc(r.milestones.join(', '))}` : ''}${gateFar(r)}</span>`).join('');
 async function openTermOverview() {
   if (sc.open) closeScout();
@@ -7921,7 +7929,7 @@ function renderOverview(o) {
   const order = ['archived', 'complete', 'in-progress', 'specified', 'proposed', 'missing'];
   const card = (p) => {
     if (p.loading) return `<a class="panel ov-card" href="${esc(hrefFor(p.id))}"><div class="ov-top"><span class="ov-name">${labelHtml(p.label ?? p.name)}</span></div><div class="ov-empty">Reading openspec/…</div></a>`;
-    const c = p.current, sess = AGENT_TOKEN ? ovSessHtml(ovSessOf(p.id)) : '', gate = ovGateHtml(p.gates);
+    const c = p.current, sess = AGENT_TOKEN ? ovSessHtml(ovSessOf(p.id)) : '', gate = ovGateHtml(p.gates) + ovReviewHtml(p.reviews);
     const fresh = prev.has(p.id) && (p.lastEvent?.t ?? 0) > prev.get(p.id);
     const n = Object.entries(p.counts).filter(([k]) => k !== 'parking' && k !== 'idea').reduce((a, [, v]) => a + v, 0) || 1;
     const cur = c ? `<div class="ov-cur">

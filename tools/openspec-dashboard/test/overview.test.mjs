@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { gatesRunning, progressOf } from '../ci.mjs';
+import { reviewsPending } from '../review.mjs';
 
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const src = html.slice(html.indexOf('function ovSessHtml('), html.indexOf('async function openTermOverview('));
@@ -26,6 +27,10 @@ test('the time is that of the state, not of the file; with sub-agents at work it
   assert.deepEqual(shown(s({ waiting: true, since: 2 })), ['finished: session finished · t2']);
   assert.deepEqual(shown(s({ waiting: true, agentsWorking: 2 })), ['working: session working']);
   assert.deepEqual(shown(s({ asking: true, agentsWorking: 2 })), ['blocked: session blocked: needs your answer · t5']);
+});
+test('a done turn is not finished while a command it started still runs', () => {
+  assert.deepEqual(shown(s({ waiting: true, shell: true })), ['working: session still running in the background']);
+  assert.deepEqual(shown(s({ asking: true, shell: true })), ['blocked: session blocked: needs your answer · t5']);
 });
 test('the last activity counts sessions and their sub-agents; active projects keep their places', () => {
   const at = new Function('ovSessOf', `${html.match(/const ovActive = .*/)[0]}; return ovActive;`)((id) => (id === 'a' ? [{ active: 9 }, {}] : []));
@@ -56,4 +61,12 @@ test('the progress: the share of the last green output, whatever the order and t
   const green = '# run 1\n✓ 1 copies (3ms)\n✓ 2 moves (4ms)\n✓ 3 deletes\nok in 12 s\n';
   assert.equal(progressOf('# run 2\n✓ 1 new test\n✓ 2 moves (9ms)\n✓ 3 copies (1ms)\n', green), 50);
   assert.deepEqual([progressOf('', green), progressOf(green, green), progressOf(green, '')], [0, 99, null]);
+});
+test('a review that waits is shown, not one that was sent back or is approved', () => {
+  const card = new Function('esc', `${html.match(/const ovReviewHtml = .*/)[0]}; return ovReviewHtml;`)(String);
+  const b = (name, state, x = {}) => ({ name, state, milestones: [], ahead: 1, conflicts: [], ...x });
+  const text = (...branches) => [...card(reviewsPending({ branches })).matchAll(/<\/span>([^<]+)<\/span>/g)].map((m) => m[1]);
+  assert.deepEqual(text(b('staging', 'in-review', { milestones: ['M6', 'M7'] }), b('staging-m5.1', 'in-review', { conflicts: ['a.rs'] }), b('x', 'changes-requested'), b('y', 'none')),
+    ['review pending: M6, M7', 'review pending: 1 commit (has conflicts)']);
+  assert.deepEqual([card(reviewsPending(null)), card(undefined)], ['', '']);
 });
