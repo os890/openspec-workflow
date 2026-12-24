@@ -1622,9 +1622,11 @@ body.board-max { overflow: hidden; }
 .ov-head { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; }
 .ov-head .label { font-size: 22px; color: var(--ink); font-weight: 800; letter-spacing: -.02em; }
 .ov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 20px; }
-.ov-card { display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; color: inherit; text-decoration: none; min-width: 0; transition: box-shadow .15s, transform .15s; }
+.ov-card { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; color: inherit; text-decoration: none; min-width: 0; transition: box-shadow .15s, transform .15s; }
 .ov-card:hover { box-shadow: var(--shadow-hover); transform: translateY(-2px); }
 .ov-card.fresh { animation: moved 3s ease-out; }
+/* the line at the bottom of a card that needs the user; a layer of its own, since the styles set the card's background */
+.ov-need { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(var(--st-blocked), var(--st-blocked)) bottom / 100% 5px no-repeat; }
 .ov-acts { display: flex; gap: 14px; justify-content: flex-end; font-size: 12.5px; opacity: 0; transition: opacity .15s; margin-top: -6px; }
 .ov-card:hover .ov-acts, .ov-card:focus-within .ov-acts, .ov-acts.show { opacity: 1; }
 @media (hover: none) { .ov-acts { opacity: 1; } }
@@ -5225,7 +5227,7 @@ async function ovTermFetch() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !PROJECT && ui.overview) ovTermFetch(); }); // browsers slow down or stop the timers of a hidden page
 function ovSessDraw() {
   // the cards say which sessions are blocked or finished: drawn again when that (or its "… ago") changed
-  const sig = (ui.overview?.projects ?? []).map((p) => ovSessHtml(ovSessOf(p.id)) + ovGateHtml(p.gates) + ovReviewHtml(p.reviews) + ago(ovActive(p))).join('|');
+  const sig = (ui.overview?.projects ?? []).map((p) => ovSessHtml(ovSessOf(p.id)) + ovGateHtml(p.gates) + ovReviewHtml(p.reviews) + ovNeeds(ovSessOf(p.id), p.reviews) + ago(ovActive(p))).join('|');
   if (!PROJECT && ui.overview && sig !== ovSessSig) { ovSessSig = sig; renderOverview(ui.overview); }
 }
 // ---- the terminal sessions on the project cards
@@ -5251,7 +5253,7 @@ function ovSort(list, active, now = Date.now()) {
 // one entry per state, the blocked ones first; one whose sub-agents still work is working, though it waits itself; a session that was never given anything to do is not "finished"
 function ovSessHtml(sessions) {
   const by = { asking: [], error: [], shell: [], waiting: [], working: [] };
-  for (const x of sessions) if (x.pid && !x.ended && !x.dashboardJob) by[x.asking ? 'asking' : x.agentsWorking ? 'working' : x.error ? 'error' : x.shell && x.waiting ? 'shell' : x.listening || x.waiting ? 'waiting' : 'working'].push(x);
+  for (const x of sessions) by[ovSessState(x)]?.push(x);
   by.waiting = by.waiting.filter((x) => x.prompt || x.ctx); // ctx: it replied (one under /goal has no prompt of its own)
   const item = (cls, list, text, title, when = true) => (list.length ? `<span class="ov-sess ${cls}" title="${title}"><span class="dot"></span>${list.length > 1 ? `${list.length} sessions ` : 'session '}${text}${when ? ` · ${ago(Math.max(...list.map((x) => x.since ?? x.t ?? 0)))}` : ''}</span>` : '');
   return item('blocked', by.asking, 'blocked: needs your answer', 'It asks a question or for a permission and waits for you')
@@ -5260,6 +5262,17 @@ function ovSessHtml(sessions) {
     + item('working', by.shell, 'still running in the background', 'Its turn is done, but a command it started still runs (e.g. tests, or the app)', false)
     + item('working', by.working, 'working', 'Claude Code is working', false);
 }
+function ovSessState(x) {
+  if (!x.pid || x.ended || x.dashboardJob) return null;
+  return x.asking ? 'asking' : x.agentsWorking ? 'working' : x.error ? 'error' : x.shell && x.waiting ? 'shell' : x.listening || x.waiting ? 'waiting' : 'working';
+}
+// what a project needs from the user, one key each: a blocked session, a pending review (a finished session is not a need)
+const ovNeeds = (sessions, reviews) => [
+  ...sessions.filter((x) => ['asking', 'error'].includes(ovSessState(x))).map((x) => `${ovSessState(x)}:${x.sessionId}:${x.since ?? x.t ?? 0}`),
+  ...(reviews ?? []).map((r) => `review:${r.branch}:${r.ahead}`)];
+// the line on a card: gone once the card was clicked, until something new is needed or the user is back on the overview
+const ovSeen = new Map(); // project id -> its needs when its card was clicked
+const ovMarked = (id, needs) => needs.some((k) => !ovSeen.get(id)?.includes(k));
 const ovReviewHtml = (reviews) => (reviews ?? []).map((r) => `<span class="ov-sess review" title="${esc(`${r.branch} waits for your review: approve it or request changes on the project's board`)}"><span class="dot"></span>review pending: ${r.milestones.length ? esc(r.milestones.join(', ')) : `${r.ahead} commit${r.ahead === 1 ? '' : 's'}`}${r.conflicts ? ' (has conflicts)' : ''}</span>`).join('');
 const ovGateHtml = (gates) => (gates ?? []).map((r) => `<span class="ov-sess gate" title="${esc(`Local CI run #${r.id}${r.phase ? `: ${r.phase}` : ''}${r.host ? ` on ${r.host}` : ''}${r.progress != null ? ' · %: how much of the last green run’s output it has printed so far' : ''}`)}"><span class="dot"></span>full gate running${r.milestones.length ? ` for ${esc(r.milestones.join(', '))}` : ''}${gateFar(r)}</span>`).join('');
 async function openTermOverview() {
@@ -5270,6 +5283,17 @@ async function openTermOverview() {
   $('agent').hidden = false; document.body.classList.add('ag-open');
   buildAgent();
 }
+function ovCardOpened(e) {
+  const card = e.button < 2 ? e.target.closest?.('[data-ov-id]') : null; // not the right button
+  if (!card || e.target.closest('[data-proj-act]')) return;
+  const p = ui.overview?.projects?.find((x) => x.id === card.dataset.ovId);
+  if (p) { ovSeen.set(p.id, ovNeeds(ovSessOf(p.id), p.reviews)); card.querySelector('.ov-need')?.remove(); }
+}
+document.addEventListener('click', ovCardOpened); document.addEventListener('auxclick', ovCardOpened); // auxclick: the middle button, a new tab
+function ovBack() { if (!PROJECT && ovSeen.size) { ovSeen.clear(); if (ui.overview) renderOverview(ui.overview); } }
+addEventListener('focus', ovBack); // from another tab or window
+addEventListener('pageshow', (e) => { if (e.persisted) ovBack(); }); // the browser's back button
+document.addEventListener('visibilitychange', () => { if (!document.hidden) ovBack(); });
 setInterval(() => { if (!PROJECT && AGENT_TOKEN && ui.overview) ovTermFetch(); }, 4000);
 // ---- the background list: write sessions sent to the background (⤓ Background), kept in this browser, with their
 // state polled across projects: working, done (✓), asking (needs you), ended or error (an issue)
@@ -8109,6 +8133,7 @@ function renderOverview(o) {
   const card = (p) => {
     if (p.loading) return `<a class="panel ov-card" href="${esc(hrefFor(p.id))}"><div class="ov-top"><span class="ov-name">${labelHtml(p.label ?? p.name)}</span></div><div class="ov-empty">Reading openspec/…</div></a>`;
     const c = p.current, sess = AGENT_TOKEN ? ovSessHtml(ovSessOf(p.id)) : '', gate = ovGateHtml(p.gates) + ovReviewHtml(p.reviews);
+    const need = ovMarked(p.id, ovNeeds(ovSessOf(p.id), p.reviews));
     const fresh = prev.has(p.id) && (p.lastEvent?.t ?? 0) > prev.get(p.id);
     const n = Object.entries(p.counts).filter(([k]) => k !== 'parking' && k !== 'idea').reduce((a, [, v]) => a + v, 0) || 1;
     const cur = c ? `<div class="ov-cur">
@@ -8117,7 +8142,7 @@ function renderOverview(o) {
         ${c.tasks && c.tasks.total ? `<div class="prog"><div class="bar"><span style="width:${pct(c.tasks.done, c.tasks.total)}%;background:var(--st-complete)"></span></div><span class="num">${c.tasks.done}/${c.tasks.total}</span></div>` : ''}
         ${c.task ? `<div class="ov-now"><span class="tid">${esc(c.task.id)}</span>${inline(c.task.text)}</div>` : c.blockedBy?.length ? `<div class="ov-now">waits for ${c.blockedBy.map((x) => '#' + x).join(', ')}</div>` : ''}
       </div>` : '<div class="ov-empty">No change to work on.</div>';
-    return `<a class="panel ov-card ${fresh ? 'fresh' : ''}" href="${esc(hrefFor(p.id))}" title="Open ${esc(p.name)}">
+    return `<a class="panel ov-card ${fresh ? 'fresh' : ''}" href="${esc(hrefFor(p.id))}" data-ov-id="${esc(p.id)}" title="Open ${esc(p.name)}">
       <div class="ov-top"><span class="ov-name">${labelHtml(p.label ?? p.name)}</span>${c ? `<span class="pill" style="--st:${stVar(c.status)}">${STATUS[c.status]?.label ?? c.status}</span>` : ''}</div>
       <div class="ov-path">${esc(p.displayPath ?? p.name)}</div>
       ${cur}
@@ -8126,6 +8151,7 @@ function renderOverview(o) {
       ${sess || gate ? `<div class="ov-row">${sess}${gate}</div>` : ''}
       <div class="ov-row"><span>last activity ${ago(ovActive(p))}</span>${p.filesLast15m ? `<span class="num">${p.filesLast15m} files written in 15 min</span>` : ''}${p.invalid ? `<span class="warn">✕ ${p.invalid} failing validation</span>` : ''}${p.agent?.session ? `<span><span class="dot on"></span>session on ${esc(title(p.agent.session))}</span>` : p.agent?.external && !sess ? '<span><span class="dot on"></span>Claude Code active</span>' : ''}${p.agent?.queued ? `<span>${p.agent.queued} message${p.agent.queued > 1 ? 's' : ''} queued</span>` : ''}${p.cli?.error ? '<span class="warn">CLI error</span>' : ''}</div>
       ${AGENT_TOKEN ? `<div class="ov-acts"><button class="link" type="button" data-proj-act="archive" data-id="${esc(p.id)}" data-name="${esc(p.label ?? p.name)}" title="Stop following it for now; it stays below, folded, with its last status">Archive</button><button class="link" type="button" data-proj-act="unfollow" data-id="${esc(p.id)}" data-name="${esc(p.label ?? p.name)}" title="Stop following it; its files stay as they are">Unfollow</button></div>` : ''}
+      ${need ? '<span class="ov-need"></span>' : ''}
     </a>`;
   };
   morphHtml($('overview'), `

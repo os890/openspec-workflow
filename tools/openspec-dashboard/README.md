@@ -39,7 +39,8 @@ node server.mjs --scan=~/code                       # every project below ~/code
 
 With more than one project, the start page is an overview: one card per project with its terminal sessions (blocked, finished, working; with `--agent`), a full gate that runs, a pending review, the change being worked on,
 its current task and progress, the status mix, the current milestone, validation problems and the last activity,
-most recently active first and updated live. A card (or the project picker in the header) opens that project's
+most recently active first and updated live. A line at the bottom of a card marks a project that needs you (a blocked
+session, a pending review); opening the card clears it until you are back on the overview. A card (or the project picker in the header) opens that project's
 dashboard; `?project=<id>` in the address links to it directly. Each project keeps its own history, and OpenSpec
 CLI calls for all projects run one at a time. Projects with the same folder name (followed, archived or unfollowed)
 are labelled with the shortest end of their path that tells them apart (`examples/todo-app`, `acme/todo-app`) on the

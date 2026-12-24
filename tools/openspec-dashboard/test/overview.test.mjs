@@ -48,6 +48,19 @@ test('a card shows only the sessions of its own project', () => {
   const of = new Function('ag', 'ovErrs', `${line}; return ovSessOf;`)({ view: { elsewhere } }, new Map([['b', { t: 5, error: true }]]));
   assert.deepEqual(['app', 'app--m5-1', 'blog'].map((id) => of(id).map((x) => [x.sessionId, x.error])), [[['a', false]], [['b', true]], []]);
 });
+test('the line on a card: blocked sessions and pending reviews, not finished or working ones', () => {
+  const needs = new Function(`${src}; return { ovNeeds, ovMarked, ovSeen };`)();
+  const of = (list, reviews) => needs.ovNeeds(list.map((x, i) => s({ sessionId: `s${i}`, ...x })), reviews);
+  assert.deepEqual(of([{ asking: true }, { waiting: true, error: true, since: 2 }], [{ branch: 'staging', ahead: 3 }]), ['asking:s0:5', 'error:s1:2', 'review:staging:3']);
+  assert.deepEqual(of([{ waiting: true }, {}, { waiting: true, shell: true }, { asking: true, ended: true }, { error: true, waiting: true, agentsWorking: 1 }]), []);
+  // clicked: gone for what was needed then, back for something new or once it is forgotten (back on the overview)
+  const asks = of([{ asking: true }]);
+  assert.equal(needs.ovMarked('app', asks), true);
+  needs.ovSeen.set('app', asks);
+  assert.deepEqual([needs.ovMarked('app', asks), needs.ovMarked('app', of([{ asking: true, t: 9 }])), needs.ovMarked('blog', asks), needs.ovMarked('app', [])], [false, true, true, false]);
+  needs.ovSeen.clear();
+  assert.equal(needs.ovMarked('app', asks), true);
+});
 test('a running full gate is shown with its progress, not a queued or finished one', () => {
   const lines = ['gateFar', 'ovGateHtml'].map((n) => html.match(new RegExp(`const ${n} = .*`))[0]).join('\n');
   const gate = new Function('dur', 'esc', 'Date', `${lines}; return ovGateHtml;`)((ms) => `${ms} ms`, String, { now: () => 10 });
