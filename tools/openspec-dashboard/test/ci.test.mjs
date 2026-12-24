@@ -1,7 +1,7 @@
 // node --test test/  (local CI: throwaway repositories with a made-up gate; nothing leaves the temp folder)
-import { test, after } from 'node:test';
+import { test, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,11 +24,14 @@ function repo(extra = '') {
   git(base, 'init', '-q', dir);
   git(dir, 'config', 'user.name', 't'); git(dir, 'config', 'user.email', 't@example.invalid');
   fs.writeFileSync(path.join(dir, 'gate.sh'), [
+    'echo start >> ../../starts',
     'r=$(cat result)',
     'case "$r" in',
     '  ok) echo "all green"; exit 0 ;;',
     '  fail\\ *) echo "test ${r#fail } ... FAILED"; echo "test result: FAILED. 1 failed"; exit 1 ;;',
     '  slow-fail\\ *) sleep 1; echo "test ${r#slow-fail } ... FAILED"; sleep 20; exit 1 ;;',
+    '  quiet*) echo "$r"; exit 1 ;;',
+    '  slow-ok) sleep 5; echo "all green"; echo done >> ../../done; exit 0 ;;',
     'esac',
   ].join('\n'));
   fs.writeFileSync(path.join(dir, 'openspec', 'config.yaml'), `schema: spec-driven\nlocalCi:\n  precheck: test -f gate.sh\n  gate: sh gate.sh   # the full gate\n${extra}`);
@@ -91,7 +94,7 @@ test('a green run moves exactly its revision into main; the next revision gets i
     assert.equal(git(dir, 'rev-parse', 'main'), b);
     assert.ok(fs.existsSync(ci.worktreeDir(dir, 'local')), 'the run had a worktree of its own');
     assert.equal(git(dir, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main', 'the checkout stayed where it was');
-  } finally { c.close(); }
+  } finally { await c.close(); }
 });
 
 test('red: what comes after waits; the fix milestone brings everything into one run, and into main', async () => {
@@ -118,7 +121,7 @@ test('red: what comes after waits; the fix milestone brings everything into one 
     assert.equal(runOf(s, 3).kind, 'fix');
     assert.equal(runOf(s, 2).state, 'superseded', 'the held revision runs in the fix run');
     assert.equal(git(dir, 'rev-parse', 'main'), fix);
-  } finally { c.close(); }
+  } finally { await c.close(); }
 });
 
 test('the same failure again is linked to the open follow-up, not a second one', async () => {
@@ -135,7 +138,7 @@ test('the same failure again is linked to the open follow-up, not a second one',
     await c.action({ action: 'run-anyway', id: 2 });
     const s = await until(c, (x) => runOf(x, 2)?.state === 'red');
     assert.equal(runOf(s, 2).duplicateOf, 1);
-  } finally { c.close(); }
+  } finally { await c.close(); }
 });
 
 test('in parallel, a run that shows the failure of a red revision it contains is stopped early and waits', async () => {
@@ -161,7 +164,7 @@ test('in parallel, a run that shows the failure of a red revision it contains is
     assert.ok(Date.now() - t0 < 10000, 'stopped long before its 20 s');
     assert.equal(runOf(s, 2).heldBy, 1);
     assert.match(runOf(s, 2).stopReason, /known failure of run #1/);
-  } finally { c.close(); }
+  } finally { await c.close(); }
 });
 
 test('remote on without a build Mac: the run falls back to this computer and the board warns', async () => {
@@ -176,7 +179,7 @@ test('remote on without a build Mac: the run falls back to this computer and the
     assert.equal(runOf(s, 1).runner, 'local');
     assert.equal(runOf(s, 1).fallback, 'no build Mac is reachable');
     assert.equal(s.remoteWarn.why, 'no build Mac is reachable');
-  } finally { c.close(); }
+  } finally { await c.close(); }
 });
 
 test('with local CI, an approval merges the reviewed staging into local-ci and main stays', async () => {
@@ -212,5 +215,212 @@ test('every run has a temp folder of its own and says which run and runner it is
     const seen = fs.readFileSync(path.join(os.tmpdir(), 'seen-1'), 'utf8').trim();
     assert.ok(!fs.existsSync(seen), 'the temp folder is gone after the run');
     fs.rmSync(path.join(os.tmpdir(), 'seen-1'), { force: true });
-  } finally { c.close(); }
+  } finally { await c.close(); }
+});
+
+// ---- regressions; each has a repository of its own, so they run at once
+const linesOf = (dir, f) => { try { return fs.readFileSync(path.join(dir, '..', f), 'utf8').trim().split('\n').length; } catch { return 0; } };
+const stateOf = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, '.git', 'openspec-dashboard', 'ci.json'), 'utf8')); } catch { return { runs: [] }; } };
+async function wait(pred, what, ms = 20000) {
+  for (const t0 = Date.now(); !(await pred());) { if (Date.now() - t0 > ms) throw new Error(`timed out: ${what}`); await sleep(50); }
+}
+const ended = (r) => ['green', 'red'].includes(r?.state);
+async function setup(opts) {
+  const { dir } = repo();
+  commit(dir, 'ok', 'start');
+  await ci.ensureBranch(dir);
+  return { dir, c: ci.create(dir, opts) };
+}
+// a dashboard's scheduler in a process of its own
+const CI_URL = new URL('../ci.mjs', import.meta.url).href;
+const other = (dir) => spawn(process.execPath, ['--input-type=module', '-e', `const ci = await import(${JSON.stringify(CI_URL)}); ci.create(${JSON.stringify(dir)}, { pollMs: 200 }); setInterval(() => {}, 1000);`], { stdio: 'ignore' });
+
+describe('regressions', { concurrency: 4 }, () => {
+  test('a quoted command may have a comment after it', () => {
+    const { dir } = repo();
+    const gate = (v) => { fs.writeFileSync(path.join(dir, 'openspec', 'config.yaml'), `localCi:\n  gate: ${v}\n`); return ci.config(dir)?.gate; };
+    assert.equal(gate('"sh gate.sh --full"   # all of it'), 'sh gate.sh --full');
+    assert.equal(gate("'it''s' # x"), "it's");
+    assert.equal(gate('"echo \\"a # b\\""'), 'echo "a # b"');
+    assert.equal(gate('"a b" && "c d"  # two'), '"a b" && "c d"');
+    assert.equal(gate('sh gate.sh # x'), 'sh gate.sh');
+  });
+
+  test('a second fix that shows the first failure again is red once, not started over and over', async () => {
+    const { dir, c } = await setup({ pollMs: 200 });
+    try {
+      await c.enqueue({ rev: onLocalCi(dir, 'fail a::b', 'M2'), milestones: ['M2'] });
+      await until(c, (x) => runOf(x, 1)?.state === 'red');
+      await c.action({ action: 'fix', id: 1, fix: 'M2.1' });
+      await c.enqueue({ rev: onLocalCi(dir, 'fail c::d', 'M2.1'), milestones: ['M2.1'] });
+      await until(c, (x) => runOf(x, 2)?.state === 'red');
+      await c.action({ action: 'fix', id: 2, fix: 'M2.2' });
+      await c.enqueue({ rev: onLocalCi(dir, 'fail a::b', 'M2.2'), milestones: ['M2.2'] });
+      await until(c, (x) => runOf(x, 3)?.state === 'red');
+      await sleep(800);
+      assert.equal(linesOf(dir, 'starts'), 3, 'one gate per run');
+    } finally { await c.close(); }
+  });
+
+  test('green while main has uncommitted changes: it goes into main once main is clean, without any other event', async () => {
+    const { dir, c } = await setup({ pollMs: 200 });
+    try {
+      const rev = onLocalCi(dir, 'ok', 'M1');
+      fs.appendFileSync(path.join(dir, 'gate.sh'), '\n# edit\n');
+      await c.enqueue({ rev, milestones: ['M1'] });
+      await until(c, (x) => runOf(x, 1)?.mergeWait);
+      await sleep(600);
+      assert.equal((await c.status()).runs[0].merged, undefined);
+      git(dir, 'checkout', '--', 'gate.sh');
+      await until(c, (x) => runOf(x, 1)?.merged);
+      assert.equal(git(dir, 'rev-parse', 'main'), rev);
+    } finally { await c.close(); }
+  });
+
+  test('run again on a red run: what waits for it waits for the new run, and there is one open red', async () => {
+    const { dir, c } = await setup();
+    try {
+      await c.enqueue({ rev: onLocalCi(dir, 'fail a::b', 'M2'), milestones: ['M2'] });
+      await until(c, (x) => runOf(x, 1)?.state === 'red');
+      await c.action({ action: 'fix', id: 1, fix: 'M2.1' });
+      await c.enqueue({ rev: onLocalCi(dir, 'fail a::b', 'M3'), milestones: ['M3'] });
+      await until(c, (x) => runOf(x, 2)?.state === 'held');
+      await c.action({ action: 'rerun', id: 1 });
+      await until(c, (x) => ended(runOf(x, 3)));
+      await sleep(500);
+      const s = await c.status();
+      assert.equal(runOf(s, 3).state, 'red', 'its own known failure does not stop it early');
+      assert.deepEqual([runOf(s, 2).state, runOf(s, 2).heldBy], ['held', 3]);
+      assert.equal(linesOf(dir, 'starts'), 2, 'M3 did not run');
+      assert.equal(s.runs.filter((r) => r.state === 'red' && !r.dismissed).length, 1);
+      assert.equal(s.fixes['M2.1'], 3, 'the fix milestone belongs to the new run');
+      await c.enqueue({ rev: onLocalCi(dir, 'ok', 'M2.1'), milestones: ['M2.1'] });
+      await until(c, (x) => runOf(x, 4)?.merged);
+    } finally { await c.close(); }
+  });
+
+  test('run again on a flaky red run: green lets what waits go on', async () => {
+    const { dir, c } = await setup();
+    try {
+      // red the first time, green afterwards
+      fs.writeFileSync(path.join(dir, 'openspec', 'config.yaml'), 'localCi:\n  gate: test -f ../../once || { touch ../../once; echo "test a::b ... FAILED"; exit 1; }\n');
+      git(dir, 'commit', '-qam', 'gate'); await ci.ensureBranch(dir);
+      await c.enqueue({ rev: onLocalCi(dir, 'one', 'M2'), milestones: ['M2'] });
+      await until(c, (x) => runOf(x, 1)?.state === 'red');
+      const m3 = onLocalCi(dir, 'two', 'M3');
+      await c.enqueue({ rev: m3, milestones: ['M3'] });
+      await until(c, (x) => runOf(x, 2)?.state === 'held');
+      await c.action({ action: 'rerun', id: 1 });
+      const s = await until(c, (x) => runOf(x, 2)?.merged);
+      assert.equal(runOf(s, 1).resolvedBy, 3);
+      assert.ok(runOf(s, 3).t0 < runOf(s, 2).t0, 'the new run came first');
+      assert.equal(git(dir, 'rev-parse', 'main'), m3);
+    } finally { await c.close(); }
+  });
+
+  test('a stopped run can run again', async () => {
+    const { dir, c } = await setup();
+    try {
+      const rev = onLocalCi(dir, 'slow-ok', 'M1');
+      await c.enqueue({ rev, milestones: ['M1'] });
+      await wait(() => linesOf(dir, 'starts') === 1, 'the gate starts');
+      await c.action({ action: 'stop', id: 1 });
+      await until(c, (x) => runOf(x, 1)?.state === 'stopped');
+      await c.action({ action: 'rerun', id: 1 });
+      await assert.rejects(c.action({ action: 'rerun', id: 1 }), { status: 409 });
+      await until(c, (x) => runOf(x, 2)?.merged);
+      assert.equal(git(dir, 'rev-parse', 'main'), rev);
+    } finally { await c.close(); }
+  });
+
+  test('two failures without a line that says what failed are not the same one', async () => {
+    const { dir, c } = await setup();
+    try {
+      await c.enqueue({ rev: onLocalCi(dir, 'quiet one', 'M2'), milestones: ['M2'] });
+      await until(c, (x) => runOf(x, 1)?.state === 'red');
+      await c.action({ action: 'fix', id: 1, fix: 'M2.1' });
+      await c.enqueue({ rev: onLocalCi(dir, 'quiet two', 'M2.1'), milestones: ['M2.1'] });
+      const s = await until(c, (x) => runOf(x, 2)?.state === 'red');
+      assert.equal(runOf(s, 2).duplicateOf, undefined);
+    } finally { await c.close(); }
+  });
+
+  test('a green fix also settles the runs that were linked to the red one', async () => {
+    const { dir, c } = await setup();
+    try {
+      await c.enqueue({ rev: onLocalCi(dir, 'fail a::b', 'M2'), milestones: ['M2'] });
+      await until(c, (x) => runOf(x, 1)?.state === 'red');
+      await c.action({ action: 'fix', id: 1, fix: 'M2.1' });
+      await c.enqueue({ rev: onLocalCi(dir, 'fail a::b', 'M2.1 first try'), milestones: ['M2.1'] });
+      assert.equal(ci.fixOpen(await until(c, (x) => runOf(x, 2)?.duplicateOf === 1), 'M2.1'), true, 'the fix goes on after its own red run');
+      await c.enqueue({ rev: onLocalCi(dir, 'ok', 'M2.1 second try'), milestones: ['M2.1'] });
+      const s = await until(c, (x) => runOf(x, 3)?.merged);
+      assert.deepEqual([ci.fixOpen(s, 'M2.1'), ci.fixOpen(s, 'M2'), ci.fixOpen(null, 'M2.1')], [false, false, false], 'green: no fix is open any more');
+      assert.deepEqual([runOf(s, 1).resolvedBy, runOf(s, 2).resolvedBy], [3, 3]);
+    } finally { await c.close(); }
+  });
+
+  test('a second dashboard leaves the running gate alone, can stop it, and takes over when the first one is gone', async () => {
+    const { dir } = repo();
+    commit(dir, 'ok', 'start');
+    await ci.ensureBranch(dir);
+    const a = other(dir);
+    let b = null;
+    try {
+      await wait(() => fs.existsSync(path.join(dir, '.git', 'openspec-dashboard', 'ci.owner')), 'the first one owns it');
+      b = ci.create(dir, { pollMs: 200 });
+      await b.enqueue({ rev: onLocalCi(dir, 'slow-ok', 'M1'), milestones: ['M1'] }); // handed over through the state
+      await wait(() => linesOf(dir, 'starts') === 1, 'the gate starts');
+      await sleep(1500);
+      assert.equal(linesOf(dir, 'starts'), 1);
+      assert.equal(stateOf(dir).runs[0].restarts, undefined);
+      assert.equal(runOf(await b.status(), 1).live, false, 'it runs in the first one');
+      await b.action({ action: 'stop', id: 1 });
+      await wait(() => stateOf(dir).runs[0].state === 'stopped', 'stopped by the first one');
+      await b.action({ action: 'rerun', id: 1 });
+      await wait(() => linesOf(dir, 'starts') === 2, 'it runs again');
+      a.kill('SIGKILL'); // a crash: its gate is left behind
+      await wait(() => stateOf(dir).runs[1].merged, 'the second one takes over');
+      assert.equal(stateOf(dir).runs[1].restarts, 1);
+      assert.equal(linesOf(dir, 'done'), 1, 'the gate left behind was ended');
+    } finally { a.kill('SIGKILL'); await b?.close(); }
+  });
+
+  test('a recorded pid that belongs to another process now is left alone', async () => {
+    const { dir } = repo();
+    commit(dir, 'ok', 'start');
+    await ci.ensureBranch(dir);
+    const rev = onLocalCi(dir, 'ok', 'M1');
+    const bystander = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+    const d = path.join(dir, '.git', 'openspec-dashboard');
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, 'ci.json'), JSON.stringify({ nextId: 2, fixes: {}, runs: [{ id: 1, rev, subject: '', milestones: ['M1'], state: 'running', pid: bystander.pid, pidStart: 'Thu Jan  1 00:00:00 1970' }] }));
+    const c = ci.create(dir);
+    try {
+      await until(c, (x) => runOf(x, 1)?.merged);
+      assert.equal(bystander.exitCode ?? bystander.signalCode, null);
+    } finally { bystander.kill('SIGKILL'); await c.close(); }
+  });
+
+  test('the dashboard ends its gate when it stops, and the next one runs it again', async () => {
+    const { dir } = repo();
+    commit(dir, 'ok', 'start');
+    await ci.ensureBranch(dir);
+    const state = path.join(dir, '..', 'state');
+    const run = () => spawn(process.execPath, [new URL('../server.mjs', import.meta.url).pathname, dir, '--port=0', '--no-cli', '--no-open'], { cwd: dir, stdio: 'ignore', env: { ...process.env, XDG_STATE_HOME: state } });
+    const seed = ci.create(dir); await seed.enqueue({ rev: onLocalCi(dir, 'slow-ok', 'M1'), milestones: ['M1'] }); await seed.close();
+    const before = linesOf(dir, 'starts');
+    const s = run();
+    try {
+      await wait(() => linesOf(dir, 'starts') === before + 1, 'the server runs the gate');
+      s.kill('SIGTERM');
+      await wait(() => s.exitCode !== null || s.signalCode, 'the server ends', 10000);
+      assert.equal(s.exitCode, 0);
+      assert.equal(stateOf(dir).runs[0].state, 'queued');
+      await sleep(5500);
+      assert.equal(linesOf(dir, 'done'), 0, 'the gate did not go on');
+      const c = ci.create(dir);
+      try { await until(c, (x) => runOf(x, 1)?.merged); } finally { await c.close(); }
+    } finally { s.kill('SIGKILL'); }
+  });
 });

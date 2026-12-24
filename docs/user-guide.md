@@ -710,6 +710,7 @@ runs later, while the next milestone goes on:
 - **The same failure** in another run gets no second fix: that run is linked to the first, or stopped early.
 - **☁ Remote** runs the gates on a build Mac of the offload (☰ › offload). When none answers, the run goes here and
   ⚠ says why; nothing waits for the build Mac.
+- **Run again** repeats a red or a stopped run; what waited for it goes on waiting until the new run is green.
 - **Last runs** lists the recent runs with their logs.
 
 The gate must stand two runs at once (here and on a build Mac, or a run next to a session's own checks): no fixed

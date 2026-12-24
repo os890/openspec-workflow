@@ -7424,21 +7424,28 @@ function ciBanner(s) {
   }
   const reds = runs.filter((x) => x.state === 'red' && !x.resolvedBy && !x.dismissed);
   for (const r of reds) {
+    const again = runs.find((x) => x.rerunOf === r.id && ['queued', 'running', 'held'].includes(x.state));
+    if (again) { lines.push(`<div class="ci-line">✕ Full gate red for ${ciMs(r)} <span class="muted">· run #${r.id} · runs again as #${again.id}</span><span class="rv-banner-b">${log(r)}</span></div>`); continue; }
     const dup = r.duplicateOf ? ` <span class="muted">(the same failure as run #${r.duplicateOf})</span>` : '';
     const fix = r.duplicateOf ? '' : btn(`🛠 ${r.fix ? `Fix ${esc(r.fix)}` : `Fix ${esc(r.milestones?.at(-1)?.replace(/\.\d+$/, '') ?? '')}`}…`, `data-ci-fix="${r.id}"`, true);
     lines.push(`<div class="ci-line">✕ Full gate red for ${ciMs(r)} <span class="muted">· run #${r.id}${r.failedPhase ? ` · ${esc(r.failedPhase)}` : ''} · ${ciTook(r)} ${ciWhere(r)}</span>${dup}<span class="rv-banner-b">${fix}${log(r)}${btn('Run again', `data-ci-act="rerun" data-ci-id="${r.id}"`)}${btn('Dismiss', `data-ci-act="dismiss" data-ci-id="${r.id}" title="The failure needs no fix (the machine, a flaky test): what waits for it goes on"`)}</span></div>
       ${(r.failures ?? []).length ? `<div class="ci-fail">${r.failures.slice(0, 3).map(esc).join('<br>')}${r.failures.length > 3 ? `<br>… ${r.failures.length - 3} more` : ''}</div>` : ''}`);
   }
+  // stopped, and nothing brought it since: only a new run gets it into main
+  for (const r of runs.filter((x) => x.state === 'stopped' && x.stopReason !== 'the revision is gone' && !runs.some((y) => y.rerunOf === x.id || (y.id > x.id && y.state === 'green') || (y.id === x.rerunOf && reds.includes(y))))) {
+    lines.push(`<div class="ci-line">⏹ ${ciMs(r)} <span class="muted">· run #${r.id} · ${esc(r.stopReason ?? 'stopped')}</span><span class="rv-banner-b">${log(r)}${btn('Run again', `data-ci-act="rerun" data-ci-id="${r.id}"`)}</span></div>`);
+  }
   const held = runs.filter((x) => x.state === 'held');
   for (const r of held) lines.push(`<div class="ci-line">⏸ ${ciMs(r)} ${r.milestones?.length === 1 ? 'waits' : 'wait'} for the fix of run #${r.heldBy}<span class="rv-banner-b">${btn('Run anyway', `data-ci-act="run-anyway" data-ci-id="${r.id}" title="Run the full gate on it now, without waiting for the fix"`)}</span></div>`);
   const queued = runs.filter((x) => x.state === 'queued');
-  if (queued.length) lines.push(`<div class="ci-line muted">⏳ ${queued.length} waiting: ${queued.slice().reverse().map(ciMs).join(', ')}</div>`);
+  if (queued.length) lines.push(`<div class="ci-line muted">⏳ ${queued.length} waiting: ${queued.slice().reverse().map((r) => ciMs(r)).join(', ')}</div>`);
   for (const r of runs.filter((x) => x.state === 'green' && !x.merged && x.mergeWait)) lines.push(`<div class="ci-line">✓ ${ciMs(r)} green, not in ${esc(c.main ?? 'main')} yet: ${esc(r.mergeWait)}</div>`);
   const last = runs.find((x) => x.state === 'green' && x.merged);
   if (!lines.length && last) lines.push(`<div class="ci-line">✓ ${ciMs(last, runs)} ${last.milestones?.length === 1 && !runs.some((x) => x.supersededBy === last.id) ? 'is' : 'are'} in ${esc(last.merged.to)} <span class="muted">· run #${last.id} · ${ciTook(last)} ${ciWhere(last)} · ${ago(last.merged.at)}</span></div>`);
   if (!lines.length) lines.push(`<div class="ci-line muted">No run yet: an approved milestone goes into ${esc(c.branch)}, its full gate runs here, and when it is green into ${esc(c.main ?? 'main')}.</div>`);
-  const down = (c.hosts ?? []).length && !(c.hosts ?? []).some((h) => h.ok);
-  const lacks = (c.hosts ?? []).filter((h) => h.missing?.length).map((h) => `${h.name} lacks ${h.missing.join(', ')}`);
+  const hosts = ui.ciHosts ?? []; // asked for on their own (ciHostsLoad): the board's state does not have them
+  const down = hosts.length && !hosts.some((h) => h.ok);
+  const lacks = hosts.filter((h) => h.missing?.length).map((h) => `${h.name} lacks ${h.missing.join(', ')}`);
   const warn = c.remote && (c.remoteWarn || down || lacks.length) ? `<span class="ci-warn" title="${esc([c.remoteWarn ? `Last run here instead: ${c.remoteWarn.why}` : '', down ? 'No build Mac answers.' : '', ...lacks].filter(Boolean).join('\n'))}">⚠</span>` : '';
   const remote = `<button class="ci-remote" type="button" ${AGENT_TOKEN ? '' : 'disabled'} data-ci-remote aria-pressed="${c.remote}" title="${c.remote ? 'Full gates run on a build Mac (offload), here when none answers. Click: always here.' : 'Full gates run on this computer. Click: on a build Mac when one answers (set them up in the offload icon).'}">☁ Remote ${c.remote ? 'on' : 'off'}</button>${warn}`;
   const table = runs.length ? `<details class="ci-runs" ${ui.ciRunsOpen ? 'open' : ''} data-ci-runs><summary>Last runs</summary><table>${runs.slice(0, 10).map((r) => `<tr><td>#${r.id}</td><td class="ci-st ${r.state}">${CI_ST[r.state] ?? esc(r.state)}${r.kind === 'fix' ? ' · fix' : r.kind === 'rerun' ? ' · again' : ''}</td><td>${ciMs(r)}</td><td class="muted">${ciTook(r)} ${ciWhere(r)}${r.fallback ? ' <span class="ci-warn" title="' + esc(r.fallback) + '">⚠</span>' : ''}${r.stopReason ? ` · ${esc(r.stopReason)}` : ''}${r.supersededBy ? ` · in run #${r.supersededBy}` : ''}</td><td>${AGENT_TOKEN && r.log ? `<button class="link" type="button" data-ci-log="${r.id}">Log</button>` : ''}</td></tr>`).join('')}</table></details>` : '';
@@ -7447,6 +7454,17 @@ function ciBanner(s) {
 }
 const ciPost = (what, body) => fetch(withProject(`/api/ci/${what}`), { method: 'POST', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: JSON.stringify(body) })
   .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`); return j; });
+// the build Macs while ☁ Remote is on: does one answer, and has it what the gate needs
+async function ciHostsLoad() {
+  if (!AGENT_TOKEN || document.hidden || !ui.state?.ci?.remote) return;
+  try {
+    const r = await fetch(withProject('/api/ci')); if (!r.ok) return;
+    const hosts = (await r.json())?.hosts ?? [], changed = JSON.stringify(hosts) !== JSON.stringify(ui.ciHosts ?? []);
+    ui.ciHosts = hosts;
+    if (changed && ui.state?.ci) renderMilestone(ui.state);
+  } catch { /* the next time */ }
+}
+setInterval(ciHostsLoad, 30e3); setTimeout(ciHostsLoad, 3000);
 const ciLog = { id: null, timer: null };
 async function ciLogShow(id) {
   const dlg = $('cilog');
@@ -7472,7 +7490,7 @@ document.addEventListener('toggle', (e) => { if (e.target.matches?.('[data-ci-ru
 document.addEventListener('click', (e) => {
   const t = e.target;
   const lg = t.closest?.('[data-ci-log]'); if (lg) { e.stopPropagation(); return ciLogShow(Number(lg.dataset.ciLog)); }
-  const rm = t.closest?.('[data-ci-remote]'); if (rm) { e.stopPropagation(); rm.disabled = true; return ciPost('action', { action: 'remote', on: rm.getAttribute('aria-pressed') !== 'true' }).catch((err) => { rm.disabled = false; alert(err.message); }); }
+  const rm = t.closest?.('[data-ci-remote]'); if (rm) { e.stopPropagation(); rm.disabled = true; return ciPost('action', { action: 'remote', on: rm.getAttribute('aria-pressed') !== 'true' }).then(() => setTimeout(ciHostsLoad, 1500)).catch((err) => { rm.disabled = false; alert(err.message); }); }
   const a = t.closest?.('[data-ci-act]');
   if (a) {
     e.stopPropagation();

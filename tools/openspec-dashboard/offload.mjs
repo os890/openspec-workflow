@@ -156,7 +156,7 @@ function local(command, why, meta) { // the command as it was, in this shell's f
   });
 }
 
-async function pickHost(cfg, dir) { // → { host, info } | { why }
+async function pickHost(cfg, dir, stopped = () => false) { // → { host, info } | { why }
   const until = Date.now() + (cfg.busyWaitSec ?? 180) * 1000;
   for (let first = true; ; first = false) {
     const isFree = (r) => r.ok && (r.info.running ?? 0) < (r.info.slots ?? 1);
@@ -174,6 +174,7 @@ async function pickHost(cfg, dir) { // → { host, info } | { why }
     const free = up.find((x) => isFree(x.r));
     if (free) return { host: free.h, info: free.r.info };
     if (!up.length) return { why: cfg.hosts.length === 1 ? `${hostKey(cfg.hosts[0])} is not reachable (${res[0].r.err})` : 'no build Mac is reachable' };
+    if (stopped()) return { why: 'stopped' };
     if (Date.now() > until) return { why: `${up.map((x) => hostKey(x.h)).join(', ')} still busy after ${cfg.busyWaitSec} s` };
     if (first) say(`${up.map((x) => `${hostKey(x.h)} (${x.r.info.running} of ${x.r.info.slots} builds)`).join(', ')} busy — waiting for a free slot (at most ${cfg.busyWaitSec} s)`);
     await new Promise((r) => setTimeout(r, 10e3));
@@ -278,11 +279,23 @@ export async function run(command) {
   } finally { release(); try { fs.unlinkSync(rf); } catch { /* gone */ } }
 }
 
+// the tools a ping lists (offload-remote.sh); others are asked for by name ("has", version 4)
+const PING_TOOLS = ['git', 'cargo', 'rustc', 'node', 'pnpm', 'npm', 'podman', 'docker', 'java', 'mvn', 'gradle', 'python3', 'make'];
+export const missingTools = (info, requires) => (Array.isArray(info?.tools) ? requires.filter((t) => PING_TOOLS.includes(t) && !info.tools.includes(t)) : []);
+async function lacks(h, info, requires) {
+  const missing = missingTools(info, requires), others = requires.filter((t) => !PING_TOOLS.includes(t));
+  if (!others.length || !(info.v >= 4)) return missing;
+  const r = await ssh(h, ['has', b64(others.join(' '))], { timeout: 9000 });
+  if (r.code !== 0) return missing;
+  const there = r.out.split(/\s+/);
+  return [...missing, ...others.filter((t) => !there.includes(t))];
+}
+
 // A command of the local CI (ci.mjs) on a build Mac: the folder (a worktree at the revision) goes there, the command runs
 // with its output streamed to onData, and nothing comes back but the exit code. → { code, host } or, when no build Mac
 // can take it, { fallback: why } (the caller runs it here). requires: tools the command needs; a build Mac that lacks
-// one is not used (its ping lists them; one too old to say is used).
-export async function runCommand({ root, command, onData = () => {}, entry = {}, requires = [] }) {
+// one is not used (one too old to say is used). entry.stopped: stopped by the caller, nothing starts any more.
+export async function runCommand({ root, command, onData = () => {}, entry = {}, requires = [], timeoutMin = 180 }) {
   const cfg = config();
   if (!cfg.hosts.length) return { fallback: 'no build Mac is set up' };
   if (!fs.existsSync(F.key)) return { fallback: 'no offload key (node offload.mjs key)' };
@@ -291,23 +304,29 @@ export async function runCommand({ root, command, onData = () => {}, entry = {},
   const dir = dirName(root), job = randomBytes(6).toString('hex');
   const meta = { cmd: shortCmd(command), root, kind: 'local-ci' };
   try {
-    const pick = await pickHost({ ...cfg, busyWaitSec: Math.min(cfg.busyWaitSec ?? 180, 120) }, dir);
+    const pick = await pickHost({ ...cfg, busyWaitSec: Math.min(cfg.busyWaitSec ?? 180, 120) }, dir, () => !!entry.stopped);
+    if (entry.stopped) return { code: 130 };
     if (!pick.host) return { fallback: pick.why };
     const host = pick.host, name = hostKey(host);
-    const missing = Array.isArray(pick.info.tools) ? requires.filter((t) => !pick.info.tools.includes(t)) : [];
+    const missing = await lacks(host, pick.info, requires);
     if (missing.length) return { fallback: `${name} lacks ${missing.join(', ')} (set it up there over ssh)`, missing, host: name };
+    if (entry.stopped) return { code: 130, host: name };
     const t0 = Date.now();
     const up = await upload(host, pick.info, root, dir);
+    if (entry.stopped) return { code: 130, host: name };
     if (up.code !== 0) return { fallback: up.code === 255 ? `${name} went away during the upload` : up.code === 75 ? `${name} became busy` : `upload to ${name} failed (${up.err})` };
     onData(`# remote: ${name}${up.full ? ' (first upload of this project there)' : ''}${up.changed ? `, ${up.changed} file${up.changed === 1 ? '' : 's'} sent` : ''}\n`);
-    const words = ['run', dir, '-', '-', b64(command), '-', job];
+    // the build Mac's own limit is a little later: it only counts when this Mac is gone
+    const words = ['run', dir, '-', '-', b64(command), '-', job, String(Math.ceil(timeoutMin * 60) + 60)];
+    let timedOut = false;
     const code = await new Promise((resolve) => {
       const s = spawn(SSH, [...sshArgs(host), words.join(' ')], { stdio: ['pipe', 'pipe', 'pipe'] });
       s.stdin.on('error', () => {}); // kept open: when it closes, the build Mac stops the command
       s.stdout.on('data', onData); s.stderr.on('data', onData);
       entry.stop = () => { try { s.kill('SIGTERM'); } catch { /* gone */ } };
+      const timer = setTimeout(() => { timedOut = true; onData(`\n# local CI: timed out after ${Math.round(timeoutMin)} min\n`); entry.stop(); }, timeoutMin * 60e3);
       s.on('error', (e) => onData(`# ssh: ${e.message}\n`));
-      s.on('close', (c) => resolve(c ?? 255));
+      s.on('close', (c) => { clearTimeout(timer); resolve(timedOut ? 124 : c ?? 255); });
     });
     logJob({ ...meta, mode: 'remote', host: name, t0, t1: Date.now(), code, ...(code === 255 ? { lost: true } : {}) });
     if (code === 255 && !entry.stopped) return { fallback: `lost ${name} during the run` };

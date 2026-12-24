@@ -32,7 +32,7 @@ OSO_ROOTFUL=''
 OSO_FROM=''
 # ---- end ----
 
-OSO_VERSION=3
+OSO_VERSION=4
 HOME_DIR="${HOME:-$(eval echo "~$(id -un)")}"
 BASE="$HOME_DIR/.openspec-offload"
 BIN="$BASE/bin/offload-remote.sh"
@@ -132,6 +132,14 @@ serve_ping() {
     "${cpu:-0}" "${used:-0}" "${pres:-0}" "${swap:-0}" "${boot:-0}" "$ac" "${batt:-null}" "$vmc" "$vmm" "${vmgb:-0}" "${cont:-0}" "$tools"
 }
 
+serve_has() { # which of these tools are here (local CI: those of localCi.requires that ping does not list)
+  local t names
+  names=$(b64d "$1")
+  case "$names" in *[!A-Za-z0-9._+\ -]*) deny "bad tool name" ;; esac
+  for t in $names; do command -v -- "$t" >/dev/null 2>&1 && echo "$t"; done
+  return 0
+}
+
 serve_put() {
   local dir="$1" w old new p
   valid_dir "$dir" || deny "bad folder name"
@@ -154,7 +162,8 @@ serve_put() {
 }
 
 serve_run() {
-  local dir="$1" cwd jm cmd envs job w wd jh line k v pid watch caf code killed=""
+  local dir="$1" cwd jm cmd envs job w wd jh line k v pid watch caf code killed="" limit="$7"
+  case "$limit" in ''|*[!0-9]*|0*|???????*) limit=10800 ;; esac # seconds; 3 hours when the main Mac names none
   valid_dir "$dir" || deny "bad folder name"
   cwd=$(b64d "$2"); jm="$3"; cmd=$(b64d "$4"); envs=$(b64d "$5"); job="$6"
   valid_dir "$job" || deny "bad job id"
@@ -188,11 +197,11 @@ EOF
   printf '%s\n%s\n%s\n%s\n' "$pid" "$(date +%s)" "$dir" "$(printf '%s' "$cmd" | head -c 200 | tr '\n' ' ')" > "$BASE/jobs/$job"
   /usr/bin/caffeinate -i -s -w "$pid" &
   caf=$!
-  ( t0=$(date +%s) # stops the build when the channel closes, or after 3 hours
+  ( t0=$(date +%s) # stops the build when the channel closes, or after the limit
     while :; do
       IFS= read -r -t 30 _ <&3; rc=$?
       [ "$rc" -eq 0 ] && continue
-      [ "$rc" -gt 128 ] && [ $(( $(date +%s) - t0 )) -lt 10800 ] && continue
+      [ "$rc" -gt 128 ] && [ $(( $(date +%s) - t0 )) -lt "$limit" ] && continue
       break
     done
     kill -TERM -"$pid" 2>/dev/null && touch "$BASE/jobs/.killed-$job"; sleep 8; kill -KILL -"$pid" 2>/dev/null ) &
@@ -241,8 +250,9 @@ serve() {
   set -- $c
   case "$1" in
     ping) serve_ping "$2" ;;
+    has) serve_has "$2" ;;
     put) serve_put "$2" ;;
-    run) serve_run "$2" "$3" "$4" "$5" "$6" "$7" ;;
+    run) serve_run "$2" "$3" "$4" "$5" "$6" "$7" "$8" ;;
     get) serve_get "$2" "$3" "$4" ;;
     image) serve_image "$2" ;;
     clean) valid_dir "$2" || deny "bad folder name"; rm -rf "$BASE/work/$2" "$BASE/work/$2".*; echo ok ;;

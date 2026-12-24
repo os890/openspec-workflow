@@ -24,8 +24,9 @@
 //     parallel: false                                                  # optional: two runs at once (with a remote)
 //     timeoutMin: 180                                                  # optional
 // The queue, the runs and the toggle live in <git common dir>/openspec-dashboard/ci.json (not versioned), the logs and
-// failure reports in <git common dir>/openspec-dashboard/ci/.
-import { spawn } from 'node:child_process';
+// failure reports in <git common dir>/openspec-dashboard/ci/. Several dashboards can show one repository: only one of
+// them runs its gates (the owner, ci.owner); the others hand over what happens on their board through ci.json.
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -79,9 +80,10 @@ export function config(root) {
     const m = l.match(/^\s+([A-Za-z]+):\s*(.*?)\s*$/);
     if (!m) continue;
     let v = m[2];
-    if (/^'.*'$/.test(v)) v = v.slice(1, -1).replace(/''/g, "'");
-    else if (/^".*"$/.test(v)) v = v.slice(1, -1).replace(/\\"/g, '"');
-    else v = v.replace(/\s+#.*$/, '');
+    const sq = v.match(/^'((?:[^']|'')*)'\s*(?:\s#.*)?$/), dq = v.match(/^"((?:[^"\\]|\\.)*)"\s*(?:\s#.*)?$/);
+    if (sq) v = sq[1].replace(/''/g, "'");
+    else if (dq) v = dq[1].replace(/\\(["\\/])/g, '$1');
+    else v = v.replace(/(^|\s+)#.*$/, '');
     out[m[1]] = v;
   }
   if (!out.gate) return null;
@@ -119,6 +121,57 @@ async function saveState(root, s) {
   const tmp = `${f}.${process.pid}.tmp`;
   await fsp.writeFile(tmp, JSON.stringify(s, null, 1));
   await fsp.rename(tmp, f);
+}
+
+// ---------------------------------------------------------------- locks (two dashboards on one repository)
+// a process is known by its pid and its start: a pid alone is given to another process after a while, or a reboot
+export function procStart(pid) {
+  try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C', TZ: 'UTC' }, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null; } catch { return null; }
+}
+const instances = new Set(); // the schedulers of this process
+let instSeq = 0, myStart;
+function holderAlive(txt) {
+  let h; try { h = JSON.parse(txt); } catch { return false; }
+  if (h.pid === process.pid && h.start === myStart) return instances.has(h.inst);
+  try { process.kill(h.pid, 0); } catch (e) { if (e.code === 'ESRCH') return false; }
+  const start = procStart(h.pid);
+  return !start || !h.start || start === h.start; // ps says nothing: better wait than take it away
+}
+// a lock file with its holder in it, there at once and complete (link); one whose holder is gone is taken over
+function takeLock(file, me) {
+  const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
+  if (read(file) === me.text) return true;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${me.inst}.tmp`, aside = `${file}.${process.pid}.${me.inst}.old`;
+  fs.writeFileSync(tmp, me.text);
+  try {
+    for (let i = 0; i < 3; i++) {
+      try { fs.linkSync(tmp, file); return true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+      const held = read(file);
+      if (held == null) continue;
+      if (holderAlive(held)) return false;
+      try { fs.renameSync(file, aside); } catch { continue; }
+      if (read(aside) !== held) { try { fs.linkSync(aside, file); } catch { /* taken again already */ } } // someone was faster
+      fs.rmSync(aside, { force: true });
+    }
+    return false;
+  } finally { fs.rmSync(tmp, { force: true }); }
+}
+function dropLock(file, me) { try { if (fs.readFileSync(file, 'utf8') === me.text) fs.unlinkSync(file); } catch { /* gone */ } }
+// a gate that a dashboard left behind: its process group ends before the next run takes the worktree
+async function endGroup(pid, start) {
+  if (!pid || !start || procStart(pid) !== start) return; // gone, or the pid is another process's now
+  const kill = (sig) => { try { process.kill(-pid, sig); return true; } catch { return false; } };
+  kill('SIGTERM');
+  for (let i = 0; i < 50 && kill(0); i++) await new Promise((r) => setTimeout(r, 100));
+  kill('SIGKILL');
+}
+
+// is this milestone the fix of a red run that no green run has resolved yet (from status())? For its session's button;
+// a dismissed run still counts: its fix may be worked on all the same
+export function fixOpen(status, milestone) {
+  const run = status?.runs?.find((r) => r.id === status.fixes?.[milestone]);
+  return !!run && !run.resolvedBy;
 }
 
 // ---------------------------------------------------------------- the branch
@@ -183,14 +236,28 @@ const explains = (sig, norm) => sig.includes(norm);
 // ---------------------------------------------------------------- the scheduler, one per repository
 // hooks: { runner(run, ctx) → Promise<{ code, runner, host?, fallback? }> } replaces the default (tests, remote);
 // onChange() is called after every change of the state (the board reloads).
-export function create(root, { onChange = () => {}, log = () => {}, remote = null } = {}) {
+export function create(root, { onChange = () => {}, log = () => {}, remote = null, pollMs = 5000 } = {}) {
   const live = new Map(); // run id → { child | abort, stop(reason), lines: [] }
-  let busy = false, again = false, timer = null, closed = false;
+  let busy = false, again = false, timer = null, closed = false, seen = null;
+  const started = new Set(); // the promises of the runs that go on here
   const ctl = { root, live };
+  myStart ??= procStart(process.pid);
+  const me = { inst: ++instSeq };
+  me.text = JSON.stringify({ pid: process.pid, start: myStart, inst: me.inst });
+  instances.add(me.inst);
 
-  // every change of the state goes through one chain: two updates never read the same state and lose one write
+  // every change of the state goes through one chain, and through a lock file for the other dashboards: two updates
+  // never read the same state and lose one write
   let chain = Promise.resolve();
-  const lock = (fn) => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
+  const locked = async (fn) => {
+    const f = `${(await files(root)).state}.lock`, t0 = Date.now();
+    while (!takeLock(f, me)) {
+      if (Date.now() - t0 > 60e3) throw httpError(503, 'Another dashboard holds the local CI state; try again.');
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    try { return await fn(); } finally { dropLock(f, me); }
+  };
+  const lock = (fn) => { const p = chain.then(() => locked(fn)); chain = p.catch(() => {}); return p; };
   const update = (fn) => lock(async () => { const s = await loadState(root); const out = await fn(s); await saveState(root, s); onChange(); return out; });
 
   // a revision on local-ci that needs a run: every approval brings one (the server calls this after the merge)
@@ -214,23 +281,28 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
 
   // the red runs whose failure is not fixed yet (a later green run that contains them, or a dismissal, ends that)
   const openReds = (s) => s.runs.filter((r) => r.state === 'red' && !r.resolvedBy && !r.dismissed && !r.duplicateOf);
-  async function blockerOf(s, run) {
+  const bringsFix = (run, red) => !!run.fixFor?.includes(red.id) || (!!red.fix && run.milestones.includes(red.fix));
+  // the red runs a run has to wait for, and whose failures stop it early: both ask here, so a run that was started is
+  // never stopped for a red run that would not have held it
+  async function redsAgainst(s, run) {
+    const out = [];
     for (const red of openReds(s)) {
-      if (red.id === run.id || !(await isAncestor(root, red.rev, run.rev))) continue;
-      if (run.fixFor?.includes(red.id) || (red.fix && run.milestones.includes(red.fix))) continue; // brings the fix
+      if (red.id === run.id || red.id === run.rerunOf || bringsFix(run, red) || !(await isAncestor(root, red.rev, run.rev))) continue;
       // a revision that brings a fix of a later red run covers the earlier one too (it contains everything)
       if (await coversFix(s, run, red)) continue;
-      return red;
+      out.push(red);
     }
-    return null;
+    return out;
   }
+  const blockerOf = async (s, run) => (await redsAgainst(s, run))[0] ?? null;
   async function coversFix(s, run, red) {
-    for (const r of openReds(s)) if (r.id !== red.id && (await isAncestor(root, red.rev, r.rev)) && (run.fixFor?.includes(r.id) || (r.fix && run.milestones.includes(r.fix)))) return true;
+    for (const r of openReds(s)) if (r.id !== red.id && bringsFix(run, r) && (await isAncestor(root, red.rev, r.rev))) return true;
     return false;
   }
 
   function poke(ms = 50) { if (closed) return; clearTimeout(timer); timer = setTimeout(tick, ms); }
   async function tick() {
+    if (closed) return;
     if (busy) { again = true; return; }
     busy = true;
     try { await lock(step); } catch (e) { log(`local CI: ${e.message}`); } finally {
@@ -241,27 +313,34 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
   async function step() {
     const cfg = config(root);
     if (!cfg) return;
-    let s = await loadState(root);
-    let changed = false;
+    const s = await loadState(root);
+    let was = JSON.stringify(s);
+    const save = async () => { const now = JSON.stringify(s); if (now !== was) { await saveState(root, s); was = JSON.stringify(s); } if (seen !== was) { seen = was; onChange(); } };
+    // another dashboard runs the gates of this repository: this one only shows what changed, until that one is gone
+    if (closed || !takeLock(path.join((await files(root)).dir, 'ci.owner'), me)) return save();
     // runs that were running when the dashboard stopped: their process went with it (or is stopped now): again
-    for (const r of s.runs.filter((x) => x.state === 'running' && !live.has(x.id))) {
-      if (r.pid) { try { process.kill(-r.pid, 'SIGTERM'); } catch { /* gone */ } }
-      Object.assign(r, { state: 'queued', phase: null, pid: null, restarts: (r.restarts ?? 0) + 1 });
-      changed = true;
+    for (const r of s.runs.filter((x) => x.state === 'running')) {
+      const e = live.get(r.id);
+      if (e) { if (r.stopRequested && !e.stopped) { e.stopped = { reason: r.stopRequested }; e.stop(); } continue; }
+      if ([...started].some((x) => x.id === r.id)) continue; // about to start
+      await endGroup(r.pid, r.pidStart);
+      if (r.stopRequested) Object.assign(r, { state: 'stopped', stopReason: r.stopRequested, stopRequested: null, phase: null, pid: null });
+      else Object.assign(r, { state: 'queued', phase: null, pid: null, restarts: (r.restarts ?? 0) + 1 });
     }
     // green runs whose revision is not in main yet (main was checked out with changes, or it is the first try)
-    for (const r of s.runs.filter((x) => x.state === 'green' && !x.merged)) { await promote(s, r); changed = true; }
+    for (const r of s.runs.filter((x) => x.state === 'green' && !x.merged)) await promote(s, r);
     // a revision that brings the fix covers the runs held for that failure: they run together, in it
     for (const r of s.runs.filter((x) => x.state === 'queued' && x.kind === 'fix')) {
       for (const h of s.runs.filter((x) => (x.state === 'held' || x.state === 'queued') && x.id < r.id)) {
-        if (await isAncestor(root, h.rev, r.rev)) { Object.assign(h, { state: 'superseded', supersededBy: r.id, heldBy: null }); changed = true; }
+        if (await isAncestor(root, h.rev, r.rev)) { Object.assign(h, { state: 'superseded', supersededBy: r.id, heldBy: null }); }
       }
     }
     // held runs whose blocker went away (dismissed, or a later green run covered it) are queued again
     for (const r of s.runs.filter((x) => x.state === 'held')) {
-      if (!(await blockerOf(s, r))) { Object.assign(r, { state: 'queued', heldBy: null }); changed = true; }
+      const red = await blockerOf(s, r);
+      Object.assign(r, red ? { heldBy: red.id } : { state: 'queued', heldBy: null });
     }
-    if (changed) { await saveState(root, s); onChange(); s = await loadState(root); }
+    await save();
     // start what may start: one run at a time, two with "parallel" (then on two runners)
     const running = s.runs.filter((x) => x.state === 'running').length;
     const max = cfg.parallel && s.remote ? 2 : 1;
@@ -272,11 +351,14 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
       if (red) { Object.assign(run, { state: 'held', heldBy: red.id }); continue; }
       // the red runs whose failures would stop this one early (a parallel run that turns red meanwhile adds itself)
       Object.assign(run, { state: 'running', phase: 'prepare', t0: Date.now(), heldBy: null });
-      await saveState(root, s); onChange();
-      setImmediate(() => start(run.id, cfg, s.remote));
+      await save();
+      const job = { id: run.id };
+      started.add(job);
+      job.done = new Promise((r) => setImmediate(r)).then(() => start(run.id, cfg, s.remote))
+        .catch((e) => { live.delete(run.id); log(`local CI: ${e.message}`); }).finally(() => started.delete(job));
       if (s.runs.filter((x) => x.state === 'running').length >= max) break;
     }
-    await saveState(root, s); onChange();
+    await save();
   }
 
   // ---------------------------------------------------------------- one run
@@ -287,8 +369,9 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     await update((s) => { const r = s.runs.find((x) => x.id === id); if (r) r.log = logFile; });
     const out = fs.createWriteStream(logFile, { flags: 'w' });
     const failures = [];
-    const entry = { lines: failures, stopped: null, stop: () => {}, onPid: (pid) => update((s) => { const r = s.runs.find((x) => x.id === id); if (r) r.pid = pid; }) };
+    const entry = { lines: failures, stopped: null, stop: () => {}, onPid: (pid) => update((s) => { const r = s.runs.find((x) => x.id === id); if (r) Object.assign(r, { pid, pidStart: procStart(pid) }); }) };
     live.set(id, entry);
+    if (closed) entry.stopped = { shutdown: true };
     await knownReds(id).catch(() => {});
     let partial = '';
     const write = (chunk) => {
@@ -308,7 +391,8 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
       entry.runner = useRemote ? 'remote' : 'local';
       const r = useRemote ? await remote(ctx) : null;
       if (r && r.code == null) { // no build Mac to run it: here, so nothing waits for a machine
-        write(`# remote: ${r.fallback} — running it here\n`);
+        write(`\n# remote: ${r.fallback} — running it here\n`);
+        failures.length = 0; // what a lost build Mac showed says nothing about the run here
         if ([...live.entries()].some(([k, e]) => k !== id && e.runner === 'local')) await waitLocal(id);
         entry.runner = 'local';
         result = { ...(await runLocal(ctx)), fallback: r.fallback };
@@ -340,6 +424,7 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     for (const [name, cmd] of steps) {
       if (entry.stopped) break;
       await phase(name);
+      if (entry.stopped) break;
       write(`\n# ── ${name}: ${cmd}\n`);
       const code = await shell(cmd, dir, write, entry, cfg.timeoutMin * 60e3, runEnv(run, 'local'));
       write(`# ── ${name} exit ${code}\n`);
@@ -357,10 +442,7 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     const s = await loadState(root);
     const run = s.runs.find((x) => x.id === id);
     const reds = [];
-    if (run) for (const red of openReds(s)) {
-      if (red.id === id || run.fixFor?.includes(red.id) || (red.fix && run.milestones.includes(red.fix))) continue;
-      if (await isAncestor(root, red.rev, run.rev)) reds.push({ id: red.id, sig: new Set((red.signature ?? []).filter(isSpecific)) });
-    }
+    if (run) for (const red of await redsAgainst(s, run)) reds.push({ id: red.id, sig: new Set((red.signature ?? []).filter(isSpecific)) });
     if ((knownOf.get(id)?.seq ?? 0) > seq) return;
     knownOf.set(id, { seq, at: Date.now(), reds });
   }
@@ -380,23 +462,37 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     await update(async (s) => {
       const run = s.runs.find((x) => x.id === id);
       if (!run) return;
-      Object.assign(run, { t1: Date.now(), code: result.code, runner: result.runner, host: result.host ?? null, fallback: result.fallback ?? null, phase: null, pid: null, failedPhase: result.failedPhase ?? null });
+      Object.assign(run, { t1: Date.now(), code: result.code, runner: result.runner, host: result.host ?? null, fallback: result.fallback ?? null, phase: null, pid: null, pidStart: null, stopRequested: null, failedPhase: result.failedPhase ?? null });
       // remote on, and no build Mac took it: the board shows a warning until one runs there again
       if (result.fallback) s.remoteWarn = { at: Date.now(), why: result.fallback };
       else if (result.host) s.remoteWarn = null;
       if (stopped?.known) { Object.assign(run, { state: 'held', heldBy: stopped.known, stopReason: `stopped early: the known failure of run #${stopped.known}` }); return; }
+      if (stopped?.shutdown) { Object.assign(run, { state: 'queued', restarts: (run.restarts ?? 0) + 1 }); return; } // the next dashboard runs it
       if (stopped) { Object.assign(run, { state: 'stopped', stopReason: stopped.reason ?? 'stopped' }); return; }
       if (result.code === 0) {
         run.state = 'green';
         // the red runs it contains are fixed now (or were flaky): their follow-ups are done
-        for (const red of openReds(s)) if (await isAncestor(root, red.rev, run.rev)) red.resolvedBy = run.id;
+        for (const red of s.runs.filter((r) => r.state === 'red' && !r.resolvedBy && !r.dismissed)) if (await isAncestor(root, red.rev, run.rev)) red.resolvedBy = run.id;
+        // one that was linked to a red run that is done, but is not in this revision, stands for itself again
+        for (const r of s.runs) if (r.state === 'red' && !r.resolvedBy && s.runs.some((x) => x.id === r.duplicateOf && x.resolvedBy)) r.duplicateOf = null;
         await promote(s, run);
         return;
       }
       run.state = 'red';
       run.failures = failures.slice(0, 200);
       run.signature = signatureOf(failures.filter((l) => isSpecific(normalise(l))));
-      if (!run.signature.length && result.failedPhase) run.signature = [`${result.failedPhase} failed`];
+      // red again: this run takes the place of the first one, with its fix milestone, and what waited goes on waiting
+      const first = run.rerunOf && s.runs.find((r) => r.id === run.rerunOf && r.state === 'red' && !r.resolvedBy && !r.dismissed);
+      if (first) {
+        first.dismissed = { at: Date.now(), why: `red again in run #${run.id}` };
+        if (first.fix) { run.fix = first.fix; s.fixes[first.fix] = run.id; }
+        for (const r of s.runs) {
+          if (r.fixFor?.includes(first.id)) r.fixFor = [...new Set([...r.fixFor, run.id])];
+          if (r.duplicateOf === first.id) r.duplicateOf = run.id;
+          if (r.heldBy === first.id) r.heldBy = run.id;
+        }
+        run.fixFor = (run.fixFor ?? []).filter((x) => x !== run.id);
+      }
       // a failure that an earlier red run in this revision explains: linked to that follow-up, no second one
       const specific = run.signature.filter(isSpecific);
       for (const red of openReds(s)) {
@@ -459,18 +555,22 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     if (!run && a !== 'run-tip') throw httpError(404, 'No such run.');
     if (a === 'stop') {
       const e = live.get(run.id);
+      if (!e && run.state === 'running') { // in another dashboard, or not quite started: whoever runs it stops it
+        await update((s) => { const r = s.runs.find((x) => x.id === run.id); if (r.state === 'running') r.stopRequested = 'stopped on the board'; });
+        poke(); return { stopping: run.id };
+      }
       if (e) { e.stopped = { reason: 'stopped on the board' }; e.stop(); return { stopping: run.id }; }
       if (['queued', 'held'].includes(run.state)) { await update((s) => { Object.assign(s.runs.find((x) => x.id === run.id), { state: 'stopped', stopReason: 'removed from the queue on the board' }); }); return { stopped: run.id }; }
       throw httpError(409, 'The run is not queued or running.');
     }
     if (a === 'rerun') { // the same revision once more (a flaky failure, a machine that was in the way)
-      if (live.has(run.id)) throw httpError(409, 'It runs already.');
-      await update((s) => { const r = s.runs.find((x) => x.id === run.id); if (r.state === 'red') r.dismissed = { at: Date.now(), why: 'run again' }; s.runs.push({ ...pick(r), id: s.nextId++, at: Date.now(), state: 'queued', kind: 'rerun', rerunOf: r.id }); });
+      // a red one stays open meanwhile: what waits for it goes on only when it is green now
+      await update((s) => { const r = s.runs.find((x) => x.id === run.id); if (s.runs.some((x) => (x.id === r.id || x.rerunOf === r.id) && ['queued', 'running', 'held'].includes(x.state))) throw httpError(409, 'It runs or waits already.'); s.runs.push({ ...pick(r), id: s.nextId++, at: Date.now(), state: 'queued', kind: 'rerun', rerunOf: r.id }); });
       poke(); return { queued: true };
     }
     if (a === 'dismiss') { // a red run that needs no fix (the failure was the machine's): what it held goes on
       if (run.state !== 'red') throw httpError(409, 'Only a red run can be dismissed.');
-      await update((s) => { s.runs.find((x) => x.id === run.id).dismissed = { at: Date.now(), why: 'dismissed on the board' }; });
+      await update((s) => { for (const r of s.runs) if (r.id === run.id || (r.state === 'red' && r.duplicateOf === run.id)) r.dismissed = { at: Date.now(), why: 'dismissed on the board' }; });
       poke(); return { dismissed: run.id };
     }
     if (a === 'run-anyway') { // a held run without waiting for the fix
@@ -508,7 +608,20 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     return { id: run.id, state: run.state, phase: run.phase ?? null, text: t.replace(ANSI, '').split('\n').slice(-Math.min(2000, lines)).join('\n') };
   }
 
-  function close() { closed = true; clearTimeout(timer); for (const e of live.values()) { e.stopped = { reason: 'the dashboard stopped' }; e.stop(); } }
+  // the gates that run here end with the dashboard, and wait in the queue for the next one; at most 8 s, a run that is
+  // not done by then is found by the next dashboard (step)
+  async function close() {
+    if (closed) return;
+    closed = true; clearTimeout(timer); clearInterval(poll);
+    for (const e of live.values()) { e.stopped ??= { shutdown: true }; e.stop(); }
+    const rest = async () => { await chain; await Promise.all([...started].map((x) => x.done)); await chain; };
+    let t; await Promise.race([rest(), new Promise((r) => { t = setTimeout(r, 8000); })]); clearTimeout(t);
+    instances.delete(me.inst);
+    try { dropLock(path.join((await files(root)).dir, 'ci.owner'), me); } catch { /* the repository is gone */ }
+  }
+  // now and then on its own: main may be clean again, and other dashboards write into the state too
+  const poll = setInterval(() => poke(0), pollMs);
+  poll.unref();
   poke(500);
   return Object.assign(ctl, { enqueue, tick: poke, action, status, logTail, close, config: () => config(root) });
 }
@@ -523,8 +636,11 @@ export const runEnv = (run, slot) => ({ OPENSPEC_LOCAL_CI: '1', OPENSPEC_CI_RUN:
 export function stepScript(cfg, env = {}) {
   const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
   const steps = [cfg.precheck && ['precheck', cfg.precheck], ['gate', cfg.gate]].filter(Boolean);
+  // a temp folder of its own there too, gone after the run (also when it is stopped)
+  const run = String(env.OPENSPEC_CI_RUN ?? '').replace(/\D/g, '') || '0';
+  const tmp = `osd_tmp=$(mktemp -d "\${TMPDIR:-/tmp}/osd-ci-${run}-XXXXXX") || exit 1; export TMPDIR="$osd_tmp"; trap 'rm -rf "$osd_tmp"' EXIT; trap 'exit 143' TERM INT HUP; `;
   const exp = Object.entries(env).filter(([k]) => k !== 'TMPDIR').map(([k, v]) => `export ${k}=${q(v)}; `).join('');
-  return exp + steps.map(([name, cmd]) => `echo ${q(`# ── ${name}: ${cmd}`)}; ( ${cmd} ); c=$?; echo "# ── ${name} exit $c"; [ $c -eq 0 ] || exit $c`).join('; ') + '; exit 0';
+  return tmp + exp + steps.map(([name, cmd]) => `echo ${q(`# ── ${name}: ${cmd}`)}; ( ${cmd} ); c=$?; echo "# ── ${name} exit $c"; [ $c -eq 0 ] || exit $c`).join('; ') + '; exit 0';
 }
 export const offloadRunner = (offload) => async ({ root, run, cfg, write, phase, entry }) => {
   const dir = await worktree(root, 'remote', run.rev, write);
@@ -534,7 +650,10 @@ export const offloadRunner = (offload) => async ({ root, run, cfg, write, phase,
     for (const m of String(d).matchAll(/^# ── (\w+)(?:: | exit (\d+))/gm)) { if (m[2] == null) phase(m[1]); else if (m[2] !== '0') failed = m[1]; }
   };
   await phase('upload');
-  const r = await offload.runCommand({ root: dir, command: stepScript(cfg, runEnv(run, 'remote')), onData, entry, requires: cfg.requires });
+  if (entry.stopped) return { code: 130, runner: 'remote' };
+  // timeoutMin counts per step, as here
+  const timeoutMin = cfg.timeoutMin * (cfg.precheck ? 2 : 1);
+  const r = await offload.runCommand({ timeoutMin, root: dir, command: stepScript(cfg, runEnv(run, 'remote')), onData, entry, requires: cfg.requires });
   if (r.fallback) return { fallback: r.fallback };
   return { code: r.code, runner: 'remote', host: r.host, ...(r.code ? { failedPhase: failed } : {}) };
 };

@@ -2788,8 +2788,15 @@ function createAgent(project) {
   }
   return { view, ask, chat, start, message, control, cancel, brief, jobState, startWatching, stopWatching, busy, onboard, listen, transcript, hook, type, btw, interrupt, newSession, answer, agentSteps, tag, commands };
 }
+let stopping = false;
 for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => { for (const c of children) { try { c.kill('SIGTERM'); } catch { /* gone */ } } process.exit(0); });
+  process.on(sig, () => {
+    for (const c of children) { try { c.kill('SIGTERM'); } catch { /* gone */ } }
+    // a gate of the local CI has a process group of its own: it is ended first (a second signal does not wait)
+    if (stopping || !ciByRepo.size) process.exit(0);
+    stopping = true;
+    Promise.allSettled([...ciByRepo.values()].map((c) => c.close())).then(() => process.exit(0));
+  });
 }
 
 // ---------------------------------------------------------------- speech to text (with --agent)
@@ -4637,7 +4644,7 @@ const handle = async (req, res) => {
         const c = await ciFor(p.root);
         if (req.method === 'GET' && url.pathname === '/api/ci') {
           const out = c ? await c.status() : null;
-          if (out && out.remote && AGENT) { try { const v = await offload.view({}); out.hosts = (v.hosts ?? []).map((h) => ({ name: h.name ?? h.address, ok: !!h.health?.ok, err: h.health?.err ?? null, missing: Array.isArray(h.health?.info?.tools) ? out.requires.filter((t) => !h.health.info.tools.includes(t)) : [] })); } catch { /* no build Macs */ } }
+          if (out && out.remote && AGENT) { try { const v = await offload.view({}); out.hosts = (v.hosts ?? []).map((h) => ({ name: h.name ?? h.address, ok: !!h.health?.ok, err: h.health?.err ?? null, missing: offload.missingTools(h.health?.info, out.requires) })); } catch { /* no build Macs */ } }
           return json(res, out);
         }
         if (!c) throw Object.assign(new Error('Local CI is off: openspec/config.yaml has no localCi block.'), { status: 404 });

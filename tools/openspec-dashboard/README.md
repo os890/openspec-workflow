@@ -409,14 +409,18 @@ run of that revision. One scheduler per repository (git common dir) runs in the 
   in a process group of its own that is killed when it ends. One run at a time; with `parallel: true` and ☁ Remote on,
   one here and one on a build Mac (`local-ci-remote` there).
 - **Green:** exactly that revision goes into main (fast-forward, or a merge commit when main moved); a clean checkout
-  of main follows, a dirty one makes it wait. Every revision gets its own run.
+  of main follows, a dirty one makes it wait until it is clean. Every revision gets its own run.
 - **Red:** the failure lines and the log's tail go to `run-<id>-failure.md`; queued runs after it are held. A run
   whose failures are all those of an open red is linked to it (`duplicateOf`), and a running run that shows a known
   failure is stopped early and held. **🛠 Fix** creates the fix milestone `<id>.<n>` in a worktree from local-ci's tip
   (`parallel.create` with `from`) and opens its ▶ dialog with the 🛠 Gate fix prompt. The fix's run covers the held
-  runs it contains; green resolves the red. **Dismiss** and **Run anyway** let the rest go on without a fix.
+  runs it contains; green resolves the red. **Dismiss** and **Run anyway** let the rest go on without a fix;
+  after **Run again** it waits for the new run.
 - **Remote:** ☁ Remote uses the offload's build Macs (`offload.runCommand`). No build Mac, a busy one for two minutes,
   one without a tool of `requires`, or one lost during the run: the run goes here, and the board shows ⚠.
+  `requires` tools beyond the common ones and a `timeoutMin` over 3 hours need the current setup on the build Mac.
+- **Several dashboards** on one repository: one runs the gates (`ci.owner`), the others show them; when it is gone,
+  another one takes over. A dashboard that stops ends its gate, and the run waits in the queue for the next one.
 
 **State:** `<git common dir>/openspec-dashboard/ci.json`, logs and reports in `ci/`. **Endpoints:** `GET /api/ci`,
 `GET /api/ci/log?id=&lines=` (token), `POST /api/ci/action` (`{action: remote|stop|rerun|dismiss|run-anyway, id, on}`)
