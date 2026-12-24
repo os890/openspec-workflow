@@ -254,6 +254,24 @@ export async function create(root, state, { milestone, accepted = null, check: r
   await saveLines(root, s);
   return { dir, branch, existed: false, line };
 }
+// The next milestone in the worktree of an earlier one, so that its session (which knows the work) goes on with it: for
+// the fix of a fix that was red. Its folder gets the new branch from `from` and its line the new milestone. null when the
+// folder is not free for that: changes that are not committed, or work that is not in `from` yet
+export async function next(root, { after, milestone, from }) {
+  if (!MS_ID.test(String(milestone))) throw httpError(400, 'Not a milestone id.');
+  const w = (await worktrees(root)).find((x) => x.milestone === after);
+  if (!w?.line || w.branch !== w.line.branch) return null;
+  const st = await git(w.path, ['status', '--porcelain']);
+  if (st.code || st.out.trim()) return null;
+  if ((await git(root, ['merge-base', '--is-ancestor', w.head, `refs/heads/${from}`])).code) return null;
+  const branch = `milestone/${lower(milestone)}`;
+  if ((await git(w.path, ['switch', '-q', '--no-track', '-c', branch, `refs/heads/${from}`])).code) return null;
+  const s = await loadLines(root), { milestone: was, earlier = [], ...rec } = w.line;
+  const line = { ...rec, milestone, branch, base: from, baseHead: (await git(w.path, ['rev-parse', 'HEAD'])).out.trim(), target: `staging-${lower(milestone)}`, at: Date.now(), earlier: [...earlier, was] };
+  s.lines = s.lines.filter((x) => x.milestone !== was && x.milestone !== milestone).concat(line);
+  await saveLines(root, s);
+  return { dir: w.path, branch, existed: true, line };
+}
 // a line is done when it has work of its own (commits since its start) and that work is in main
 export async function isDone(root, w, main) {
   if (!w.head || !main) return false;
@@ -272,7 +290,7 @@ export async function remove(root, milestone) {
   const r = await git(root, ['worktree', 'remove', w.path]);
   if (r.code) throw httpError(409, `git worktree remove: ${r.err || 'failed'}`);
   // its branches go when main has them (git branch -d would compare with the branch checked out here, not main)
-  for (const b of [`milestone/${lower(milestone)}`, `staging-${lower(milestone)}`]) {
+  for (const b of [milestone, ...(w.line?.earlier ?? [])].flatMap((m) => [`milestone/${lower(m)}`, `staging-${lower(m)}`])) {
     if ((await git(root, ['merge-base', '--is-ancestor', `refs/heads/${b}`, `refs/heads/${main}`])).code === 0) await git(root, ['branch', '-D', b]);
   }
   const s = await loadLines(root);

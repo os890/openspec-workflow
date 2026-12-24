@@ -455,6 +455,7 @@ body.rv-on { overflow: hidden; }
 span.ch-warn { color: var(--st-progress); }
 .ch-row { cursor: pointer; } .ch-row:hover { fill: var(--accent); }
 .ch-grid { stroke: var(--line); stroke-width: 1; }
+.ch-skip { stroke: var(--faint); stroke-dasharray: 3 4; }
 .ch-now { stroke: var(--ink); stroke-width: 1; opacity: .5; }
 .ch-cross { stroke: var(--ink); stroke-width: 1; opacity: .45; pointer-events: none; }
 .ch-hit { fill: transparent; cursor: crosshair; }
@@ -3071,7 +3072,7 @@ function renderMilestone(s) {
   const done = cs.filter(isDone).length;
   const next = msOf[idx + 1];
   const td = s.totals;
-  $('milestone').innerHTML = `${plBanner(s)}${rvBanner(s)}${dcBanner(s)}${ciBanner(s)}
+  $('milestone').innerHTML = `${plBanner(s)}${rvBanner(s)}${dcBanner(s)}${ciDrawn = ciBanner(s)}
     <div class="label">Current milestone</div>
     <div class="ms-title"><span>${esc(m.id)}</span>${esc(m.title)}</div>
     <div class="muted num" style="font-size:12.5px;margin:2px 0 8px">${done} of ${cs.length} changes done</div>
@@ -3441,7 +3442,7 @@ function chartsHtml(s, shown) {
   const idle = chartsIdle(s);
   return `<div class="charts" data-col="charts">
     ${tl.error ? `<div class="bl-note warn">✕ Timeline not available: ${esc(tl.error)}</div>` : ''}
-    ${idle ? `<div class="empty wide">${esc(idle.text)} <button class="link" type="button" data-ms="">Show all milestones</button></div>${idle.tickets ? card('deps', 'Dependencies and critical path', 'The roadmap as a graph. The highlighted chain is the longest one still open.', true) : ''}` : `${card('cfd', 'Cumulative flow', 'Changes per status over time. A widening band is work piling up there.', true)}
+    ${idle ? `<div class="empty wide">${esc(idle.text)} <button class="link" type="button" data-ms="">Show all milestones</button></div>${idle.tickets ? card('deps', 'Dependencies and critical path', 'The roadmap as a graph. The highlighted chain is the longest one still open.', true) : ''}` : `${card('cfd', 'Cumulative flow', 'Changes per status, on the days with changes (a dashed line: days without any are left out). A widening band is work piling up there.', true)}
     ${card('burn', 'Milestone burn-up', '', false)}
     ${card('aging', 'Work in progress: age', 'How long each open change has been in its status, against the typical time.', false)}
     ${card('gantt', 'Cycle time per change', 'Each change from specified to archived, split into its phases.', true)}
@@ -3468,15 +3469,45 @@ function drawCharts(s) {
 }
 const chartShown = (s) => s.changes.filter((c) => isTicket(c) && c.status !== 'missing' && (!ui.ms || c.milestone === ui.ms));
 
+// A time axis of the days with changes only, each as wide as the others, from its first change to its last one (full
+// hours): days on which nothing happened would push the others together. at(t): 0…1; breaks: where days were left out
+function dayAxis(ts, now) {
+  const H = 3600e3, days = new Map();
+  for (const t of ts) { const d = new Date(t).setHours(0, 0, 0, 0), x = days.get(d); if (x) x.push(t); else days.set(d, [t]); }
+  const segs = [...days].sort((a, b) => a[0] - b[0]).map(([d, xs]) => {
+    const next = new Date(d); next.setDate(next.getDate() + 1); // not + 24 h: the day the clocks change has 23 or 25
+    const a = d + Math.floor((Math.min(...xs) - d) / H) * H;
+    return { d, next: next.getTime(), a, b: Math.max(a + 60e3, Math.min(now, next.getTime(), d + (Math.floor((Math.max(...xs) - d) / H) + 1) * H)) };
+  });
+  const n = segs.length;
+  const at = (t) => { const i = segs.findIndex((s) => t < s.b); return i < 0 ? 1 : (i + Math.max(0, (t - segs[i].a) / (segs[i].b - segs[i].a))) / n; };
+  const ticks = (max) => {
+    const day = (t) => new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' }), per = Math.floor(max / n);
+    if (per < 2) { const every = Math.ceil(n / max); return segs.filter((_, i) => i % every === 0).map((s) => ({ t: s.a, label: day(s.d) })); }
+    return segs.flatMap((s) => [{ t: s.a, label: day(s.d) }, ...timeTicks(s.a, s.b, per).filter((k) => (k.t - s.a) / (s.b - s.a) > .6 / per && (s.b - k.t) / (s.b - s.a) > .4 / per)]);
+  };
+  return { at, ticks, breaks: segs.filter((s, i) => i && segs[i - 1].next !== s.d).map((s) => s.a) };
+}
+// The same axis with a forecast: from now to eta on the right, a fixed share of the width, however far away it is
+function forecastAxis(axis, now, eta, share = .25) {
+  return {
+    at: (t) => (t <= now ? axis.at(t) * (1 - share) : 1 - share + share * Math.min(1, (t - now) / Math.max(1, eta - now))),
+    ticks: (max) => [...axis.ticks(Math.max(1, Math.floor(max * (1 - share)))), { t: eta, label: whenFmt(eta) }],
+    breaks: [...axis.breaks, now],
+  };
+}
 // Shared axis frame for time charts.
-function timeFrame(W, H, t0, t1, maxY, { L = 34, R = 16, T = 10, B = 24 } = {}) {
-  const x = (t) => L + ((t - t0) / Math.max(1, t1 - t0)) * (W - L - R);
+// axis: another scale than the plain time (dayAxis)
+function timeFrame(W, H, t0, t1, maxY, { L = 34, R = 16, T = 10, B = 24, axis = null } = {}) {
+  const x = axis ? (t) => L + axis.at(t) * (W - L - R) : (t) => L + ((t - t0) / Math.max(1, t1 - t0)) * (W - L - R);
   const y = (v) => T + (1 - v / Math.max(1, maxY)) * (H - T - B);
   const mag = 10 ** Math.floor(Math.log10(Math.max(1, maxY / 5)));
   const yStep = maxY <= 6 ? 1 : maxY <= 12 ? 2 : maxY <= 30 ? 5 : maxY <= 60 ? 10 : [1, 2, 2.5, 5, 10].map((m) => m * mag).find((x) => maxY / x <= 6); // round steps
   let grid = '';
   for (let v = 0; v <= maxY; v += yStep) grid += `<line class="ch-grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="ch-ax" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
-  for (const k of timeTicks(t0, t1, Math.max(2, Math.floor((W - L - R) / 80)))) grid += `<text class="ch-ax" x="${x(k.t)}" y="${H - 6}" text-anchor="middle">${k.label}</text>`;
+  const maxTicks = Math.max(2, Math.floor((W - L - R) / 80));
+  for (const t of axis?.breaks ?? []) grid += `<line class="ch-grid ch-skip" x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}"/>`;
+  for (const k of axis ? axis.ticks(maxTicks) : timeTicks(t0, t1, maxTicks)) grid += `<text class="ch-ax" x="${x(k.t)}" y="${H - 6}" text-anchor="middle">${k.label}</text>`;
   return { x, y, grid, L, R, T, B };
 }
 
@@ -3495,7 +3526,7 @@ function cfdChart(s, shownNames, times, W) {
   });
   const maxY = Math.max(...pts.map((p) => BANDS.reduce((a, [k]) => a + p.n[k], 0)));
   const H = 240;
-  const f = timeFrame(W, H, t0, t1, maxY, { R: 104 });
+  const f = timeFrame(W, H, t0, t1, maxY, { R: 104, axis: dayAxis(ts.filter((t) => t <= now), now) });
   let bands = '', gaps = '', labels = '';
   const cum = pts.map(() => 0);
   const lastY = [];
@@ -3533,7 +3564,7 @@ function burnChart(s, shownNames, times, W) {
   const m = s.milestones.find((x) => x.id === ms);
   const scope = s.changes.filter((c) => isTicket(c) && c.status !== 'missing' && (!ms || c.milestone === ms));
   const sub = $('ch-burn-sub');
-  if (sub) sub.textContent = ms ? `${ms} "${m?.title ?? ''}": changes done against the changes planned${ui.ms ? '' : ' (the current milestone; pick another above)'}.` : 'All changes: done against planned.';
+  if (sub) sub.textContent = ms ? `${ms} "${m?.title ?? ''}": changes done against the changes planned${ui.ms ? '' : ' (the current milestone; pick another above)'}. Days without changes are left out.` : 'All changes: done against planned. Days without changes are left out.';
   const born = (c) => { const t = times.get(c.name); return t ? Math.min(...Object.values(t)) : null; };
   const doneAt = (c) => { const t = times.get(c.name) ?? {}; const xs = [t.complete, t.archived].filter((v) => v != null); return xs.length ? Math.min(...xs) : null; };
   const evs = scope.map((c) => ({ c, born: born(c), done: doneAt(c) })).filter((e) => e.born != null);
@@ -3555,7 +3586,8 @@ function burnChart(s, shownNames, times, W) {
   const showEta = eta && eta - now <= Math.max(span, 3600e3) * 1.5;
   const t1 = showEta ? eta : now;
   const H = 210;
-  const f = timeFrame(W, H, t0, t1, Math.max(1, ...pts.map((p) => p.scope)), { R: 40 });
+  const days = dayAxis(ts.filter((t) => t < now || ts.length === 1), now); // without now itself: today counts only with a change
+  const f = timeFrame(W, H, t0, t1, Math.max(1, ...pts.map((p) => p.scope)), { R: 40, axis: showEta ? forecastAxis(days, now, eta) : days });
   const step = (k) => pts.reduce((d, p, i) => d + (i ? `H${f.x(p.t)}V${f.y(p[k])}` : `M${f.x(p.t)},${f.y(p[k])}`), '') + `H${f.x(now)}`;
   chartGeo.set('burn', { x: f.x, t0, t1: now, rows: pts.map((p) => ({ t: p.t, lines: [whenFmt(p.t), `Done: ${p.done}`, `Planned: ${p.scope}`] })) });
   const note = remaining === 0 ? `All ${last.scope} done.`
@@ -4207,7 +4239,7 @@ function connect() {
     es.onopen = () => { $('conn').innerHTML = '<span class="dot on"></span>live'; };
     es.onmessage = (ev) => { const d = JSON.parse(ev.data); $('conn').innerHTML = `<span class="dot on"></span>live · ${hhmm(d.scannedAt)}`; accept(d); };
     es.onerror = () => { $('conn').innerHTML = '<span class="dot off"></span>disconnected, retrying…'; };
-    es.addEventListener('agent', (ev) => { ag.view = JSON.parse(ev.data); pipDockRender(); renderAgentLive(); icRefresh(); if (pd.sent) renderPropose(); });
+    es.addEventListener('agent', (ev) => { ag.view = JSON.parse(ev.data); pipDockRender(); ciOnAgent(); renderAgentLive(); icRefresh(); if (pd.sent) renderPropose(); });
     es.addEventListener('gone', () => { live.close(); location.href = hrefFor(null); }); // unfollowed or archived
   });
 }
@@ -4358,7 +4390,8 @@ async function msGo(id, k, extra = {}) {
   try { ag.view = await (await fetch(withProject('/api/agent'))).json(); } catch { /* the last known sessions */ }
   const mem = once ? {} : msMem(k), ss = termSessions().filter((x) => !x.ended);
   // the remembered choice while it can still get it; else the latest idle session; else a new one
-  const sel = mem.session === 'new' ? 'new' : ss.find((x) => x.sessionId === mem.session && !msWhyNot(x))?.sessionId ?? ss.find(termIdle)?.sessionId ?? (once ? ss.find((x) => !msWhyNot(x))?.sessionId : null) ?? 'new'; // a conflict: also a working one, it takes the prompt after its turn
+  // (a gate fix: also when the last one started a new session; one in its worktree knows the earlier fix)
+  const sel = mem.session === 'new' && act[1] !== 'Gate fix' ? 'new' : ss.find((x) => x.sessionId === mem.session && !msWhyNot(x))?.sessionId ?? ss.find(termIdle)?.sessionId ?? (once ? ss.find((x) => !msWhyNot(x))?.sessionId : null) ?? 'new'; // a conflict: also a working one, it takes the prompt after its turn
   ag.msPick = { k, m, extra, once, tpl: mem.prompt ?? act[2], text: msFill(mem.prompt ?? act[2], m, extra), sel, back: { term: ag.term, termWrite: ag.termWrite } };
   Object.assign(ag, { term: sel === 'new' ? ag.term : sel, termWrite: false, termDetails: false, note: '', stick: true });
   openChat('terminal'); termPoll(true);
@@ -5272,7 +5305,7 @@ async function ovTermFetch() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !PROJECT && ui.overview) ovTermFetch(); }); // browsers slow down or stop the timers of a hidden page
 function ovSessDraw() {
   // the cards say which sessions are blocked or finished: drawn again when that (or its "… ago") changed
-  const sig = (ui.overview?.projects ?? []).map((p) => ovSessHtml(ovSessOf(p.id)) + ovGateHtml(p.gates) + ovReviewHtml(p.reviews) + ovNeeds(ovSessOf(p.id), p.reviews) + ago(ovActive(p))).join('|');
+  const sig = ovCards(ui.overview?.projects ?? []).map((p) => ovSessHtml(ovSessAll(p)) + ovGateHtml(p.gates) + ovReviewHtml(p.reviews) + ovNeeds(ovSessAll(p), p.reviews) + ago(ovActive(p))).join('|');
   if (!PROJECT && ui.overview && sig !== ovSessSig) { ovSessSig = sig; renderOverview(ui.overview); }
 }
 // ---- the terminal sessions on the project cards
@@ -5288,8 +5321,11 @@ async function ovErrFetch() {
   } catch { /* next round */ }
 }
 const ovSessOf = (id) => (ag.view?.elsewhere ?? []).filter((x) => x.projectId === id).map((x) => ({ ...x, error: !!x.waiting && !!ovErrs.get(x.sessionId)?.error }));
+// one card per project: its worktrees (parallel milestones, gate fixes) belong to it, with their sessions and activity
+const ovCards = (list) => list.filter((p) => !p.worktreeOf || !list.some((x) => x.id === p.worktreeOf)).map((p) => ({ ...p, worktrees: list.filter((x) => x.worktreeOf === p.id) }));
+const ovSessAll = (p) => [p, ...(p.worktrees ?? [])].flatMap((x) => ovSessOf(x.id));
 // a project's last activity: the server's, or what its sessions and their sub-agents did since
-const ovActive = (p) => Math.max(p.lastActivity ?? 0, ...ovSessOf(p.id).map((x) => x.active ?? 0)) || null;
+const ovActive = (p) => Math.max(...[p, ...(p.worktrees ?? [])].map((x) => x.lastActivity ?? 0), ...ovSessAll(p).map((x) => x.active ?? 0)) || null;
 // the most recently active first; those active within the last 10 minutes keep their places (cards would swap all the time)
 function ovSort(list, active, now = Date.now()) {
   const key = (p) => { const t = active(p) ?? 0; return now - t < 10 * 60e3 ? Infinity : t; };
@@ -5331,8 +5367,8 @@ async function openTermOverview() {
 function ovCardOpened(e) {
   const card = e.button < 2 ? e.target.closest?.('[data-ov-id]') : null; // not the right button
   if (!card || e.target.closest('[data-proj-act]')) return;
-  const p = ui.overview?.projects?.find((x) => x.id === card.dataset.ovId);
-  if (p) { ovSeen.set(p.id, ovNeeds(ovSessOf(p.id), p.reviews)); card.querySelector('.ov-need')?.remove(); }
+  const p = ovCards(ui.overview?.projects ?? []).find((x) => x.id === card.dataset.ovId);
+  if (p) { ovSeen.set(p.id, ovNeeds(ovSessAll(p), p.reviews)); card.querySelector('.ov-need')?.remove(); }
 }
 document.addEventListener('click', ovCardOpened); document.addEventListener('auxclick', ovCardOpened); // auxclick: the middle button, a new tab
 function ovBack() { if (!PROJECT && ovSeen.size) { ovSeen.clear(); if (ui.overview) renderOverview(ui.overview); } }
@@ -5481,21 +5517,26 @@ const PIP_DOCK = 'osd-pip-dock';
 const pipDockList = () => { try { const v = JSON.parse(localStorage.getItem(PIP_DOCK) || 'null'); return Array.isArray(v) ? v.filter(Boolean) : v ? [v] : []; } catch { return []; } };
 const pipDockSave = (list) => { try { if (list.length) localStorage.setItem(PIP_DOCK, JSON.stringify(list)); else localStorage.removeItem(PIP_DOCK); } catch { /* not kept */ } pipDockRender(); };
 const pipDockProj = (s) => s?.projectId || null;
-const pipDockAdd = (s) => { if (!s) return; if (pipFixes(ag.view, PROJECT).some((x) => x.sid === s.sid)) return pipDockRender(); pipDockSave([...pipDockList().filter((x) => pipDockProj(x) !== pipDockProj(s)), s]); };
+const pipDockAdd = (s) => { if (!s) return; const off = pipFixOff(); if (s.sid in off) { delete off[s.sid]; pipFixOffSave(off); } if (pipFixes(ag.view, PROJECT).some((x) => x.sid === s.sid)) return pipDockRender(); pipDockSave([...pipDockList().filter((x) => pipDockProj(x) !== pipDockProj(s)), s]); };
 const pipDockDrop = (s) => { const k = popKey(s); pipDockSave(pipDockList().filter((x) => popKey(x) !== k)); };
 addEventListener('storage', (e) => { if (e.key === PIP_DOCK) pipDockRender(); }); // another tab or window of the dashboard changed them
 const POP_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="vertical-align:-2px;margin-right:3px"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="12" y="12" width="7" height="5" rx="1" fill="currentColor"/></svg>';
 const popBtnHtml = (what, hidden = false) => `<button class="link ag-splitbtn" type="button" data-ag-pip ${hidden ? 'hidden ' : ''}aria-label="Pop out" title="${esc(`Detach ${what} into a small window that stays on top of other apps (picture in picture)`)}">${POP_SVG}<span class="lbl">Pop out</span></button>`;
 const pipTerm = (s) => !s.kind || s.kind === 'term';
-// the running sessions of the gate fixes, the latest of each worktree
-function pipFixes(view, project) {
+// the running sessions of the gate fixes, the latest of each worktree. While it is idle, ✕ removes its icon, until it
+// works again (off: session id -> since when it was idle then)
+function pipFixes(view, project, off = pipFixOff()) {
   if (!project) return [];
   const all = [...(view?.sessions ?? []).map((x) => ({ ...x, projectId: project })), ...(view?.elsewhere ?? [])].filter((x) => !x.ended && !x.dashboardJob);
-  return (view?.gateFixes ?? []).flatMap((f) => {
+  return (view?.gateFixes ?? []).filter((f) => !f.over).flatMap((f) => {
     const x = all.filter((y) => y.projectId === f.project).sort((p, q) => (q.startedAt ?? 0) - (p.startedAt ?? 0))[0];
-    return x ? [{ kind: 'term', sid: x.sessionId, projectId: f.project, label: `Gate fix ${f.milestone}`, fix: true }] : [];
+    const idle = !!x?.waiting && !x.agentsWorking && !x.shell, since = x?.since ?? 0;
+    return x && !(idle && off[x.sessionId] >= since) ? [{ kind: 'term', sid: x.sessionId, projectId: f.project, label: `Gate fix ${f.milestone}`, fix: true, idle, since }] : [];
   });
 }
+const PIP_FIX_OFF = 'osd-pip-fix-off';
+const pipFixOff = () => { try { return JSON.parse(localStorage.getItem(PIP_FIX_OFF) || '{}') || {}; } catch { return {}; } };
+const pipFixOffSave = (off) => { try { localStorage.setItem(PIP_FIX_OFF, JSON.stringify(Object.fromEntries(Object.entries(off).slice(-20)))); } catch { /* not kept */ } };
 // what the corner shows, from the bottom: the main folder's icon (the overview: its own), another panel minimized on a
 // worktree's page, the gate fixes; not the one that is popped out right now (out: its session)
 function pipDockItems(list, project, view, out = null) {
@@ -5516,7 +5557,7 @@ function pipDockRender() {
 function pipDockItemHtml(s, i) {
   const icon = pipTerm(s) ? '<rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 10 3 2.5L7 15M12.5 15H17"/>' : '<path d="M20.5 11.5a8 8 0 0 1-11.7 7.1L3.5 20l1.4-4.9a8 8 0 1 1 15.6-3.6Z"/>';
   const say = s.fix ? `Pop out the session of the ${s.label.replace('Gate', 'gate')}` : `Pop out ${pipTerm(s) ? 'the session ' : ''}${s.label} again`;
-  return `<div class="pip-dock-item${s.fix ? ' pip-dock-fix' : ''}"><button type="button" class="pip-dock-btn" data-pip-dock="${i}" title="${esc(s.fix ? say : `Pop out again: ${s.label}`)}" aria-label="${esc(say)}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg></button>${s.fix ? '' : `<button type="button" class="pip-dock-x" data-pip-dock-x="${i}" title="Remove the icon" aria-label="Remove the icon">✕</button>`}</div>`;
+  return `<div class="pip-dock-item${s.fix ? ' pip-dock-fix' : ''}"><button type="button" class="pip-dock-btn" data-pip-dock="${i}" title="${esc(s.fix ? say : `Pop out again: ${s.label}`)}" aria-label="${esc(say)}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg></button>${s.fix && !s.idle ? '' : `<button type="button" class="pip-dock-x" data-pip-dock-x="${i}" title="Remove the icon" aria-label="Remove the icon">✕</button>`}</div>`;
 }
 const pipLabel = (x) => termMs(x) || (x.prompt ? x.prompt.replace(/\s+/g, ' ').slice(0, 40) : `session ${x.sessionId.slice(0, 8)}`);
 // the page that shows one panel: a terminal session like one half of side by side, the others by their own parameters
@@ -5632,7 +5673,7 @@ function pipMinimize(s) {
 document.addEventListener('click', (e) => {
   const b = e.target.closest?.('[data-pip-dock]'), x = e.target.closest?.('[data-pip-dock-x]');
   if (b) { const s = pipDockShown[Number(b.dataset.pipDock)]; if (s) pipOpenFor(s); return; }
-  if (x) { const s = pipDockShown[Number(x.dataset.pipDockX)]; if (s) pipDockDrop(s); }
+  if (x) { const s = pipDockShown[Number(x.dataset.pipDockX)]; if (s?.fix) pipFixOffSave({ ...pipFixOff(), [s.sid]: s.since }); if (s) pipDockDrop(s); }
 });
 function splitClose() {
   const el = $('split'); if (!el) return;
@@ -7619,7 +7660,7 @@ function plBanner(s) {
     const l = s.line, others = (l.others ?? []).map((o) => esc(o.milestone)).join(', ');
     return `<div class="pl-banner">⑂ Worktree for <b>${esc(l.milestone)}</b> on <code>${esc(l.branch)}</code>${others ? `, in parallel to ${others}` : ''}${l.accepted ? ' · <span title="The collision check found possible causes; the merge risk was accepted">merge risk accepted</span>' : ''}</div>`;
   }
-  return (s.lines ?? []).map((l) => `<div class="pl-banner">⑂ <b>${esc(l.milestone ?? '?')}</b> runs in parallel in a worktree (<code>${esc(l.branch ?? 'detached')}</code>)${l.merged ? ' · its work is in main' : ''}
+  return (s.lines ?? []).map((l) => `<div class="pl-banner">⑂ <b>${esc(l.milestone ?? '?')}</b> runs in parallel in a worktree (<code>${esc(l.branch ?? 'detached')}</code>)${l.merged ? ` · its work is in main${l.tidy && l.clean && l.open ? '; the worktree goes by itself once the session in it is closed' : ''}` : ''}
     <span class="rv-banner-b">${l.project ? `<a class="btn" href="${esc(hrefFor(l.project))}">Open</a>` : ''}${l.merged && l.clean && AGENT_TOKEN && l.milestone ? `<button class="btn" type="button" data-pl-remove="${esc(l.milestone)}" title="Its work is in main and the folder is clean: remove the worktree and its merged branches">Remove the worktree</button>` : ''}</span></div>`).join('');
 }
 document.addEventListener('click', (e) => {
@@ -7739,7 +7780,18 @@ const ciTook = (r) => (r.t0 ? dur((r.t1 ?? Date.now()) - r.t0) : '');
 // how far a running full gate is: its output so far against that of the last green one, and how long that one took
 const gateFar = (r) => `${r.progress != null ? ` · ${r.progress} %` : ''}${r.t0 ? ` · ${dur(Date.now() - r.t0)}` : ''}${r.lastMs ? ` (last time ${dur(r.lastMs)})` : ''}`;
 const ciWhere = (r) => (r.host ? `on ${esc(r.host)}` : r.runner === 'local' || r.state === 'running' ? 'here' : '');
-function ciBanner(s) {
+// the session that works on a gate fix, or did since the run was red (t): then the board offers nothing more to do about
+// that run. One that only sits in the fix's folder, from the fix before, does not count
+function ciFixSession(view, here, milestone, t) {
+  const f = (view?.gateFixes ?? []).find((x) => x.milestone === milestone);
+  if (!f) return null;
+  const all = [...(view.sessions ?? []).map((x) => ({ ...x, projectId: here })), ...(view.elsewhere ?? [])];
+  return all.filter((x) => x.projectId === f.project && x.pid && !x.ended && !x.dashboardJob && (!x.waiting || (x.since ?? x.t ?? 0) > t)).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0] ?? null;
+}
+const ciSessionHref = (x) => { const u = new URL(hrefFor(x.projectId), location.href), q = u.searchParams; q.set('panel', 'chat'); q.set('term', x.sessionId); q.delete('write'); return u.pathname + u.search; };
+let ciDrawn = ''; // the box as it was last drawn: a session that starts or ends a fix changes it without a new state
+function ciOnAgent() { if (ui.state?.ci?.runs?.some((r) => r.state === 'red') && ciBanner(ui.state) !== ciDrawn) renderMilestone(ui.state); }
+function ciBanner(s, view = ag.view) {
   const c = s.ci; if (!c) return '';
   const runs = c.runs ?? [];
   const btn = (label, attrs, primary = false) => (AGENT_TOKEN ? `<button class="btn ${primary ? 'primary' : ''}" type="button" ${attrs}>${label}</button>` : '');
@@ -7749,13 +7801,26 @@ function ciBanner(s) {
     lines.push(`<div class="ci-line">⚙ Full gate for ${ciMs(r, runs)} <span class="muted">· run #${r.id}${r.phase ? ` · ${esc(r.phase)}` : ''}${gateFar(r)} ${ciWhere(r)}</span><span class="rv-banner-b">${log(r)}${btn('Stop', `data-ci-act="stop" data-ci-id="${r.id}"`)}</span></div>`);
   }
   const reds = runs.filter((x) => x.state === 'red' && !x.resolvedBy && !x.dismissed);
-  // the run that decides about a red one: itself again, or its fix (also that of the run it has the same failure as)
-  const againOf = (r) => runs.find((x) => x.rerunOf === r.id && ['queued', 'running', 'held'].includes(x.state));
-  const fixOf = (r) => runs.find((x) => x.id > r.id && ['queued', 'running'].includes(x.state) && (x.milestones ?? []).some((m) => c.fixes?.[m] && [r.id, r.duplicateOf].includes(c.fixes[m]))); // not fixFor: "Run anyway" sets it too
+  // what already happens about a red run, so that it needs nothing from the user: it runs again, its fix is in the gate,
+  // was red itself (that run has the buttons), waits for its review, or a session works on it. Also for a run with the
+  // same failure. By the recorded fixes, not by fixFor: "Run anyway" sets that too
+  const caredFor = (r) => {
+    const again = runs.find((x) => x.rerunOf === r.id && ['queued', 'running', 'held'].includes(x.state));
+    if (again) return { text: `runs again as #${again.id}` };
+    const fixes = Object.keys(c.fixes ?? {}).filter((m) => [r.id, r.duplicateOf].includes(c.fixes[m])), has = (x) => (x.milestones ?? []).some((m) => fixes.includes(m));
+    const f = runs.find((x) => x.id > r.id && has(x) && (['queued', 'running'].includes(x.state) || (reds.includes(x) && !x.duplicateOf)));
+    if (f) return { text: `its fix ${f.state === 'running' ? 'runs' : f.state === 'queued' ? 'waits to run' : 'was red too,'} as #${f.id}` };
+    const rv = (s.review?.branches ?? []).find((x) => x.state === 'in-review' && has(x));
+    if (rv) return { text: `its fix ${fixes.find((m) => rv.milestones.includes(m))} waits for your review` };
+    for (const m of fixes) { const x = ciFixSession(view, s.projectId, m, r.t1 ?? 0); if (x) return { text: `a session works on its fix ${m}`, session: x }; }
+    return null;
+  };
   for (const r of reds) {
-    const again = againOf(r), fixRun = again ? null : fixOf(r);
-    if (fixRun) { lines.push(`<div class="ci-line">✕ Full gate red for ${ciMs(r)} <span class="muted">· run #${r.id} · its fix ${fixRun.state === 'running' ? 'runs' : 'waits to run'} as #${fixRun.id}</span><span class="rv-banner-b">${log(r)}</span></div>`); continue; }
-    if (again) { lines.push(`<div class="ci-line">✕ Full gate red for ${ciMs(r)} <span class="muted">· run #${r.id} · runs again as #${again.id}</span><span class="rv-banner-b">${log(r)}</span></div>`); continue; }
+    const cared = caredFor(r);
+    if (cared) {
+      const open = cared.session && AGENT_TOKEN ? `<a class="btn" href="${esc(ciSessionHref(cared.session))}">Open the session</a>` : '';
+      lines.push(`<div class="ci-line">✕ Full gate red for ${ciMs(r)} <span class="muted">· run #${r.id} · ${esc(cared.text)}</span><span class="rv-banner-b">${open}${log(r)}</span></div>`); continue;
+    }
     const dup = r.duplicateOf ? ` <span class="muted">(the same failure as run #${r.duplicateOf})</span>` : '';
     const fix = r.duplicateOf ? '' : btn(`🛠 ${r.fix ? `Fix ${esc(r.fix)}` : `Fix ${esc(r.milestones?.at(-1)?.replace(/\.\d+$/, '') ?? '')}`}…`, `data-ci-fix="${r.id}"`, true);
     lines.push(`<div class="ci-line">✕ Full gate red for ${ciMs(r)} <span class="muted">· run #${r.id}${r.failedPhase ? ` · ${esc(r.failedPhase)}` : ''} · ${ciTook(r)} ${ciWhere(r)}</span>${dup}<span class="rv-banner-b">${fix}${log(r)}${btn('Run again', `data-ci-act="rerun" data-ci-id="${r.id}"`)}${btn('Dismiss', `data-ci-act="dismiss" data-ci-id="${r.id}" title="The failure needs no fix (the machine, a flaky test): what waits for it goes on"`)}</span></div>
@@ -7771,15 +7836,15 @@ function ciBanner(s) {
   if (queued.length) lines.push(`<div class="ci-line muted">⏳ ${queued.length} waiting: ${queued.slice().reverse().map((r) => ciMs(r)).join(', ')}</div>`);
   for (const r of runs.filter((x) => x.state === 'green' && !x.merged && x.mergeWait)) lines.push(`<div class="ci-line">✓ ${ciMs(r)} green, not in ${esc(c.main ?? 'main')} yet: ${esc(r.mergeWait)}</div>`);
   const last = runs.find((x) => x.state === 'green' && x.merged);
-  if (!lines.length && last) lines.push(`<div class="ci-line">✓ ${ciMs(last, runs)} ${last.milestones?.length === 1 && !runs.some((x) => x.supersededBy === last.id) ? 'is' : 'are'} in ${esc(last.merged.to)} <span class="muted">· run #${last.id} · ${ciTook(last)} ${ciWhere(last)} · ${ago(last.merged.at)}</span></div>`);
+  if (!lines.length && last) lines.push(`<div class="ci-line">✓ ${ciMs(last, runs)} ${last.milestones?.length === 1 && !runs.some((x) => x.supersededBy === last.id) ? 'is' : 'are'} in ${esc(last.merged.to)} <span class="muted">· ${last.skipped ? 'no full gate: only .md files changed' : `run #${last.id} · ${ciTook(last)} ${ciWhere(last)}`} · ${ago(last.merged.at)}</span></div>`);
   if (!lines.length) lines.push(`<div class="ci-line muted">No run yet: an approved milestone goes into ${esc(c.branch)}, its full gate runs here, and when it is green into ${esc(c.main ?? 'main')}.</div>`);
   const hosts = ui.ciHosts ?? []; // asked for on their own (ciHostsLoad): the board's state does not have them
   const down = hosts.length && !hosts.some((h) => h.ok);
   const lacks = hosts.filter((h) => h.missing?.length).map((h) => `${h.name} lacks ${h.missing.join(', ')}`);
   const warn = c.remote && (c.remoteWarn || down || lacks.length) ? `<span class="ci-warn" title="${esc([c.remoteWarn ? `Last run here instead: ${c.remoteWarn.why}` : '', down ? 'No build Mac answers.' : '', ...lacks].filter(Boolean).join('\n'))}">⚠</span>` : '';
   const remote = `<button class="ci-remote" type="button" ${AGENT_TOKEN ? '' : 'disabled'} data-ci-remote aria-pressed="${c.remote}" title="${c.remote ? 'Full gates run on a build Mac (offload), here when none answers. Click: always here.' : 'Full gates run on this computer. Click: on a build Mac when one answers (set them up in the offload icon).'}">☁ Remote ${c.remote ? 'on' : 'off'}</button>${warn}`;
-  const table = runs.length ? `<details class="ci-runs" ${ui.ciRunsOpen ? 'open' : ''} data-ci-runs><summary>Last runs</summary><table>${runs.slice(0, 10).map((r) => `<tr><td>#${r.id}</td><td class="ci-st ${r.state}">${CI_ST[r.state] ?? esc(r.state)}${r.kind === 'fix' ? ' · fix' : r.kind === 'rerun' ? ' · again' : ''}</td><td>${ciMs(r)}</td><td class="muted">${ciTook(r)} ${ciWhere(r)}${r.fallback ? ' <span class="ci-warn" title="' + esc(r.fallback) + '">⚠</span>' : ''}${r.stopReason ? ` · ${esc(r.stopReason)}` : ''}${r.supersededBy ? ` · in run #${r.supersededBy}` : ''}</td><td>${AGENT_TOKEN && r.log ? `<button class="link" type="button" data-ci-log="${r.id}">Log</button>` : ''}</td></tr>`).join('')}</table></details>` : '';
-  const cls = reds.some((r) => !againOf(r) && !fixOf(r)) ? 'red' : runs.some((x) => x.state === 'running') ? 'run' : '';
+  const table = runs.length ? `<details class="ci-runs" ${ui.ciRunsOpen ? 'open' : ''} data-ci-runs><summary>Last runs</summary><table>${runs.slice(0, 10).map((r) => `<tr><td>#${r.id}</td><td class="ci-st ${r.state}">${CI_ST[r.state] ?? esc(r.state)}${r.kind === 'fix' ? ' · fix' : r.kind === 'rerun' ? ' · again' : ''}</td><td>${ciMs(r)}</td><td class="muted">${ciTook(r)} ${ciWhere(r)}${r.fallback ? ' <span class="ci-warn" title="' + esc(r.fallback) + '">⚠</span>' : ''}${r.skipped ? 'only .md files changed, no gate' : ''}${r.stopReason ? ` · ${esc(r.stopReason)}` : ''}${r.supersededBy ? ` · in run #${r.supersededBy}` : ''}</td><td>${AGENT_TOKEN && r.log ? `<button class="link" type="button" data-ci-log="${r.id}">Log</button>` : ''}</td></tr>`).join('')}</table></details>` : '';
+  const cls = reds.some((r) => !caredFor(r)) ? 'red' : runs.some((x) => x.state === 'running') ? 'run' : '';
   return `<div class="rv-banner ci-banner ${cls}"><div class="ci-line"><span class="label" style="margin:0">Local CI</span><span class="muted" style="font-size:12px">${esc(c.branch)} · ${c.ahead} ahead of ${esc(c.main ?? 'main')}</span><span class="rv-banner-b">${remote}</span></div>${lines.join('')}${table}</div>`;
 }
 const ciPost = (what, body) => fetch(withProject(`/api/ci/${what}`), { method: 'POST', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: JSON.stringify(body) })
@@ -8186,7 +8251,7 @@ function renderOverview(o) {
   $('git-btn').hidden = true;
   const prev = new Map((ui.overview?.projects ?? []).map((p) => [p.id, p.lastEvent?.t ?? 0]));
   ui.overview = o;
-  const list = ovSort(o.projects, ovActive);
+  const list = ovSort(ovCards(o.projects), ovActive);
   const working = list.filter((p) => p.current?.status === 'in-progress').length;
   const nP = `${list.length} project${list.length === 1 ? '' : 's'}`;
   $('title').innerHTML = `OpenSpec <span>· ${nP}</span>`;
@@ -8195,8 +8260,8 @@ function renderOverview(o) {
   const order = ['archived', 'complete', 'in-progress', 'specified', 'proposed', 'missing'];
   const card = (p) => {
     if (p.loading) return `<a class="panel ov-card" href="${esc(hrefFor(p.id))}"><div class="ov-top"><span class="ov-name">${labelHtml(p.label ?? p.name)}</span></div><div class="ov-empty">Reading openspec/…</div></a>`;
-    const c = p.current, sess = AGENT_TOKEN ? ovSessHtml(ovSessOf(p.id)) : '', gate = ovGateHtml(p.gates) + ovReviewHtml(p.reviews);
-    const need = ovMarked(p.id, ovNeeds(ovSessOf(p.id), p.reviews));
+    const c = p.current, sess = AGENT_TOKEN ? ovSessHtml(ovSessAll(p)) : '', gate = ovGateHtml(p.gates) + ovReviewHtml(p.reviews);
+    const need = ovMarked(p.id, ovNeeds(ovSessAll(p), p.reviews));
     const fresh = prev.has(p.id) && (p.lastEvent?.t ?? 0) > prev.get(p.id);
     const n = Object.entries(p.counts).filter(([k]) => k !== 'parking' && k !== 'idea').reduce((a, [, v]) => a + v, 0) || 1;
     const cur = c ? `<div class="ov-cur">
@@ -8212,6 +8277,7 @@ function renderOverview(o) {
       <div class="ov-stack" title="${order.filter((k) => p.counts[k]).map((k) => `${STATUS[k].label}: ${p.counts[k]}`).join(' · ')}">${order.filter((k) => p.counts[k]).map((k) => `<span style="width:${(p.counts[k] / n) * 100}%;background:${stVar(k)}"></span>`).join('')}</div>
       <div class="ov-row"><span class="num">${p.done}/${p.changes} changes done</span><span class="num">${p.totals.done}/${p.totals.total} tasks</span>${p.milestone ? `<span>${esc(p.milestone.id)} ${esc(p.milestone.title)} · <span class="num">${p.milestone.done}/${p.milestone.total}</span></span>` : ''}</div>
       ${sess || gate ? `<div class="ov-row">${sess}${gate}</div>` : ''}
+      ${p.worktrees.length ? `<div class="ov-row"><span title="Worked on in worktrees of their own; open the project to get there">⑂ in worktrees: ${esc(p.worktrees.map((x) => x.line ?? x.label ?? x.name).join(', '))}</span></div>` : ''}
       <div class="ov-row"><span>last activity ${ago(ovActive(p))}</span>${p.filesLast15m ? `<span class="num">${p.filesLast15m} files written in 15 min</span>` : ''}${p.invalid ? `<span class="warn">✕ ${p.invalid} failing validation</span>` : ''}${p.agent?.session ? `<span><span class="dot on"></span>session on ${esc(title(p.agent.session))}</span>` : p.agent?.external && !sess ? '<span><span class="dot on"></span>Claude Code active</span>' : ''}${p.agent?.queued ? `<span>${p.agent.queued} message${p.agent.queued > 1 ? 's' : ''} queued</span>` : ''}${p.cli?.error ? '<span class="warn">CLI error</span>' : ''}</div>
       ${AGENT_TOKEN ? `<div class="ov-acts"><button class="link" type="button" data-proj-act="archive" data-id="${esc(p.id)}" data-name="${esc(p.label ?? p.name)}" title="Stop following it for now; it stays below, folded, with its last status">Archive</button><button class="link" type="button" data-proj-act="unfollow" data-id="${esc(p.id)}" data-name="${esc(p.label ?? p.name)}" title="Stop following it; its files stay as they are">Unfollow</button></div>` : ''}
       ${need ? '<span class="ov-need"></span>' : ''}

@@ -192,6 +192,7 @@ async function readChange(root, dir, name, location, archivedAt = null) {
     why: sectionParagraph(proposal, 'Why'),
     specs,
     tasks,
+    started: /^Started:[ \t]*\S/m.test(tasksMd ?? ''), // written before the first code change: in progress before a task is ticked
     files,
     lastModified: lastModified || null,
   };
@@ -223,7 +224,7 @@ function statusOf(c) {
   if (c.parkingLot) return 'parking';
   if (c.idea && !c.inRoadmap) return 'idea';
   if (c.tasks && c.tasks.total > 0 && c.tasks.done === c.tasks.total) return 'complete';
-  if (c.tasks && c.tasks.done > 0) return 'in-progress';
+  if (c.tasks && (c.tasks.done > 0 || c.started)) return 'in-progress';
   if (c.artifacts.tasks || c.artifacts.design || c.artifacts.specs) return 'specified';
   return 'proposed';
 }
@@ -629,19 +630,44 @@ function pruneSnapshots(dir) {
 async function parallelLines(root) {
   const ws = await parallel.worktrees(root);
   if (!ws.length) return null;
-  const main = await parallel.mainBranch(root);
+  const main = await parallel.mainBranch(root), fixes = await ciFixes(root);
   return Promise.all(ws.map(async (w) => {
     const merged = await parallel.isDone(root, w, main);
     const st = await gitRead(w.path, ['status', '--porcelain']);
-    return { milestone: w.milestone, dir: w.path, branch: w.branch, merged, clean: !!st && !st.out.trim(), project: projects.find((p) => p.root === w.path || p.root === realOf(w.path))?.id ?? null, level: w.line?.level ?? null };
+    return { milestone: w.milestone, dir: w.path, branch: w.branch, merged, clean: !!st && !st.out.trim(), project: projects.find((p) => p.root === w.path || p.root === realOf(w.path))?.id ?? null, level: w.line?.level ?? null, tidy: AGENT && isFix(w, fixes), open: sessionOpenIn(w.path) };
   }));
 }
+// is any Claude Code process open in this folder or below it (idle ones and those the board does not list, too)
+function sessionOpenIn(dir) {
+  const sessions = path.join(CLAUDE_DIR, 'sessions'), top = realOf(dir) + path.sep;
+  const recs = (() => { try { return fs.readdirSync(sessions); } catch { return []; } })().filter((f) => f.endsWith('.json')).map((f) => jsonOf(readSync(path.join(sessions, f)), null))
+    .filter((d) => d?.cwd && Number.isInteger(d.pid) && (realOf(d.cwd) + path.sep).startsWith(top))
+    .filter((d) => { try { process.kill(d.pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } });
+  const starts = procStarts(recs.filter((d) => isPsDate(d.procStart)).map((d) => d.pid));
+  return recs.some((d) => sameProcess(d, starts)) || projects.some((p) => (realOf(p.root) + path.sep).startsWith(top) && p.agent?.busy());
+}
+const ciFixes = async (root) => (await ciFor(root).then((c) => c?.status()).catch(() => null))?.fixes ?? {};
+const isFix = (w, fixes) => [w.milestone, ...(w.line?.earlier ?? [])].some((m) => m in fixes);
+// the worktree of a gate fix goes by itself once the fix is in main (so its gate was green), the folder is clean and no
+// session is open in it; those of other milestones wait for "Remove the worktree"
+let tidying = null;
+const tidyFixes = () => (tidying ??= (async () => {
+  for (const p of projects.filter((x) => !x.worktreeOf)) {
+    const ws = await parallel.worktrees(p.root).catch(() => []);
+    if (!ws.length) continue;
+    const fixes = await ciFixes(p.root), main = await parallel.mainBranch(p.root);
+    for (const w of ws) {
+      if (!w.milestone || !isFix(w, fixes) || sessionOpenIn(w.path) || !(await parallel.isDone(p.root, w, main))) continue;
+      try { await parallel.remove(p.root, w.milestone); p.schedule(50); } catch { /* e.g. changes that are not committed: the board says so */ }
+    }
+  }
+})().finally(() => { tidying = null; }));
 // the open gate fixes (🛠, ciFix; until a green run resolves them) worked on in worktrees of the repository `root` belongs to (its main folder or one of its
 // worktrees): the milestone, the worktree's project and the main folder's, for the button of their session
 function gateFixes(root) {
   const main = root.replace(/\.worktrees[\\/][^\\/]+$/, ''), of = projects.find((p) => p.root === main)?.id ?? null;
   return projects.filter((p) => p.root.startsWith(`${main}.worktrees${path.sep}`) && p.state?.line?.milestone && ci.fixOpen(p.state.ci, p.state.line.milestone))
-    .map((p) => ({ milestone: p.state.line.milestone, project: p.id, main: of }));
+    .map((p) => ({ milestone: p.state.line.milestone, project: p.id, main: of, over: ci.fixOver(p.state.ci, p.state.line.milestone) })); // over: no icon, but its page still shows the main folder's
 }
 function createProject(root, id, historyFile, onChange) {
   const OPENSPEC = path.join(root, 'openspec');
@@ -987,7 +1013,8 @@ function createProject(root, id, historyFile, onChange) {
   // The overview: what someone glancing at several projects needs, computed from the full state.
   function summary() {
     const s = project.state;
-    if (!s) return { id, name: project.name, root, label: labelOf(root), displayPath: displayPath(root), loading: true };
+    const worktreeOf = project.worktreeOf ?? null; // a parallel milestone or a gate fix: it shows on that project's card
+    if (!s) return { id, worktreeOf, name: project.name, root, label: labelOf(root), displayPath: displayPath(root), loading: true };
     const rank = { 'in-progress': 0, complete: 1, specified: 2 };
     const active = s.changes.filter((c) => c.status in rank)
       .sort((a, b) => rank[a.status] - rank[b.status] || (b.lastModified ?? 0) - (a.lastModified ?? 0));
@@ -1002,7 +1029,7 @@ function createProject(root, id, historyFile, onChange) {
     const msChanges = ms ? s.changes.filter((c) => c.milestone === ms.id) : [];
     const lastActivity = Math.max(s.events[0]?.t ?? 0, s.workspace.recent[0]?.mtime ?? 0, project.agent?.activity() ?? 0, ...s.changes.map((c) => c.lastModified ?? 0)) || null;
     return {
-      id, name: s.project, root, label: labelOf(root), displayPath: displayPath(root),
+      id, worktreeOf, line: s.line?.milestone ?? null, name: s.project, root, label: labelOf(root), displayPath: displayPath(root),
       totals: s.totals,
       counts,
       changes: s.changes.filter(isTicket).length,
@@ -1034,7 +1061,10 @@ function createProject(root, id, historyFile, onChange) {
 
   async function timeline() {
     const g = await gitTimeline(root);
-    return mergeTimeline(g, history.events, project.state?.changes ?? []);
+    const changes = project.state?.changes ?? [], at = new Map(changes.map((c) => [c.name, STATUS_RANK[c.status] ?? -1]));
+    // the steps of its tickets in worktrees, also in removed ones; never further than the ticket is here
+    const there = (await worktreeEvents(root)).filter((e) => (e.kind === 'status' ? STATUS_RANK[e.to] <= at.get(e.change) : e.kind === 'task-done' && at.get(e.change) >= STATUS_RANK.complete));
+    return mergeTimeline(g, [...history.events, ...there], changes);
   }
 
   const atDir = (h) => { const d = atDirs.get(String(h ?? '')); return d && fs.existsSync(path.join(d, 'ok')) ? d : null; };
@@ -3672,6 +3702,17 @@ const historyFor = (root) => {
   if (historyArg) return uniqueRoots.length === 1 && historyArg.endsWith('.json') ? historyArg : path.join(historyArg, file);
   return path.join(STATE_DIR, file);
 };
+// what was recorded in the worktrees of a project (<project>.worktrees/<name>): git only knows their commits, so a
+// ticket done there would go from draft to archived. The files stay when a worktree goes; their names tell whose they are
+async function worktreeEvents(root) {
+  const fileOf = (name) => historyFor(path.join(`${root}.worktrees`, name)), dir = path.dirname(fileOf('x')), out = [];
+  for (const f of await fsp.readdir(dir).catch(() => [])) {
+    const name = f.match(/^(.+)-[0-9a-f]{8}\.json$/)?.[1];
+    if (!name || fileOf(name) !== path.join(dir, f)) continue;
+    try { out.push(...(JSON.parse(await fsp.readFile(path.join(dir, f), 'utf8')).events ?? [])); } catch { /* being written: next time */ }
+  }
+  return out;
+}
 
 let systemLoad = null; // system.mjs, from the first request on
 const overviewClients = new Set();
@@ -4080,7 +4121,9 @@ async function syncWorktrees() {
     for (const w of ws) {
       if (!w.milestone || !fs.existsSync(path.join(w.path, 'openspec'))) continue;
       let real = w.path; try { real = fs.realpathSync(w.path); } catch { continue; }
-      if (projects.some((x) => x.root === real) || isParked(real)) continue;
+      const has = projects.find((x) => x.root === real);
+      if (has?.worktreeOf) WT_LABEL.set(real, `${p.name} · ${w.milestone}`); // it may have gone on with another milestone
+      if (has || isParked(real)) continue;
       WT_LABEL.set(real, `${p.name} · ${w.milestone}`);
       const q = addProject(real, `${p.id}--${w.milestone.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`);
       q.worktreeOf = p.id;
@@ -4111,7 +4154,7 @@ async function ciFor(root) { // the main checkout's config decides, also for a w
   let c = ciByRepo.get(common);
   if (c) return c;
   let t = null;
-  const changed = () => { clearTimeout(t); t = setTimeout(() => { for (const p of projects) if (p.root === main || p.root.startsWith(`${main}.worktrees${path.sep}`)) p.schedule(100); }, 300); };
+  const changed = () => { clearTimeout(t); t = setTimeout(() => { for (const p of projects) if (p.root === main || p.root.startsWith(`${main}.worktrees${path.sep}`)) p.schedule(100); if (AGENT) tidyFixes().then(syncWorktrees).catch(() => {}); }, 300); };
   c = ci.create(main, { onChange: changed, log: (m) => console.log(`  ${m}`), remote: process.platform === 'darwin' ? ci.offloadRunner(offload) : null });
   ciByRepo.set(common, c);
   await ci.ensureBranch(main).catch((e) => console.log(`  local CI: ${e.message}`));
@@ -4134,11 +4177,16 @@ async function ciFix(p, c, id) {
     let n = 1; while (used.has(`${of}.${n}`)) n++;
     fix = `${of}.${n}`;
   }
-  const made = await parallel.create(c.root, p.state ?? {}, { milestone: fix, from: ci.BRANCH });
+  // the fix of a fix goes on in the earlier one's worktree, where its session is; not while a session works there
+  // (also its sub-agents, or a command it left running, e.g. tests)
+  const after = run.fix ? null : run.milestones.find((m) => st.fixes?.[m]), old = after && (await parallel.worktrees(c.root)).find((w) => w.milestone === after);
+  const busy = old && runningSessions().some((x) => (!x.waiting || x.shell || Date.now() - (x.agentAt ?? 0) < 2 * 60e3) && `${realOf(x.cwd)}${path.sep}`.startsWith(`${realOf(old.path)}${path.sep}`));
+  const made = (old && !busy ? await parallel.next(c.root, { after, milestone: fix, from: ci.BRANCH }) : null) ?? await parallel.create(c.root, p.state ?? {}, { milestone: fix, from: ci.BRANCH });
   await c.action({ action: 'fix', id: run.id, fix });
   await syncWorktrees();
   let real = made.dir; try { real = fs.realpathSync(made.dir); } catch { /* listed below */ }
   const q = projects.find((x) => x.root === real);
+  q?.schedule(0); // its page shows the new milestone
   return { fix, milestone: of, run: run.id, file: run.report ?? '', branch: made.branch, dir: made.dir, project: q?.id ?? null };
 }
 
@@ -4809,4 +4857,4 @@ server.listen(PORT, HOST, () => {
   if (settings.lan.on) console.log(`  Phones and tablets: ${lanAddresses().map((a) => `http://${a}:${PORT}/`).join(' ') || 'no network address'} (paired devices, ${settings.lan.write ? 'read and write' : 'read-only'})`);
 });
 for (const p of projects) p.cliDebounced(); // first CLI run per project; later runs only when openspec/ changed
-syncWorktrees().catch(() => {}); setInterval(() => syncWorktrees().catch(() => {}), 30000);
+syncWorktrees().catch(() => {}); setInterval(() => (AGENT ? tidyFixes() : Promise.resolve()).then(syncWorktrees).catch(() => {}), 30000);

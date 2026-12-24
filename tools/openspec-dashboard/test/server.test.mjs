@@ -100,3 +100,30 @@ test('what Claude says arrives whole, and a session that is ending refuses a mes
   assert.equal(r.status, 409);
   assert.match(r.error, /ending/);
 });
+
+test('a ticket is in progress from its Started line on, before a task is ticked, and its history has every step', async () => {
+  const step = async (text, status) => {
+    put('app/openspec/changes/one/tasks.md', text);
+    await until(async () => (await get('/api/state')).changes.find((c) => c.name === 'one')?.status === status, status);
+  };
+  put('app/openspec/changes/one/proposal.md', '## Why\n\nOne.\n');
+  await step('# Tasks\n\n- [ ] 1.1 Only task\n', 'specified');
+  await step('# Tasks\n\nStarted:\n\n- [ ] 1.1 Only task, not started: no time\n', 'specified');
+  await step('# Tasks\n\nStarted: 2026-12-24 17:45\n\n- [ ] 1.1 Only task\n', 'in-progress');
+  await step('# Tasks\n\nStarted: 2026-12-24 17:45\n\n- [x] 1.1 Only task\n', 'complete');
+  const steps = (await get('/api/timeline')).transitions.filter((x) => x.change === 'one').map((x) => x.to);
+  assert.deepEqual(steps.slice(-3), ['specified', 'in-progress', 'complete']);
+});
+
+test('a ticket done in a worktree has every step in the project too, but none it has not reached there', async () => {
+  const { createHash } = await import('node:crypto');
+  const ev = (change, ...to) => to.map((x, i) => ({ t: Date.UTC(2026, 11, 1, 10, i), change, kind: 'status', to: x }));
+  const file = (wt) => `state/openspec-dashboard/m1-${createHash('sha256').update(wt).digest('hex').slice(0, 8)}.json`;
+  put(file(path.join(`${root}.worktrees`, 'm1')), JSON.stringify({ events: [...ev('there', 'specified', 'in-progress', 'complete', 'archived'), ...ev('two', 'specified', 'in-progress')] }));
+  put(file('/another/app.worktrees/m1'), JSON.stringify({ events: ev('there', 'proposed') }));
+  put('app/openspec/changes/archive/2026-12-01-there/tasks.md', '- [x] 1.1 A\n');
+  await until(async () => (await get('/api/state')).changes.find((c) => c.name === 'there')?.status === 'archived', 'archived');
+  const steps = async (name) => (await get('/api/timeline')).transitions.filter((x) => x.change === name).map((x) => x.to);
+  assert.deepEqual(await steps('there'), ['specified', 'in-progress', 'complete', 'archived']);
+  assert.ok(!(await steps('two')).some((x) => x !== 'proposed'));
+});

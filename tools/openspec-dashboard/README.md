@@ -269,7 +269,7 @@ not started can be changed, in the backlog.
 | Blocked | draft in `openspec/backlog/<name>.md` (or a change with only `proposal.md`), a hard prerequisite is not done |
 | Ready | same, all hard prerequisites done |
 | Specified | `design.md`, spec deltas or `tasks.md` written, no task checked |
-| In progress | at least one task checked |
+| In progress | a `Started:` line in `tasks.md`, or at least one task checked |
 | Tasks done | all tasks checked, not archived yet |
 | Archived | in `openspec/changes/archive/YYYY-MM-DD-<name>` |
 
@@ -342,10 +342,11 @@ An idea is an ordinary backlog draft with a marker after its title, so it stays 
 
 **Charts** (next to Board and Backlog, or `?view=charts`) shows, for the milestone picked above or all changes:
 
-- **Cumulative flow**: the number of changes per status over time; a band that widens is work piling up there.
+- **Cumulative flow**: the number of changes per status over time; a band that widens is work piling up there. Days
+  without a status change are left out (a dashed line), the others are equally wide.
 - **Milestone burn-up**: changes done against changes planned (the line rises when a change is added), with a
   forecast from the recent pace once two changes are done. It counts changes, not tasks, because tasks only exist
-  once a change is specified.
+  once a change is specified. Days without changes are left out here too; the forecast has the right quarter.
 - **Work in progress: age**: how long each open change has been in its status, against the typical (median) time
   of finished changes in that status; much longer than usual is flagged.
 - **Cycle time per change**: each change from specified to archived, split into specifying, implementing and
@@ -425,10 +426,12 @@ run of that revision. One scheduler per repository (git common dir) runs in the 
   one here and one on a build Mac (`local-ci-remote` there).
 - **Green:** exactly that revision goes into main (fast-forward, or a merge commit when main moved); a clean checkout
   of main follows, a dirty one makes it wait until it is clean. Every revision gets its own run.
+- **Only `.md` files** (compared with main when the run would start): no precheck and no gate, it goes into main at once
+  (`skipped: 'docs'`); **Run again** on a stopped or red run always runs.
 - **Red:** the failure lines and the log's tail go to `run-<id>-failure.md`; queued runs after it are held. A run
   whose failures are all those of an open red is linked to it (`duplicateOf`), and a running run that shows a known
   failure is stopped early and held. **🛠 Fix** creates the fix milestone `<id>.<n>` in a worktree from local-ci's tip
-  (`parallel.create` with `from`) and opens its ▶ dialog with the 🛠 Gate fix prompt. The fix's run covers the held
+  (`parallel.create` with `from`; the fix of a red fix goes on in that one's worktree, `parallel.next`, so its session can take it) and opens its ▶ dialog with the 🛠 Gate fix prompt. The fix's run covers the held
   runs it contains; green resolves the red. **Dismiss** and **Run anyway** let the rest go on without a fix;
   after **Run again** it waits for the new run.
 - **Remote:** ☁ Remote uses the offload's build Macs (`offload.runCommand`). No build Mac, a busy one for two minutes,
@@ -459,14 +462,15 @@ Likely causes (`high`) and possible ones (`medium`) need the developer's accepta
 Rows that are not on main yet block the start.
 
 **What starting does:**
-- The worktree is followed as a project of its own (`<project>--<id>`, labelled `<project> · <id>`).
+- The worktree is followed as a project of its own (`<project>--<id>`, labelled `<project> · <id>`); on the overview it belongs to the project's card.
 - The project's `.claude/settings.local.json` is copied into the worktree.
 - The line is recorded in `<git common dir>/openspec-dashboard/parallel.json`: its base, its target `staging-<id>`, the
   other lines, and the accepted causes.
 - The worktree's ▶ prompt makes the session check for collisions first, ask before it continues when it finds more,
   and hand the line over on `staging-<id>`, where the review merges it into main.
 
-**When the line is done:** once its own work is in main and the folder is clean, **Remove the worktree** runs
+**When the line is done:** once its own work is in main and the folder is clean, **Remove the worktree** (for a gate fix
+the dashboard itself, when no session is open in the folder; with `--agent`) runs
 `git worktree remove` and deletes `milestone/<id>` and `staging-<id>` if main has them. A worktree folder that is gone
 is no longer followed.
 
@@ -636,7 +640,7 @@ Started with `--agent`, the dashboard talks to Claude Code in two places:
     `localStorage` `osd-pip-dock`, kept across reloads; a click pops it out again). **Minimize** next to **Pop out**
     goes straight to that icon without opening the window (a window already popped out closes; the icon holds one
     session per project; the corner shows only the icon of the page's project, the overview has its own; the running session of a gate fix,
-    `gateFixes` in `GET /api/agent`, has an orange one above it by itself, on the main folder's and the worktree's page). Side by side, Pop out and Minimize are one group; in the 480px side panel icons only (title and
+    `gateFixes` in `GET /api/agent`, has an orange one above it by itself, with a ✕ while it is idle, on the main folder's and the worktree's page). Side by side, Pop out and Minimize are one group; in the 480px side panel icons only (title and
     `aria-label` name them), with their labels when maximized. Maximized while writing, **⤡ Restore** is hidden (Pop out does more); `Esc`
     shrinks the panel as before, and Close ✕ also ends the maximized view (`osd-chat-max` 0).
     The other panels on the right pop out too (the pop out icon before **⤢ Maximize**): a project's chat

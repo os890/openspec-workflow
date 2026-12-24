@@ -15,7 +15,8 @@ the full quality gate or a whole suite; a run whose output you are given for the
 1. For every scenario in the change's spec deltas: find the test or observable behaviour that proves it.
    Answer satisfied / not satisfied / partly, with the evidence (test name and file, command output).
 2. For every task in tasks.md: is its `verify:` criterion met? Ticked tasks whose criterion is not met are gaps.
-3. Definition of Done: the ticket's affected tests green, every scenario satisfied, every task criterion met, no TODO left
+3. `Skipped:` lines in tasks.md: was the step really not possible for this ticket? If it was possible, it is a gap.
+4. Definition of Done: the ticket's affected tests green, every scenario satisfied, every task criterion met, no TODO left
    for this change.
 
 Answer with a table per scenario and per task (item, result, evidence), then a list of gaps, each with what is

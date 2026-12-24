@@ -27,6 +27,18 @@ test('not on other projects, not once the session has ended, not while it is pop
   assert.deepEqual(sids(docked, 'app', { ...onMain, elsewhere: [{ ...fix, ended: true }] }), ['main:main-1']);
   assert.deepEqual(sids(docked, 'app', onMain, 'fix-1'), ['main:main-1']);
 });
+test('a fix that another one took over has no icon; its page still shows the main one', () => {
+  const over = [{ ...gateFixes[0], over: true }];
+  assert.deepEqual(sids(docked, 'app', { ...onMain, gateFixes: over }), ['main:main-1']);
+  assert.deepEqual(sids(docked, 'app--m5-1', { ...onFix, gateFixes: over }), ['main:main-1']);
+});
+test('an idle gate fix can be removed, until it works again', () => {
+  const fixes = new Function(`${src}; return pipFixes;`)(), idle = { ...fix, waiting: true, since: 7 };
+  const shown = (x, off) => fixes({ gateFixes, sessions: [], elsewhere: [x] }, 'app', off).map((f) => f.idle);
+  assert.deepEqual([shown(fix, {}), shown(idle, {}), shown(idle, { 'fix-1': 7 })], [[false], [true], []]);
+  // it works again; it did, and is idle since later; its sub-agents work, or a command it started
+  assert.deepEqual([shown({ ...idle, waiting: false }, { 'fix-1': 7 }), shown({ ...idle, since: 9 }, { 'fix-1': 7 }), shown({ ...idle, agentsWorking: 1 }, { 'fix-1': 7 }), shown({ ...idle, shell: true }, { 'fix-1': 7 })], [[false], [true], [false], [false]]);
+});
 test('the latest session of a worktree; one minimized there before is not shown twice; its other panels stay', () => {
   const view = { ...onMain, elsewhere: [fix, { ...fix, sessionId: 'fix-2', startedAt: 9 }] };
   assert.deepEqual(sids(docked, 'app', view), ['main:main-1', 'fix:fix-2']);

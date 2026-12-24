@@ -52,3 +52,23 @@ test('the main folder is busy: a worktree needs the planning on the branch it st
   git(dir, 'branch', '-f', 'local-ci', 'staging');
   assert.equal(await base('local-ci'), null);
 });
+test('the fix of a red fix goes on in the same worktree, with a branch and a line of its own', async () => {
+  const { dir, wt } = await setup();
+  put(wt, 'fix.txt', 'fix'); git(wt, 'branch', 'staging-m5.1');
+  const next = (o = {}) => parallel.next(dir, { after: 'M5.1', milestone: 'M5.2', from: 'local-ci', ...o });
+  assert.equal(await next(), null, 'not approved into local-ci yet');
+  git(dir, 'checkout', '-q', 'local-ci'); git(dir, 'merge', '-q', '--no-ff', '-m', 'approve', 'milestone/m5.1'); git(dir, 'checkout', '-q', 'staging');
+  fs.writeFileSync(path.join(wt, 'fix.txt'), 'more');
+  assert.equal(await next(), null, 'not committed');
+  git(wt, 'checkout', 'fix.txt');
+  assert.equal(await next({ after: 'M9.1' }), null, 'no such worktree');
+  const r = await next();
+  assert.deepEqual([r.dir, r.branch, r.line.milestone, r.line.target, r.line.earlier], [wt, 'milestone/m5.2', 'M5.2', 'staging-m5.2', ['M5.1']]);
+  assert.equal(git(wt, 'rev-parse', 'HEAD'), git(dir, 'rev-parse', 'local-ci'));
+  assert.equal((await parallel.lineOf(wt)).milestone, 'M5.2');
+  assert.deepEqual((await parallel.worktrees(dir)).map((w) => [w.milestone, w.branch]), [['M5.2', 'milestone/m5.2']]);
+  // in main: the worktree goes, and the branches of both fixes
+  put(wt, 'fix2.txt', 'fix'); git(dir, 'branch', '-f', 'main', 'milestone/m5.2');
+  await parallel.remove(dir, 'M5.2');
+  assert.equal(git(dir, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/milestone/', 'refs/heads/staging-*'), '');
+});

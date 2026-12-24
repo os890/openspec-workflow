@@ -158,7 +158,7 @@ test('in parallel, a run that shows the failure of a red revision it contains is
     const m3 = onLocalCi(dir, 'slow-fail a::b', 'M3');
     await c.enqueue({ rev: m2, milestones: ['M2'] });
     await c.enqueue({ rev: m3, milestones: ['M3'] });
-    await until(c, (x) => x.runs.filter((r) => r.state === 'running').length === 2, 5000);
+    await until(c, (x) => x.runs.length === 2 && x.runs.every((r) => r.t0), 5000); // both started (they overlap only briefly)
     const t0 = Date.now();
     const s = await until(c, (x) => runOf(x, 1)?.state === 'red' && runOf(x, 2)?.state === 'held', 12000);
     assert.ok(Date.now() - t0 < 10000, 'stopped long before its 20 s');
@@ -471,4 +471,55 @@ test('the main checkout decides whether local CI is on, also for a worktree', as
   assert.equal((await ciFor('/r/app.worktrees/m1')).main, '/r/app');
   Object.assign(on, { '/r/app': false, '/r/app.worktrees/m1': true });
   assert.equal(await ciFor('/r/app.worktrees/m1'), null);
+});
+
+test('a fix that was red and has a fix of its own is over', () => {
+  const runs = (fix) => ({ fixes: { 'M2.1': 3, 'M2.2': 4 }, runs: [{ id: 4, state: 'red', milestones: ['M2.1'], fix }, { id: 3, state: 'red', milestones: ['M2'], fix: 'M2.1' }] });
+  assert.deepEqual([ci.fixOver(runs('M2.2'), 'M2.1'), ci.fixOver(runs('M2.2'), 'M2.2'), ci.fixOver(runs(null), 'M2.1'), ci.fixOver(null, 'M2.1')], [true, false, false, false]);
+});
+
+describe('a revision that brings only .md files to main', { concurrency: 3 }, () => {
+  const starts = (base) => { try { return fs.readFileSync(path.join(base, 'starts'), 'utf8').split('\n').filter(Boolean).length; } catch { return 0; } };
+  const setup = async () => { const r = repo(); commit(r.dir, 'ok', 'start'); git(r.dir, 'branch', 'local-ci'); return { ...r, c: ci.create(r.dir) }; };
+  // files: path -> text (null: deleted), committed on local-ci
+  const change = (dir, files, msg) => {
+    git(dir, 'checkout', '-q', 'local-ci');
+    for (const [f, text] of Object.entries(files)) { const p = path.join(dir, f); if (text === null) fs.rmSync(p); else { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); } }
+    git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', msg); const h = git(dir, 'rev-parse', 'HEAD'); git(dir, 'checkout', '-q', 'main'); return h;
+  };
+  test('goes there without a gate', async () => {
+    const { base, dir, c } = await setup();
+    try {
+      const rev = change(dir, { 'openspec/decisions/M1.md': 'accepted', 'README.MD': 'x' }, 'decisions');
+      await c.enqueue({ rev, milestones: ['M1b'] });
+      const r = (await until(c, (s) => s.runs[0]?.merged)).runs[0];
+      assert.deepEqual([r.state, r.skipped, starts(base), git(dir, 'rev-parse', 'main')], ['green', 'docs', 0, rev]);
+    } finally { await c.close?.(); }
+  });
+  test('any other file, also one renamed to .md, needs the gate', async () => {
+    const { base, dir, c } = await setup();
+    try {
+      await c.enqueue({ rev: change(dir, { 'a.md': '1', 'a.txt': '1' }, 'both') });
+      await until(c, (s) => s.runs[0]?.merged);
+      await c.enqueue({ rev: change(dir, { 'a.txt': null, 'b.md': '1' }, 'renamed') });
+      const s = await until(c, (x) => x.runs.length === 2 && x.runs.every((r) => r.merged));
+      assert.deepEqual([s.runs.map((r) => r.skipped ?? null), starts(base)], [[null, null], 2]);
+    } finally { await c.close?.(); }
+  });
+  test('behind a revision that is red it waits; behind a green one it needs no gate of its own', async () => {
+    const { base, dir, c } = await setup();
+    try {
+      await c.enqueue({ rev: onLocalCi(dir, 'fail one', 'code'), milestones: ['M2'] });
+      await c.enqueue({ rev: change(dir, { 'a.md': '1' }, 'docs'), milestones: ['M2b'] });
+      await until(c, (s) => s.runs.some((r) => r.id === 1 && r.state === 'red') && s.runs.some((r) => r.id === 2 && r.state === 'held'));
+      assert.notEqual(git(dir, 'rev-parse', 'main'), git(dir, 'rev-parse', 'local-ci'));
+      await c.enqueue({ rev: onLocalCi(dir, 'ok', 'fixed'), milestones: ['M2.1'], kind: 'fix' });
+      await c.action({ action: 'dismiss', id: 1 });
+      await until(c, (s) => s.runs.some((r) => r.id === 3 && r.merged));
+      const n = starts(base);
+      await c.enqueue({ rev: change(dir, { 'b.md': '1' }, 'more docs') });
+      const s = await until(c, (x) => x.runs.some((r) => r.id === 4 && r.merged));
+      assert.deepEqual([s.runs.find((r) => r.id === 4).skipped, starts(base)], ['docs', n]);
+    } finally { await c.close?.(); }
+  });
 });

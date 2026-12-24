@@ -33,7 +33,7 @@ test('a done turn is not finished while a command it started still runs', () => 
   assert.deepEqual(shown(s({ asking: true, shell: true })), ['blocked: session blocked: needs your answer · t5']);
 });
 test('the last activity counts sessions and their sub-agents; active projects keep their places', () => {
-  const at = new Function('ovSessOf', `${html.match(/const ovActive = .*/)[0]}; return ovActive;`)((id) => (id === 'a' ? [{ active: 9 }, {}] : []));
+  const at = new Function('ovSessOf', `${['ovSessAll', 'ovActive'].map((n) => html.match(new RegExp(`const ${n} = .*`))[0]).join('\n')}; return ovActive;`)((id) => (id === 'a' ? [{ active: 9 }, {}] : []));
   assert.deepEqual([at({ id: 'a', lastActivity: 5 }), at({ id: 'b', lastActivity: 5 }), at({ id: 'c' })], [9, 5, null]);
   const sort = new Function(`${html.slice(html.indexOf('function ovSort('), html.indexOf('// one entry per state'))}; return ovSort;`)();
   const now = 100 * 60e3, min = (m) => now - m * 60e3;
@@ -47,6 +47,12 @@ test('a card shows only the sessions of its own project', () => {
   const elsewhere = [s({ sessionId: 'a', projectId: 'app', asking: true }), s({ sessionId: 'b', projectId: 'app--m5-1', waiting: true }), s({ sessionId: 'c', projectId: null })];
   const of = new Function('ag', 'ovErrs', `${line}; return ovSessOf;`)({ view: { elsewhere } }, new Map([['b', { t: 5, error: true }]]));
   assert.deepEqual(['app', 'app--m5-1', 'blog'].map((id) => of(id).map((x) => [x.sessionId, x.error])), [[['a', false]], [['b', true]], []]);
+});
+test('one card per project, with the sessions and the activity of its worktrees', () => {
+  const lines = ['ovCards', 'ovSessAll', 'ovActive'].map((n) => html.match(new RegExp(`const ${n} = .*`))[0]).join('\n');
+  const { ovCards, ovSessAll, ovActive } = new Function('ovSessOf', `${lines}; return { ovCards, ovSessAll, ovActive };`)((id) => [{ id, active: id === 'app--m2' ? 7 : 1 }]);
+  const cards = ovCards([{ id: 'app' }, { id: 'app--m1', worktreeOf: 'app', lastActivity: 5 }, { id: 'app--m2', worktreeOf: 'app' }, { id: 'blog' }, { id: 'gone--m1', worktreeOf: 'gone' }]);
+  assert.deepEqual(cards.map((p) => [p.id, ovSessAll(p).map((x) => x.id), ovActive(p)]), [['app', ['app', 'app--m1', 'app--m2'], 7], ['blog', ['blog'], 1], ['gone--m1', ['gone--m1'], 1]]);
 });
 test('the line on a card: blocked sessions and pending reviews, not finished or working ones', () => {
   const needs = new Function(`${src}; return { ovNeeds, ovMarked, ovSeen };`)();

@@ -185,6 +185,8 @@ export function fixOpen(status, milestone) {
   const run = status?.runs?.find((r) => r.id === status.fixes?.[milestone]);
   return !!run && !run.resolvedBy;
 }
+// it was red itself and has a fix of its own by now: that one goes on
+export const fixOver = (status, milestone) => !!status?.runs?.some((r) => r.state === 'red' && r.fix && r.fix !== milestone && r.milestones?.includes(milestone));
 
 // the full gates running right now, for the project's card on the overview (from status())
 export const gatesRunning = (status) => (status?.runs ?? []).filter((r) => r.state === 'running')
@@ -372,6 +374,7 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     if (running >= max) return;
     for (const run of s.runs.filter((x) => x.state === 'queued').sort((a, b) => a.id - b.id)) {
       if (!(await revOf(root, run.rev))) { Object.assign(run, { state: 'stopped', stopReason: 'the revision is gone' }); continue; }
+      if (run.kind !== 'rerun' && (await onlyDocs(run.rev))) { Object.assign(run, { skipped: 'docs', t1: Date.now(), heldBy: null }); await passed(s, run); continue; } // "Run again" is a wish: it runs
       const red = await blockerOf(s, run);
       if (red) { Object.assign(run, { state: 'held', heldBy: red.id }); continue; }
       // the red runs whose failures would stop this one early (a parallel run that turns red meanwhile adds itself)
@@ -483,6 +486,23 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     if (!red && again && Date.now() - k.at > 1000) { k.at = Date.now(); knownReds(id).then(() => knownCheck(id, line, false)).catch(() => {}); }
   }
 
+  async function passed(s, run) {
+    run.state = 'green';
+    // the red runs it contains are fixed now (or were flaky): their follow-ups are done
+    for (const red of s.runs.filter((r) => r.state === 'red' && !r.resolvedBy && !r.dismissed)) if (await isAncestor(root, red.rev, run.rev)) red.resolvedBy = run.id;
+    // one that was linked to a red run that is done, but is not in this revision, stands for itself again
+    for (const r of s.runs) if (r.state === 'red' && !r.resolvedBy && s.runs.some((x) => x.id === r.duplicateOf && x.resolvedBy)) r.duplicateOf = null;
+    await promote(s, run);
+  }
+  // does it bring nothing but .md files to main (e.g. a review of accepted decisions)? Then nothing can fail, and it goes
+  // there without a gate. Asked when it would start: a revision before it that is red or still runs is not in main, so
+  // its files count too. No renames: code that became .md counts as code that is gone
+  async function onlyDocs(rev) {
+    const r = await git(root, ['diff', '--name-only', '--no-renames', '-z', `refs/heads/${await mainBranch(root)}...${rev}`]); // ...: since they parted
+    const changed = r.out.split('\0').filter(Boolean);
+    return r.code === 0 && changed.length > 0 && changed.every((f) => /\.md$/i.test(f));
+  }
+
   async function finish(id, result, failures, stopped) {
     await update(async (s) => {
       const run = s.runs.find((x) => x.id === id);
@@ -495,12 +515,7 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
       if (stopped?.shutdown) { Object.assign(run, { state: 'queued', restarts: (run.restarts ?? 0) + 1 }); return; } // the next dashboard runs it
       if (stopped) { Object.assign(run, { state: 'stopped', stopReason: stopped.reason ?? 'stopped' }); return; }
       if (result.code === 0) {
-        run.state = 'green';
-        // the red runs it contains are fixed now (or were flaky): their follow-ups are done
-        for (const red of s.runs.filter((r) => r.state === 'red' && !r.resolvedBy && !r.dismissed)) if (await isAncestor(root, red.rev, run.rev)) red.resolvedBy = run.id;
-        // one that was linked to a red run that is done, but is not in this revision, stands for itself again
-        for (const r of s.runs) if (r.state === 'red' && !r.resolvedBy && s.runs.some((x) => x.id === r.duplicateOf && x.resolvedBy)) r.duplicateOf = null;
-        await promote(s, run);
+        await passed(s, run);
         return;
       }
       run.state = 'red';

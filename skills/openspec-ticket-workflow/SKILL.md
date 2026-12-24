@@ -92,7 +92,19 @@ review it later in the OpenSpec dashboard.
 
 ## The workflow
 
-Work through the steps in order. Do not skip a step; if a step does not apply (no docs affected), say so.
+Work through the steps in order. In the regular workflow no step and no status is skipped. The only exception: it is not
+possible for this ticket or task (e.g. no docs are affected). Small, urgent, obvious or already done is no reason. Say
+so, and record it below the heading of `tasks.md`: `Skipped: <step or status>: <why it is not possible>`.
+
+Every ticket, however small, also passes every OpenSpec status, in this order. Set each one when it is true, in an edit
+of its own: never two in one command, never afterwards.
+
+| Status | Set by | Only when |
+|---|---|---|
+| Specified | `proposal.md`, `design.md`, spec deltas, `tasks.md` with every task open | before any code; `openspec validate <name>` passes |
+| In progress | the line `Started: <date time>` below the heading of `tasks.md` | before the first code change |
+| Tasks done | each task ticked on its own | its `verify:` check ran and passed; tasks may run in parallel |
+| Archived | `openspec archive <name>` | every task is ticked, and steps 4 to 9 are done |
 
 1. **Elaborate just in time.** If the change is still a backlog draft, create it (`openspec new change <name>`)
    and move the draft in as `proposal.md`. Write `design.md`, the spec deltas and `tasks.md`
@@ -100,9 +112,9 @@ Work through the steps in order. Do not skip a step; if a step does not apply (n
    observable behaviour>`, as narrow as the task (one test file or filter, not the suite); spec scenarios are the
    ticket's acceptance criteria; the last task is "the affected tests are green", naming them. Run `openspec validate <name>` and fix what it reports. Design it to fit the existing structure: the
    quickest way to the ticket's goal is not the right one when it leaves the code harder to change.
-2. **Implement with tests** (`/openspec-apply-change`). Tick a task in `tasks.md` only when its `verify:`
-   criterion is met, not when the code is written. Before running tests for a task, do the impact check and run only
-   the affected tests.
+2. **Implement with tests** (`/openspec-apply-change`). Set the ticket in progress first. Every task goes through its
+   steps too: implement, impact check, only the affected tests, then tick it as soon as its `verify:` criterion is met
+   (not when the code is written). Never tick all of them at the end.
 3. **Affected tests of the ticket.** Impact check over the whole ticket; run what is not green yet for the current
    code. Red: fix and repeat what failed. Never lower a threshold, skip a check or weaken a test to get green.
 4. **Acceptance check.** Start a fresh agent with the "Acceptance check" prompt from
@@ -281,8 +293,8 @@ goal is that the two lines never touch the same code, so they merge without conf
    The developer reviews `staging-<id>` against main in the dashboard, which merges it into main once approved. This
    holds without the review strategy too: the review of a parallel line is where it reaches main. A rework after
    requested changes branches from `staging-<id>` in the same worktree and goes back into it.
-4. **Afterwards.** Once the work is in main, the dashboard offers to remove the worktree. Removing it also deletes the
-   merged branches `milestone/<id>` and `staging-<id>`.
+4. **Afterwards.** Once the work is in main, the dashboard offers to remove the worktree (that of a gate fix goes by itself
+   once no session is open in it). Removing it also deletes the merged branches `milestone/<id>` and `staging-<id>`.
 
 ## Local CI (the full gate on local-ci)
 
@@ -300,9 +312,11 @@ localCi:
   last row is archived and they are green. Never run the full gate yourself to be sure: it runs on local-ci.
 - **After the approval:** the dashboard merges the reviewed staging into `local-ci` and queues a run of that revision:
   in a worktree of its own (`<project>.worktrees/local-ci`), one run after the other, the precheck first. Green:
-  exactly that revision goes into main. Every approved revision gets its own run. Meanwhile the sessions go on.
+  exactly that revision goes into main. Every approved revision gets its own run, except one
+  that changes only `.md` files: it goes into main at once. Meanwhile the sessions go on.
 - **Red:** the revisions after it are held. 🛠 Fix on the board creates the worktree of the fix milestone `<id>.<n>`
   "Gate fix of <id>" on `milestone/<id>.<n>`, from local-ci's tip, and hands it to a session with the failure report.
+  The fix of a red fix goes on in the same worktree: the folder keeps its name, the branch and the milestone are new.
   Plan it like a rework milestone (status `rework`, rows with letters after the last row of `<id>`, a backlog draft
   that quotes the failure), fix it with the ticket workflow, and hand it over into `staging-<id>.<n>` (from
   `local-ci`) with `Milestone <id>.<n> "Gate fix of <id>" → staging-<id>.<n>`. Its approval releases what was held:

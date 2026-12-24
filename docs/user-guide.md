@@ -554,7 +554,7 @@ the dashboard's bottom right corner (it stays after a reload): a click pops the 
 write session is always one click away; its ✕ removes the icon. Each project has one such icon and the corner
 shows only the current project's: for another project's, switch to it in the project list and click it there.
 While a session works on a gate fix (**🛠 Fix…**), it gets an orange icon above the green one, by itself, on the
-project's page and on the worktree's: green opens your main session, orange the fix. It goes away once the full gate is green with the fix (or its session ends). **Minimize** next to **Pop out** goes there straight
+project's page and on the worktree's: green opens your main session, orange the fix. It goes away once the full gate is green with the fix, its session ends, or the next fix takes over; while its session is idle, ✕ removes it until it works again. **Minimize** next to **Pop out** goes there straight
 away, without the window first: for a session you'll want later, not right now. In the side panel the three sit
 together as small icons (hover for the name); maximized they have their labels, and there is no **⤡ Restore** next
 to them while you write (`Esc` or **Close ✕** brings back the side panel).
@@ -726,11 +726,13 @@ runs later, while the next milestone goes on:
 - **Approve** merges staging into the branch `local-ci`, not into main. The dashboard runs the full gate on exactly
   that revision, in a worktree of its own (`<project>.worktrees/local-ci`), one run after the other.
 - **Green:** that revision goes into main. A milestone approved meanwhile gets its own run afterwards.
+- **Only `.md` files changed** (e.g. a review of decisions you accepted): it goes into main without a full gate.
 - **Red:** the board shows **✕ Full gate red for M2** with the failing tests, **Log**, **Run again** and **Dismiss**
-  (only the line and **Log** while its fix or a new run is in the gate).
+  (not while a session works on its fix, the fix waits for your review, or it or a new run is in the gate).
   Milestones approved after it wait (**⏸ M3 waits for the fix**). **🛠 Fix…** creates the fix milestone
   (`M2.1 "Gate fix of M2"`) in a worktree from `local-ci` and opens its ▶ dialog with the failure report; a session
-  there fixes it like a rework, and you review and approve it as usual. Its run then checks everything together, and
+  there fixes it like a rework, and you review and approve it as usual. When the fix is red itself, the next one goes
+  on in the same worktree, and the dialog offers its session first. Its run then checks everything together, and
   M2, M3 and the fix go into main.
 - **The same failure** in another run gets no second fix: that run is linked to the first, or stopped early.
 - **☁ Remote** runs the gates on a build Mac of the offload (☰ › offload). When none answers, the run goes here and
@@ -778,7 +780,8 @@ a worktree: commit its planning to main first.
   the milestone over on its own staging branch (`staging-m4`).
 - You review it like any milestone (**Review…**). Approving merges it into main, also for projects that don't use the
   staging review otherwise.
-- Afterwards **Remove the worktree** removes the folder and its merged branches.
+- Afterwards **Remove the worktree** removes the folder and its merged branches. The worktree of a gate fix goes by itself
+  once no session is open in it.
 
 ▶ on the milestone the main folder works on continues there as before. When the main folder is free, a new milestone
 starts there, after the same check against the worktrees.
