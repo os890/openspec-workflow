@@ -137,7 +137,8 @@ const areasOf = (c) => new Set(String(c.context ?? '').split(/[,;/]/).map((x) =>
 const inProgress = (changes, id) => { const cs = changes.filter((c) => c.milestone === id); return cs.some((c) => c.status !== 'archived') && cs.some((c) => !NOT_STARTED.has(c.status)); };
 // the milestones in progress: in the main checkout (one has started or done tickets and is not finished), and in the
 // worktrees (their milestone)
-async function runningLines(root, state, candidate) {
+// (a worktree whose work is all in `from`, where new work starts, e.g. approved into local-ci, is none any more)
+async function runningLines(root, state, candidate, from) {
   const ms = state.milestones ?? [], changes = state.changes ?? [];
   const cur = (await git(root, ['rev-parse', '--abbrev-ref', 'HEAD'])).out.trim();
   const out = [];
@@ -147,12 +148,13 @@ async function runningLines(root, state, candidate) {
   }
   for (const w of await worktrees(root)) {
     if (!w.milestone || w.milestone === candidate || out.some((x) => x.milestone === w.milestone)) continue;
+    if ((await isDone(root, w, from)) && !(await git(w.path, ['status', '--porcelain'])).out.trim()) continue;
     out.push({ milestone: w.milestone, title: ms.find((m) => m.id === w.milestone)?.title ?? '', where: 'worktree', dir: w.path, branch: w.branch });
   }
   return out;
 }
 
-// what changed on a line so far: its branch against main, and the files changed but not committed in its folder
+// what changed on a line so far: its branch against main (or local-ci, where new work starts), and the files changed but not committed in its folder
 async function changedOn(line, main) {
   const files = new Set();
   if (line.branch && line.branch !== main && line.branch !== 'HEAD') {
@@ -165,21 +167,23 @@ async function changedOn(line, main) {
 }
 
 // the collision check: the causes that could make the merge of the two lines hard; "high" and "medium" warn
-export async function check(root, state, candidate) {
+// from: the branch a new worktree starts from (local-ci with local CI, else main)
+export async function check(root, state, candidate, { from = null } = {}) {
   const ms = state.milestones ?? [], changes = state.changes ?? [];
   const m = ms.find((x) => x.id === candidate);
   if (!m) throw httpError(404, `No milestone ${candidate}.`);
   const main = await mainBranch(root);
   if (!main) throw httpError(409, 'There is no main (or master) branch.');
-  const running = await runningLines(root, state, candidate);
+  from ??= main;
+  const running = await runningLines(root, state, candidate, from), mainBusy = running.some((x) => x.where === 'main checkout');
   const mine = changes.filter((c) => c.milestone === candidate && c.status !== 'archived');
   const index = await fileIndex(root);
   const causes = [];
   const add = (level, kind, text, items = []) => causes.push({ level, kind, text, items: [...items].slice(0, 30) });
-  // its rows must be on main, where the worktree starts
-  const roadmapOnMain = (await git(root, ['show', `${main}:openspec/roadmap.md`])).out;
-  const missing = mine.filter((c) => !roadmapOnMain.includes(`\`${c.name}\``));
-  if (missing.length) add('high', 'base', `${missing.length === 1 ? 'A row' : `${missing.length} rows`} of ${candidate} ${missing.length === 1 ? 'is' : 'are'} not on ${main} yet, where the worktree starts: commit the planning to ${main} first.`, missing.map((c) => `#${c.order} ${c.name}`));
+  // a worktree starts from that branch: its rows must be there (in the main checkout, when that is free, they are)
+  const roadmapThere = mainBusy ? (await git(root, ['show', `${from}:openspec/roadmap.md`])).out : '';
+  const missing = mainBusy ? mine.filter((c) => !roadmapThere.includes(`\`${c.name}\``)) : [];
+  if (missing.length) add('high', 'base', `${missing.length === 1 ? 'A row' : `${missing.length} rows`} of ${candidate} ${missing.length === 1 ? 'is' : 'are'} not on ${from} yet, where the worktree starts: ${from === main ? `commit the planning to ${main}` : `approve the planning into ${from}`} first.`, missing.map((c) => `#${c.order} ${c.name}`));
   const myText = new Map(mine.map((c) => [c, rowTexts(root, c)]));
   const myCaps = new Set(), myFiles = new Set(), myAreas = new Set();
   for (const [c, t] of myText) { capabilitiesOf(root, c, t).forEach((x) => myCaps.add(x)); filesNamed(t, index).forEach((x) => myFiles.add(x)); areasOf(c).forEach((x) => myAreas.add(x)); }
@@ -196,7 +200,7 @@ export async function check(root, state, candidate) {
     // specs: both change the same capability
     const theirCaps = new Set();
     for (const c of open) capabilitiesOf(root, c, rowTexts(root, c)).forEach((x) => theirCaps.add(x));
-    const done = await changedOn(line, main);
+    const done = await changedOn(line, from);
     for (const f of done) { const s = f.match(/^openspec\/(?:specs|changes\/(?:archive\/)?[^/]+\/specs)\/(.+)\/spec\.md$/); if (s) theirCaps.add(s[1]); }
     const capHits = [...myCaps].filter((x) => [...theirCaps].some((y) => capsMeet(x, y)));
     if (capHits.length) add('high', 'specs', `Both change the same spec${capHits.length === 1 ? '' : 's'}: the requirements and the code behind them collide.`, capHits.map((x) => `openspec/specs/${x}`));
@@ -215,8 +219,8 @@ export async function check(root, state, candidate) {
   }
   const level = causes.some((c) => c.level === 'high') ? 'high' : causes.length ? 'medium' : 'none';
   // here: the milestone is the one the main checkout works on; mainBusy: the main checkout works on another one
-  const here = inProgress(changes, candidate), mainBusy = running.some((x) => x.where === 'main checkout');
-  return { milestone: candidate, title: m.title, main, running, here, mainBusy, level, causes, files: [...myFiles].slice(0, 60), capabilities: [...myCaps], checkedAt: Date.now() };
+  const here = inProgress(changes, candidate);
+  return { milestone: candidate, title: m.title, main, from, running, here, mainBusy, level, causes, files: [...myFiles].slice(0, 60), capabilities: [...myCaps], checkedAt: Date.now() };
 }
 
 // ---------------------------------------------------------------- creating and removing a worktree

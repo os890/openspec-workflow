@@ -4222,6 +4222,8 @@ async function msGo(id, k, extra = {}) {
     ag.note = ''; let pl = null;
     try { const r = await fetch(withProject(`/api/parallel?milestone=${encodeURIComponent(id)}`)); pl = await r.json(); if (!r.ok) pl = null; } catch { /* as before: no worktrees */ }
     if (pl?.worktree?.project) { location.href = plHref(pl.worktree.project, id); return; }
+    // on the page of a worktree: another milestone starts from the main folder's page, with that folder's sessions
+    if (pl?.project && pl.project !== PROJECT) { location.href = plHref(pl.project, id); return; }
     if (pl?.running?.length && !pl.here && !extra.checked) {
       ag.msPick = { k, m, parallel: pl, accept: false, busy: false, err: '', back: { term: ag.term, termWrite: ag.termWrite } };
       Object.assign(ag, { termWrite: false, termDetails: false, note: '', stick: true });
@@ -4248,7 +4250,7 @@ function plPickHtml(p) {
   return `<div class="ms-pick pl-pick" role="dialog" aria-label="${esc(`Start ${p.m.id} in parallel`)}">
     <div class="ag-row"><b>⑂ Start ${esc(p.m.id)} ${esc(p.m.title)} in parallel</b></div>
     <div class="pl-run">In progress: ${pl.running.map((x) => `<b>${esc(x.milestone)}</b> ${esc(x.title)} ${where(x)} (${esc(x.branch)})`).join('; ')}.</div>
-    <div class="ag-note">${pl.mainBusy ? `${esc(p.m.id)} gets a worktree of its own: <code title="${esc(pl.dir)}">${esc(pl.dir.split('/').slice(-2).join('/'))}</code>, branch <code>${esc(pl.branch)}</code> from ${esc(pl.main)}. At the end it goes to <code>${esc(pl.target)}</code> for its review, and the dashboard merges it into ${esc(pl.main)}.` : `The main checkout is free: ${esc(p.m.id)} starts there, next to the worktree${pl.running.length === 1 ? '' : 's'}.`}</div>
+    <div class="ag-note">${pl.mainBusy ? `${esc(p.m.id)} gets a worktree of its own: <code title="${esc(pl.dir)}">${esc(pl.dir.split('/').slice(-2).join('/'))}</code>, branch <code>${esc(pl.branch)}</code> from ${esc(pl.from ?? pl.main)}. At the end it goes to <code>${esc(pl.target)}</code> for its review, and the dashboard merges it into ${esc(pl.main)}.` : `The main checkout is free: ${esc(p.m.id)} starts there, next to the worktree${pl.running.length === 1 ? '' : 's'}.`}</div>
     ${warn ? `<div class="pl-warn"><b>⚠ ${base ? 'It cannot start yet' : 'A possible collision'}</b>: ${base ? 'see below.' : 'the merge of the two lines may not be easy. Review the causes, then pick another milestone or accept the risk.'}<ul class="pl-cs">${pl.causes.map(cause).join('')}</ul></div>`
       : `<div class="pl-ok">✓ No collision found: no open prerequisite, spec, file or area in common with ${pl.running.map((x) => esc(x.milestone)).join(', ')}.</div>`}
     <div class="ag-note">The session in the worktree checks again first, with the code in front of it, and asks you before it changes anything if it finds more.</div>

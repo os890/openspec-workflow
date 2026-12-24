@@ -4486,19 +4486,19 @@ const handle = async (req, res) => {
           const ws = await parallel.worktrees(p.root);
           const w = ws.find((x) => x.milestone === id);
           if (w) return json(res, { milestone: id, worktree: { dir: w.path, branch: w.branch, project: projects.find((x) => x.root === realOf(w.path))?.id ?? null } });
-          const out = await parallel.check(p.root, p.state ?? {}, id);
-          return json(res, { ...out, dir: parallel.dirFor(p.root, id), branch: `milestone/${id.toLowerCase()}`, target: `staging-${id.toLowerCase()}` });
+          const out = await parallel.check(p.root, p.state ?? {}, id, { from: (await ciFor(p.root)) ? ci.BRANCH : null });
+          return json(res, { ...out, project: p.id, dir: parallel.dirFor(p.root, id), branch: `milestone/${id.toLowerCase()}`, target: `staging-${id.toLowerCase()}` });
         }
         const origin = req.headers.origin;
         if (req.method !== 'POST' || req.headers['x-osd-token'] !== TOKEN || (origin && !OWN_HOSTS.has(new URL(origin).host))) { res.writeHead(403); return res.end('forbidden'); }
         const b = await readBody(req);
         if (url.pathname === '/api/parallel/start') {
           const id = String(b.milestone ?? '');
-          const result = await parallel.check(p.root, p.state ?? {}, id);
+          const cx = await ciFor(p.root);
+          const result = await parallel.check(p.root, p.state ?? {}, id, { from: cx ? ci.BRANCH : null });
           if (result.level !== 'none' && !b.accept) { res.writeHead(409, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'A possible collision: review the causes and accept the merge risk, or pick another milestone.', check: result })); }
           if (result.causes.some((c) => c.kind === 'base')) { res.writeHead(409, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: result.causes.find((c) => c.kind === 'base').text, check: result })); }
           // with local CI, a new line starts from local-ci: the approved milestones that wait for their gate are in it
-          const cx = await ciFor(p.root);
           const made = await parallel.create(p.root, p.state ?? {}, { milestone: id, accepted: b.accept ? { by: b.by } : null, check: result, from: cx ? ci.BRANCH : null });
           await syncWorktrees();
           let real = made.dir; try { real = fs.realpathSync(made.dir); } catch { /* listed below */ }
