@@ -1591,6 +1591,22 @@ body.board-max { overflow: hidden; }
 .disc-ok { color: var(--st-complete); font-weight: 700; } .disc-err { color: var(--st-blocked); font-weight: 700; } .disc-run { color: var(--st-progress); display: inline-flex; gap: 6px; align-items: center; }
 .disc-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; flex: none; }
 @media (max-width: 760px) { .disc-row { flex-direction: column; align-items: stretch; } .disc-actions { justify-content: flex-start; } }
+/* the load of this computer, next to the project list: CPU, memory, network over the last 2 minutes */
+.sys { display: inline-flex; gap: 10px; align-items: center; margin-block: -4px; /* taller than the buttons: the header keeps its height */ } .sys[hidden] { display: none; }
+.sys-i { --c: var(--accent); display: flex; flex-direction: column; gap: 2px; width: 62px; cursor: default; }
+.sys-i.hi { --c: var(--st-blocked); }
+.sys-t { display: flex; justify-content: space-between; font-size: 10px; line-height: 1; color: var(--muted); white-space: nowrap; }
+.sys-t b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; } .sys-i.hi .sys-t b { color: var(--c); }
+.sys-i svg { display: block; width: 100%; height: 16px; border-bottom: 1px solid var(--line); }
+.sys-i .a { fill: var(--c); opacity: .18; } .sys-i .l { fill: none; stroke: var(--c); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+#sys-btn { display: inline-flex; align-items: center; } #sys-btn[hidden] { display: none; } #sys-btn[aria-pressed="true"] { color: var(--accent); }
+@media (max-width: 900px) { .sys, #sys-btn { display: none; } }
+/* wide windows: always one row, so the icon stays under the pointer when the bar comes and goes; the title gives way first, then the project list, which shows the name too */
+@media (min-width: 1240px) {
+  header.top .wrap, header.top .live { flex-wrap: nowrap; }
+  header.top h1 { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header.top .live { flex: 0 1 auto; min-width: 0; } header.top .live > * { flex: none; } header.top .live > #project { flex: 0 1 auto; min-width: 90px; }
+}
 /* projects overview (several projects) */
 .overview { padding-block: 16px 36px; display: flex; flex-direction: column; gap: 16px; }
 .ov-head { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; }
@@ -2270,6 +2286,8 @@ body.split-open::before { content: ''; position: fixed; inset: 0; width: auto; z
     <h1 id="title">OpenSpec <span>progress</span></h1>
     <div class="live">
       <select id="project" class="style-select" aria-label="Project" title="Project" hidden></select>
+      <span id="sys" class="sys" role="group" aria-label="Load of this computer" hidden></span>
+      <button class="btn" id="sys-btn" type="button" aria-label="Load of this computer" aria-controls="sys" aria-pressed="true" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></button>
       <span id="conn"><span class="dot"></span>connecting…</span>
       <span id="cli"></span>
       <button class="btn" id="agent-btn" type="button" data-chat-btn aria-controls="agent" hidden>Chat</button>
@@ -3815,7 +3833,7 @@ document.addEventListener('pointermove', (e) => {
     return showTip(e, row.lines);
   }
   const t = e.target.closest?.('[data-tip]');
-  if (t && t.closest('.charts, .us-dialog')) return showTip(e, t.dataset.tip.split('\n'));
+  if (t && t.closest('.charts, .us-dialog, .sys')) return showTip(e, t.dataset.tip.split('\n'));
   tip.hidden = true;
 });
 document.documentElement.addEventListener('mouseleave', () => { tip.hidden = true; });
@@ -7782,6 +7800,57 @@ function hrefFor(id) {
   u.hash = '';
   return u.pathname + u.search;
 }
+
+// ---- the load of this computer in the header (system.mjs): asked every 2 s while the page is visible
+const rateText = (b) => (b == null ? '—' : b >= 999.5e6 ? `${(b / 1e9).toFixed(1)}G` : b >= 999.5e3 ? `${(b / 1e6).toFixed(b < 9.95e6 ? 1 : 0)}M` : `${Math.round(b / 1e3)}K`);
+// the three indicators: { id, name, now, hi, tip, line, area }; the right edge is now, the left one 2 minutes ago
+function sysItems(d) {
+  const W = 60, H = 15, gb = (b) => (b / 2 ** 30).toFixed(1), pc = (v) => (v == null ? '—' : `${Math.round(v)}%`);
+  const one = (id, name, of, max, text, hi, tip, unit = '') => {
+    const pts = d.samples.map((x) => ({ x, v: of(x) })).filter((p) => p.v != null); if (!pts.length) return null;
+    const vs = pts.map((p) => p.v), top = max ?? Math.max(100e3, ...vs), now = pts.at(-1);
+    const xy = pts.map((p) => [(W * (1 - (d.now - p.x.t) / d.span)).toFixed(1), (H - Math.min(1, p.v / top) * (H - 1)).toFixed(1)]);
+    const line = xy.map((p, i) => `${i ? 'L' : 'M'}${p.join(' ')}`).join('');
+    return { id, name, now: text(now.v), hi: hi != null && now.v >= hi, line, area: `${line}L${xy.at(-1)[0]} ${H}L${xy[0][0]} ${H}Z`,
+      tip: [...tip(now.x), `last 2 minutes: ${text(vs.reduce((a, v) => a + v, 0) / vs.length)}${unit} on average, ${text(Math.max(...vs))}${unit} at most`] };
+  };
+  return [
+    one('cpu', 'CPU', (x) => x.cpu, 100, pc, 90, (x) => [`CPU ${pc(x.cpu)} of ${d.cores} cores`]),
+    one('mem', 'Mem', (x) => (x.mem / d.memTotal) * 100, 100, pc, 90, (x) => [`Memory ${gb(x.mem)} of ${gb(d.memTotal)} GB used`]),
+    one('net', 'Net', (x) => (x.rx == null ? null : x.rx + x.tx), null, rateText, null, (x) => [`Network ↓ ${rateText(x.rx)}B/s · ↑ ${rateText(x.tx)}B/s`], 'B/s'),
+  ].filter(Boolean);
+}
+function sysDraw(items) {
+  const el = $('sys'); el.hidden = !items.length;
+  if (el.dataset.ids !== items.map((x) => x.id).join()) {
+    el.dataset.ids = items.map((x) => x.id).join();
+    el.innerHTML = items.map((x) => `<span class="sys-i" role="img"><span class="sys-t"><span>${x.name}</span><b></b></span><svg viewBox="0 0 60 15" preserveAspectRatio="none" aria-hidden="true"><path class="a"/><path class="l"/></svg></span>`).join('');
+  }
+  items.forEach((x, i) => { // in place: an open tooltip stays
+    const n = el.children[i], tip = x.tip.join('\n');
+    n.classList.toggle('hi', x.hi); n.dataset.tip = tip; n.setAttribute('aria-label', tip.replace(/\n/g, '; '));
+    n.querySelector('b').textContent = x.now; n.querySelector('.a').setAttribute('d', x.area); n.querySelector('.l').setAttribute('d', x.line);
+  });
+}
+let sysTimer = null, sysOn = (() => { try { return localStorage.getItem('osd-sys') !== '0'; } catch { return true; } })(); // the icon shows and hides them; hidden, nothing is asked or measured
+function sysBtn() { const b = $('sys-btn'); b.hidden = false; b.setAttribute('aria-pressed', String(sysOn)); b.title = `${sysOn ? 'Hide' : 'Show'} the load of this computer: CPU, memory and network`; }
+$('sys-btn').addEventListener('click', () => {
+  sysOn = !sysOn;
+  try { localStorage.setItem('osd-sys', sysOn ? '1' : '0'); } catch { /* not kept */ }
+  sysBtn(); if (!sysOn) sysDraw([]); sysPoll();
+});
+async function sysPoll() {
+  clearTimeout(sysTimer);
+  if (document.hidden || !sysOn) return;
+  try {
+    const r = await fetch('/api/system');
+    if (r.status === 403 || r.status === 404) { $('sys-btn').hidden = true; return; } // a read-only device, or an older server
+    const d = await r.json();
+    if (sysOn) sysDraw(sysItems(d)); // hidden meanwhile: stays so
+  } catch { sysDraw([]); }
+  clearTimeout(sysTimer); if (sysOn) sysTimer = setTimeout(sysPoll, 2000);
+}
+if (!EMBED && !SNAPSHOT) { sysBtn(); sysPoll(); document.addEventListener('visibilitychange', sysPoll); }
 
 const CUR_LABEL = { 'in-progress': 'Working on', complete: 'Ready to archive', specified: 'Up next · planned', proposed: 'Up next' };
 // archived projects (folded, with the status they had) and unfollowed ones (by name), with the way back

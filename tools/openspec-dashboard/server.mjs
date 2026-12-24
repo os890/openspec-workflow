@@ -44,6 +44,7 @@ import * as offload from './offload.mjs';
 import * as review from './review.mjs';
 import * as parallel from './parallel.mjs';
 import * as ci from './ci.mjs';
+import * as system from './system.mjs';
 import { squash, inputBox, hasInputBox, asks, confirmTyped, screenAsk, TYPE_RE } from './screen.mjs';
 import { orderNum, parseNumberList, nextLabel, ROADMAP_ROW, parseDeps, parseRoadmap, milestoneOf, parseTasks } from './roadmap.mjs';
 
@@ -3599,6 +3600,7 @@ const historyFor = (root) => {
   return path.join(STATE_DIR, file);
 };
 
+let systemLoad = null; // system.mjs, from the first request on
 const overviewClients = new Set();
 let overviewTimer = null;
 function overviewChanged() {
@@ -4542,6 +4544,7 @@ const handle = async (req, res) => {
       }
     }
     if (url.pathname === '/api/projects') return json(res, overview());
+    if (url.pathname === '/api/system') return json(res, (systemLoad ??= system.create()).view()); // the indicators in the header
     if (url.pathname.startsWith('/api/parallel')) { // parallel milestones in worktrees (parallel.mjs)
       if (!AGENT) { res.writeHead(404); return res.end('start the dashboard with --agent'); }
       const p0 = projectFor(url), p = p0.worktreeOf ? byId.get(p0.worktreeOf) ?? p0 : p0; // checked and created from the main checkout

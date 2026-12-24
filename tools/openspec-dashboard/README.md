@@ -107,6 +107,9 @@ Diagrams: [the overview](../../diagrams/build-macs-overview.svg) (high level, fo
 - **CLI**: `node offload.mjs on | off | status | doctor | discover | key | bundle [dir] | setup-script [file] | add <host> [--user u]
   [--name n] [--yes] | remove <name> | run -- '<command>'`.
 
+**Load of the computer** (header, next to the project list): CPU, memory and network over the last 2 minutes
+(`GET /api/system`, `system.mjs`; macOS and Linux), sampled every 2 seconds while a page shows it; the pulse icon hides and shows it (kept in the browser).
+
 **Usage** (with `--agent`; a gauge button on the overview, ☰ › Usage… elsewhere): `GET /api/usage` (token) runs
 `claude -p /usage` in the home folder and parses its text: the limits (`Current <name>: <n>% used · resets <when>`),
 the periods (`Last 24h · <n> requests · <n> sessions`) with their hints (`<n>%  <what> · <how>`) and `Top …:` lists,
