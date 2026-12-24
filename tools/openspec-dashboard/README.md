@@ -468,9 +468,11 @@ is no longer followed.
 manager's history view: the commits of HEAD and of every branch, tag and remote branch, newest first, with a graph
 of the branches and badges for the refs (150 at a time, more on scroll); below (side by side when maximized) the
 selected commit with author, date, message, parents (click to jump), the changed files (status, +/−) and their
-unified diff, a merge against its first parent. **openspec/ only** keeps the commits that changed `openspec/`.
-↑/↓, j/k, Page Up/Down, Home/End move; `Esc` restores, then closes; it reloads when the newest commit or the branch
-changes. `GET /api/git/log?skip=&only=1` and `GET /api/git/commit?h=` serve it. An orange dot on ⎇ marks
+unified diff, a merge against its first parent. The left line, in a colour of its own, is always `main` (or `master`):
+its first-parent commits. **openspec/ only** keeps the commits that changed `openspec/`, **main only** and **current
+branch only** the line of that branch (both: the two lines).
+↑/↓, j/k, Page Up/Down, Home/End move; `Esc` restores, then closes; it reloads when a commit is added or a
+branch moves. `GET /api/git/log?skip=&only=1&main=1&cur=1` and `GET /api/git/commit?h=` serve it. An orange dot on ⎇ marks
 uncommitted changes: the workspace scan (every 10 s while a page is open) also runs `git status --porcelain` and
 sends the number as `workspace.uncommitted`. The style picker, the light/dark switch and the settings sit in the
 header's ☰ menu, so the header stays short on small screens.

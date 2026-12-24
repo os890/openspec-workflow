@@ -282,13 +282,21 @@ async function gitHint(dir) {
 }
 const GIT_PAGE = 150;
 const COMMIT_ID = /^[0-9a-f]{7,64}$/;
-async function gitLog(root, { skip = 0, only = false } = {}) {
+// The main line: the first-parent commits of main (or master), so what was merged into it is not on it.
+// `main` and `cur` show only the line of main and of the current branch (both: the two lines).
+async function gitLog(root, { skip = 0, only = false, main = false, cur = false } = {}) {
   const top = await gitRead(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
   if (!top) return { repo: false };
   const branch = top.out.trim();
   const remotes = new Set(((await gitRead(root, ['remote']))?.out ?? '').split('\n').map((x) => x.trim()).filter(Boolean));
   const n = Math.max(0, Math.min(1e6, Number(skip) || 0));
-  const r = await gitRead(root, ['log', '--date-order', '--parents', `--skip=${n}`, `-n${GIT_PAGE + 1}`, '--format=%H%x00%P%x00%D%x00%an%x00%ae%x00%at%x00%s%x1e', 'HEAD', '--branches', '--tags', '--remotes', ...(only ? ['--', ':(literal)openspec'] : [])]);
+  let mainRef = null, onMain = new Set();
+  for (const b of ['refs/heads/main', 'refs/heads/master', 'refs/remotes/origin/main', 'refs/remotes/origin/master']) {
+    const l = await gitRead(root, ['rev-list', '--first-parent', b, '--'], 32 << 20);
+    if (l) { mainRef = b; onMain = new Set(l.out.split('\n')); break; }
+  }
+  const tips = [...(main && mainRef ? [mainRef] : []), ...(cur ? ['HEAD'] : [])];
+  const r = await gitRead(root, ['log', '--date-order', '--parents', `--skip=${n}`, `-n${GIT_PAGE + 1}`, '--format=%H%x00%P%x00%D%x00%an%x00%ae%x00%at%x00%s%x1e', ...(tips.length ? ['--first-parent', ...tips] : ['HEAD', '--branches', '--tags', '--remotes']), ...(only ? ['--', ':(literal)openspec'] : [])]);
   if (!r) return { repo: true, branch, commits: [], more: false, error: 'git log failed (an empty repository?)' };
   const commits = r.out.split('\x1e').map((x) => x.replace(/^\n/, '')).filter(Boolean).map((line) => {
     const [h, p, d, an, ae, at, sub] = line.split('\x00');
@@ -299,10 +307,11 @@ async function gitLog(root, { skip = 0, only = false } = {}) {
       if (x.endsWith('/HEAD')) return [];
       return [{ kind: remotes.has(x.split('/')[0]) && x.includes('/') ? 'remote' : 'branch', name: x }];
     });
-    return { h, p: (p ?? '').split(' ').filter(Boolean), refs, an: (an ?? '').slice(0, 200), ae: (ae ?? '').slice(0, 200), t: Number(at) * 1000, s: (sub ?? '').slice(0, 500) };
+    const ps = (p ?? '').split(' ').filter(Boolean).slice(0, tips.length ? 1 : undefined);
+    return { h, p: ps, main: onMain.has(h), mainUp: onMain.has(h) && onMain.has(ps[0]), refs, an: (an ?? '').slice(0, 200), ae: (ae ?? '').slice(0, 200), t: Number(at) * 1000, s: (sub ?? '').slice(0, 500) };
   });
   const branches = n ? undefined : ((await gitRead(root, ['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/heads', 'refs/remotes']))?.out ?? '').split('\n').map((x) => x.trim()).filter((x) => x && !x.endsWith('/HEAD') && !remotes.has(x)).slice(0, 60);
-  return { repo: true, branch, branches, only: !!only, skip: n, commits: commits.slice(0, GIT_PAGE), more: commits.length > GIT_PAGE };
+  return { repo: true, branch, branches, main: mainRef?.replace(/^refs\/(heads|remotes)\//, '') ?? null, only: !!only, skip: n, commits: commits.slice(0, GIT_PAGE), more: commits.length > GIT_PAGE };
 }
 async function gitShow(root, id) {
   if (!COMMIT_ID.test(String(id ?? ''))) throw httpError(400, 'Not a commit id.');
@@ -4588,7 +4597,7 @@ const handle = async (req, res) => {
     }
     if (url.pathname === '/api/code') return json(res, await projectFor(url).code());
     if (url.pathname === '/api/timeline') return json(res, await projectFor(url).timeline());
-    if (url.pathname === '/api/git/log') return json(res, await projectFor(url).gitLog({ skip: url.searchParams.get('skip'), only: url.searchParams.get('only') === '1' }));
+    if (url.pathname === '/api/git/log') return json(res, await projectFor(url).gitLog({ skip: url.searchParams.get('skip'), only: url.searchParams.get('only') === '1', main: url.searchParams.get('main') === '1', cur: url.searchParams.get('cur') === '1' }));
     if (url.pathname === '/api/git/commit') {
       try { return json(res, await projectFor(url).gitShow(url.searchParams.get('h'))); }
       catch (e) { if (!e.status) throw e; res.writeHead(e.status, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: e.message })); }

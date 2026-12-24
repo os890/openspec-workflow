@@ -2126,6 +2126,9 @@ body.time-travel [data-idea-delete], body.time-travel [data-idea-refine], body.t
 .gh-branch { font-size: 12.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gh-bar { padding: 0 var(--agp) 8px; display: flex; gap: 6px 14px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); font-size: 12.5px; flex-shrink: 0; }
 .gh-only { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.gh-panel { --gh-main: #4f6bed; }
+.gh-lines { display: inline-flex; gap: 6px 14px; flex-wrap: wrap; }
+.gh-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--gh-main); }
 .gh-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .gh-list { flex: 0 0 42%; overflow: auto; border-bottom: 1px solid var(--line); outline: none; padding: 4px 0; }
 .gh-detail { flex: 1; min-height: 0; overflow: auto; padding: 12px var(--agp) 18px; font-size: 13px; }
@@ -2140,6 +2143,7 @@ body.time-travel [data-idea-delete], body.time-travel [data-idea-refine], body.t
 .gh-ref { font-size: 11px; line-height: 1.5; border-radius: 999px; padding: 0 7px; border: 1px solid var(--line); flex: none; color: var(--muted); max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
 .gh-ref.head { background: var(--st-complete); color: #fff; border-color: transparent; font-weight: 600; }
 .gh-ref.branch { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.gh-ref.main { background: var(--gh-main); color: #fff; border-color: transparent; font-weight: 600; }
 .gh-ref.tag { color: var(--st-progress); border-color: color-mix(in srgb, var(--st-progress) 50%, transparent); }
 .gh-more { padding: 8px var(--agp); font-size: 12px; color: var(--muted); }
 .gh-meta { display: flex; gap: 12px; align-items: flex-start; }
@@ -5801,12 +5805,12 @@ function paintThread(th, html) {
   if (threadLast.get(th) === html) return;
   threadLast.set(th, html);
   if (threadMouse || selIn(th)) morphHtml(th, html); else th.innerHTML = html;
+  // the "Working" line's dot and time pulse on: drawn anew, they would start over with every step
+  for (const x of th.querySelector('.term-state')?.getAnimations({ subtree: true }) ?? []) x.startTime = 0;
 }
 function threadHtml(c) {
   if (!c) return '';
   if (c.terminal && ag.term) return termThreadHtml(ag.term);
-  // the "Working" line's dot and time pulse on: drawn anew, they would start over with every step
-  for (const x of th.querySelector('.term-state')?.getAnimations({ subtree: true }) ?? []) x.startTime = 0;
   if (c.terminal) {
     const msgs = (ag.view?.messages ?? []).filter((m) => !m.session && (m.state === 'queued' || String(m.via ?? '').startsWith('hook'))).slice().reverse();
     return msgs.map((m) => `<div class="msg me">${esc(m.text)}<span class="meta">${hhmm(m.t)} · ${m.state === 'queued' ? 'queued' : 'delivered ' + hhmm(m.deliveredAt)}${m.state === 'queued' ? ` · <button class="link" type="button" data-ag-cancel="${esc(m.id)}">cancel</button>` : ''}</span></div>`).join('')
@@ -7016,25 +7020,29 @@ document.addEventListener('click', (e) => {
 // Read-only, like a file manager's history view: the commits of HEAD and of every branch, tag and remote branch,
 // newest first, with a graph of the branches and badges for the refs; below (on the right when maximized) the
 // selected commit: author, message, parents, the changed files and their diff. "openspec/ only" keeps the commits
-// that changed the specs. More load on scroll; ↑/↓ (or j/k) move, Esc closes.
-const gh = { open: false, max: false, only: false, commits: [], rows: [], lanes: [], more: false, loading: false, sel: null, detail: null, repo: null, branch: null, note: '', seq: 0 };
-try { gh.only = localStorage.getItem('osd-gh-only') === '1'; gh.max = localStorage.getItem('osd-gh-max') === '1'; } catch {}
-const GH_COLORS = ['#4f6bed', '#e0861a', '#1f9d68', '#d0517a', '#3a9bd5', '#8a63d2', '#b8862b'];
+// that changed the specs, "main only" and "current branch only" the line of that branch (both: the two lines). More load on scroll; ↑/↓ (or j/k) move, Esc closes.
+const gh = { open: false, max: false, only: false, mainOnly: false, curOnly: false, main: null, commits: [], rows: [], lanes: [], more: false, loading: false, sel: null, detail: null, repo: null, branch: null, note: '', seq: 0 };
+try { gh.only = localStorage.getItem('osd-gh-only') === '1'; gh.mainOnly = localStorage.getItem('osd-gh-main') === '1'; gh.curOnly = localStorage.getItem('osd-gh-cur') === '1'; gh.max = localStorage.getItem('osd-gh-max') === '1'; } catch {}
+const GH_COLORS = ['#4f6bed' /* --gh-main */, '#e0861a', '#1f9d68', '#d0517a', '#3a9bd5', '#8a63d2', '#b8862b'];
 const GH_W = 14, GH_H = 30;
-// one row per commit: its column, the columns coming in from above and going out below, and the lines to its parents
-function ghLanes(commits, lanes) {
+// one row per commit: its column, the columns coming in from above and going out below, and the lines to its parents.
+// The left column belongs to main when the server names its commits: '' = nothing of it here, '~' = it goes on to a
+// commit that is not its shown parent (openspec/ only leaves commits out)
+function ghLanes(commits, lanes, main = false) {
   const rows = [];
+  if (main && !lanes.length) lanes = [''];
   for (const c of commits) {
     const before = lanes.slice();
-    let col = before.indexOf(c.h);
-    const incoming = col >= 0;
+    let col = main && c.main ? 0 : before.indexOf(c.h);
+    const incoming = main && c.main ? !!before[0] : col >= 0;
     if (col < 0) { col = before.indexOf(null); if (col < 0) col = before.length; }
     const after = before.slice();
     const joins = [];
     before.forEach((x, i) => { if (x === c.h && i !== col) { joins.push(i); after[i] = null; } });
-    after[col] = c.p[0] ?? null;
+    const gap = main && c.main && c.p.length && !c.mainUp;
+    after[col] = gap ? '~' : c.p[0] ?? (main && c.main ? '' : null);
     const links = c.p.length ? [col] : [];
-    for (const p of c.p.slice(1)) {
+    for (const p of c.p.slice(gap ? 0 : 1)) {
       let i = after.indexOf(p);
       if (i < 0) { i = after.findIndex((x, k) => x == null && k !== col); if (i < 0) i = Math.max(after.length, col + 1); after[i] = p; }
       links.push(i);
@@ -7046,12 +7054,12 @@ function ghLanes(commits, lanes) {
   }
   return { rows, lanes };
 }
-function ghSvg(r, lanes) {
-  const x = (i) => 8 + i * GH_W, mid = GH_H / 2, color = (i) => GH_COLORS[i % GH_COLORS.length];
+function ghSvg(r, lanes, main = false) {
+  const x = (i) => 8 + i * GH_W, mid = GH_H / 2, color = (i) => (main && i ? GH_COLORS[1 + (i - 1) % (GH_COLORS.length - 1)] : GH_COLORS[i % GH_COLORS.length]); // main's colour is only main's
   const ln = (x1, y1, x2, y2, c) => `<path d="M${x1} ${y1}${x1 === x2 ? `L${x2} ${y2}` : `C${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2}`}" stroke="${c}" stroke-width="2" fill="none"/>`;
   const parts = [];
   r.before.forEach((v, i) => {
-    if (v == null) return;
+    if (!v) return;
     if (i === r.col) { if (r.incoming) parts.push(ln(x(i), 0, x(i), mid, color(i))); }
     else if (r.joins.includes(i)) parts.push(ln(x(i), 0, x(r.col), mid, color(i)));
     else parts.push(ln(x(i), 0, x(i), GH_H, color(i)));
@@ -7062,7 +7070,7 @@ function ghSvg(r, lanes) {
 }
 const ghDate = (t) => { const d = new Date(t), now = new Date(); return d.toDateString() === now.toDateString() ? hhmm(t) : d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) }); };
 const ghFull = (t) => new Date(t).toLocaleString([], { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-const ghRefs = (refs) => refs.map((r) => `<span class="gh-ref ${r.kind}" title="${esc({ head: 'current branch', branch: 'branch', remote: 'remote branch', tag: 'tag' }[r.kind])}: ${esc(r.name)}">${r.kind === 'head' ? '● ' : r.kind === 'tag' ? '◆ ' : ''}${esc(r.name)}</span>`).join('');
+const ghRefs = (refs) => refs.map((r) => `<span class="gh-ref ${r.kind} ${r.name === gh.main ? 'main' : ''}" title="${esc({ head: 'current branch', branch: 'branch', remote: 'remote branch', tag: 'tag' }[r.kind])}: ${esc(r.name)}">${r.kind === 'head' ? '● ' : r.kind === 'tag' ? '◆ ' : ''}${esc(r.name)}</span>`).join('');
 function ghOpen() {
   if (ag.open) closeAgent();
   if (typeof sc !== 'undefined' && sc.open) closeScout();
@@ -7070,17 +7078,19 @@ function ghOpen() {
   const el = $('githist');
   el.hidden = false; el.classList.toggle('max', gh.max);
   el.innerHTML = `<div class="ag-head"><h2>⎇ History</h2><span class="muted gh-branch" id="gh-branch"></span><button class="link ag-maxbtn" type="button" data-gh-max></button><button class="link" type="button" data-gh-close>Close ✕</button></div>
-    <div class="gh-bar"><label class="gh-only" title="Only the commits that changed openspec/"><input type="checkbox" data-gh-only ${gh.only ? 'checked' : ''}> openspec/ only</label><span id="gh-board"></span><button class="link" type="button" data-gh-refresh title="Load the history again">↻ Refresh</button><span class="ag-note" id="gh-note"></span></div>
+    <div class="gh-bar"><label class="gh-only" title="Only the commits that changed openspec/"><input type="checkbox" data-gh-only ${gh.only ? 'checked' : ''}> openspec/ only</label><span class="gh-lines" id="gh-lines"></span><span id="gh-board"></span><button class="link" type="button" data-gh-refresh title="Load the history again">↻ Refresh</button><span class="ag-note" id="gh-note"></span></div>
     <div class="gh-body"><div class="gh-list" id="gh-list" tabindex="0" role="listbox" aria-label="Commits"></div><div class="gh-detail" id="gh-detail"></div></div>`;
   ghMaxBtn(); $('git-btn').setAttribute('aria-expanded', 'true');
   ghLoad(true);
 }
-// a live update: when the newest commit changed (a commit was made, a branch switched), load the history again
+const ghQuery = (skip) => withProject(`/api/git/log?skip=${skip}&only=${gh.only ? 1 : 0}&main=${gh.mainOnly ? 1 : 0}&cur=${gh.curOnly ? 1 : 0}`);
+const ghSig = (cs) => JSON.stringify(cs.map((c) => [c.h, c.refs]));
+// a live update: when the first page changed (a commit was made, a branch moved or switched), load the history again
 async function ghOnState() {
   if (!gh.open || gh.loading || Date.now() - (gh.checked ?? 0) < 3000) return;
   gh.checked = Date.now();
-  const r = await fetch(withProject(`/api/git/log?only=${gh.only ? 1 : 0}`)).then((x) => x.json()).catch(() => null);
-  if (r?.commits && (r.commits[0]?.h !== gh.commits[0]?.h || r.branch !== gh.branch)) ghLoad(true);
+  const r = await fetch(ghQuery(0)).then((x) => x.json()).catch(() => null);
+  if (r?.commits && (ghSig(r.commits) !== ghSig(gh.commits.slice(0, Math.max(1, r.commits.length))) || r.branch !== gh.branch)) ghLoad(true);
 }
 function ghClose() { if (!gh.open) return; gh.open = false; $('githist').hidden = true; $('git-btn').setAttribute('aria-expanded', 'false'); travelBack(); }
 function ghMaxBtn() { const b = $('githist').querySelector('[data-gh-max]'); if (b) b.textContent = gh.max ? '⤡ Restore' : '⤢ Maximize'; }
@@ -7089,12 +7099,12 @@ async function ghLoad(fresh) {
   const seq = ++gh.seq;
   gh.loading = true;
   try {
-    const r = await (await fetch(withProject(`/api/git/log?skip=${fresh ? 0 : gh.commits.length}&only=${gh.only ? 1 : 0}`))).json();
+    const r = await (await fetch(ghQuery(fresh ? 0 : gh.commits.length))).json();
     if (seq !== gh.seq || !gh.open) return;
-    gh.repo = r.repo; gh.branch = r.branch; gh.note = r.error ?? '';
+    gh.repo = r.repo; gh.branch = r.branch; gh.main = r.main ?? null; gh.note = r.error ?? '';
     if (r.branches) gh.branches = r.branches;
     if (fresh) { gh.commits = []; gh.lanes = []; gh.rows = []; }
-    const { rows, lanes } = ghLanes(r.commits ?? [], gh.lanes);
+    const { rows, lanes } = ghLanes(r.commits ?? [], gh.lanes, !!gh.main);
     gh.commits.push(...(r.commits ?? [])); gh.rows.push(...rows); gh.lanes = lanes; gh.more = !!r.more;
     if (fresh && !gh.commits.some((c) => c.h === gh.sel)) gh.sel = gh.commits[0]?.h ?? null;
     ghRender();
@@ -7106,6 +7116,8 @@ function ghRender() {
   if (!gh.open) return;
   $('gh-branch').textContent = gh.repo ? `${ui.state?.projectLabel ?? ui.state?.project ?? ''} · ${gh.branch === 'HEAD' ? 'detached HEAD' : gh.branch ?? ''}` : '';
   $('gh-note').textContent = gh.note;
+  morphHtml($('gh-lines'), gh.repo ? `${gh.main ? `<label class="gh-only" title="Only the commits on ${esc(gh.main)} itself (a merge counts as one); its line is always the left one, in this colour"><input type="checkbox" data-gh-line="mainOnly" ${gh.mainOnly ? 'checked' : ''}><i class="gh-dot"></i>${esc(gh.main)} only</label>` : ''}
+    <label class="gh-only" title="Only the line of the current branch${gh.branch && gh.branch !== 'HEAD' ? ` (${esc(gh.branch)})` : ''}, back to the first commit"><input type="checkbox" data-gh-line="curOnly" ${gh.curOnly ? 'checked' : ''}>current branch only</label>` : '');
   // the board of a branch: its last commit, as with a double-click on a commit
   const bs = gh.branches ?? [], cur = tt.rev && bs.includes(tt.rev) ? tt.rev : '';
   morphHtml($('gh-board'), bs.length > 1 || tt.rev ? `<select class="style-select gh-board" data-gh-board aria-label="Show the board of a branch" title="Show the board as it is on another branch (its last commit); double-click a commit for the board at that commit">
@@ -7115,7 +7127,7 @@ function ghRender() {
   const bsel = $('gh-board').querySelector('select'); if (bsel && bsel !== document.activeElement) bsel.value = tt.rev ?? ''; // morphing keeps the old choice
   if (gh.repo === false) { $('gh-list').innerHTML = '<div class="gh-empty">This project is not in a git repository.</div>'; $('gh-detail').innerHTML = ''; return; }
   const lanes = Math.min(12, Math.max(1, ...gh.rows.map((r) => r.width)));
-  morphHtml($('gh-list'), gh.commits.map((c, i) => `<div class="gh-row ${c.h === gh.sel ? 'sel' : ''} ${c.h === tt.h ? 'tt-on' : ''}" role="option" aria-selected="${c.h === gh.sel}" data-gh="${c.h}" title="${esc(c.an)} · ${esc(ghFull(c.t))} · double-click: the board at this commit">${ghSvg(gh.rows[i], lanes)}${ghRefs(c.refs)}<span class="gh-s">${esc(c.s)}</span><span class="gh-t">${esc(ghDate(c.t))}</span></div>`).join('')
+  morphHtml($('gh-list'), gh.commits.map((c, i) => `<div class="gh-row ${c.h === gh.sel ? 'sel' : ''} ${c.h === tt.h ? 'tt-on' : ''}" role="option" aria-selected="${c.h === gh.sel}" data-gh="${c.h}" title="${esc(c.an)} · ${esc(ghFull(c.t))} · double-click: the board at this commit">${ghSvg(gh.rows[i], lanes, !!gh.main)}${ghRefs(c.refs)}<span class="gh-s">${esc(c.s)}</span><span class="gh-t">${esc(ghDate(c.t))}</span></div>`).join('')
     + (gh.more ? '<div class="gh-more">Scroll for more…</div>' : gh.commits.length ? `<div class="gh-more">${gh.commits.length} commit${gh.commits.length === 1 ? '' : 's'}${gh.only ? ' that changed openspec/' : ''}</div>` : '<div class="gh-empty">No commits.</div>'));
 }
 async function ghSelect(h, scroll = true) {
@@ -7659,6 +7671,8 @@ $('githist').addEventListener('click', (e) => {
 });
 $('githist').addEventListener('change', (e) => {
   if (e.target.matches('[data-gh-board]')) return travelTo(e.target.value);
+  const line = e.target.dataset.ghLine;
+  if (line) { gh[line] = e.target.checked; try { localStorage.setItem(line === 'mainOnly' ? 'osd-gh-main' : 'osd-gh-cur', gh[line] ? '1' : '0'); } catch {} return ghLoad(true); }
   if (!e.target.matches('[data-gh-only]')) return;
   gh.only = e.target.checked; try { localStorage.setItem('osd-gh-only', gh.only ? '1' : '0'); } catch {}
   ghLoad(true);
