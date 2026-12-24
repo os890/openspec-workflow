@@ -85,8 +85,8 @@ review it later in the OpenSpec dashboard.
   A rework milestone continues the file of its milestone.
 - **The review:** the user accepts an entry, or rejects it with an own suggestion. That starts a brainstorming in the
   dashboard, and the tickets saved from it are the entry's follow-up: rows of the follow-up milestone. Once the user
-  starts it, do them like any other ticket. Everything accepted and no ticket: the milestone is `complete`. The dashboard changes the file, the backlog and the roadmap without committing: include these
-  changes in your next commit.
+  starts it, do them like any other ticket. Everything accepted and no ticket: the milestone is `complete`. The dashboard changes the file, the backlog and the roadmap and
+  commits only a review on staging in which everything was accepted: include what is not committed in your next commit.
 - **Without the dashboard**, go through the open entries with the user when they ask for it: same choices, same result.
 - Open entries do not block the hand-over of the milestone. The dashboard offers their review only after it.
 

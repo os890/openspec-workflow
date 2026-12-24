@@ -13,6 +13,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import * as decisions from './decisions.mjs';
+import { parseRoadmap, followUpOf, ensureFollowUp, completeFollowUp } from './roadmap.mjs';
 
 const GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', '-c', 'diff.external=', '-c', 'protocol.allow=never', '-c', 'core.quotePath=false', '--no-pager'];
 const GIT_ENV = { ...process.env, GIT_PAGER: 'cat', PAGER: 'cat', LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_EXTERNAL_DIFF: '' };
@@ -350,6 +352,59 @@ export async function decide(root, { branch, head, decision, reason, by, milesto
   bs.log.push(entry); bs.comments = [];
   await saveState(root, st);
   return { decision, merge: commit, record: recPath, main: v.main, stagingMoved, milestones: ids };
+}
+
+// ---------------------------------------------------------------- the accepted decisions of a milestone
+// Everything in openspec/decisions/<file>.md is reviewed and what is new was accepted: no ticket comes out of it whose
+// commit would take the review along, so it gets a commit of its own on the checked-out staging branch, which then waits
+// for its approval like a milestone. Only this review: what else is not committed there (other drafts, other lines of the
+// roadmap) stays as it is. Null: nothing to commit, or a rejection whose tickets take it along; { left }: why not.
+export async function commitAccepted(root, file) {
+  if (!(await stagingBranches(root)).length) return null; // without a review on staging the commits are the sessions'
+  const rel = `openspec/decisions/${file}.md`, rm = 'openspec/roadmap.md';
+  const now = await fsp.readFile(path.join(root, rel), 'utf8');
+  const before = await git(root, ['show', `HEAD:./${rel}`]);
+  if (before.code !== 0 || before.out === now) return null;
+  const old = new Map(decisions.parse(before.out).map((x) => [x.id, x.status])), items = decisions.parse(now);
+  const fresh = items.filter((x) => x.status !== old.get(x.id));
+  if (!fresh.length || items.some(decisions.isPending) || fresh.some((x) => x.status !== 'accepted')) return null;
+  const branch = (await git(root, ['symbolic-ref', '-q', '--short', 'HEAD'])).out.trim();
+  if (!BRANCH.test(branch)) return { left: `${branch || 'no branch'} is checked out, not staging` };
+  if ((await git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])).code === 0) return { left: 'a merge is being made there' };
+  if ((await ok(root, ['rev-parse', '--show-prefix'])).trim()) return { left: 'the project is a folder of a larger repository' };
+  if ((await git(root, ['diff', '--cached', '--quiet', 'HEAD', '--', rel, rm])).code !== 0) return { left: 'changes of these files are staged' };
+  const files = [[rel, now]];
+  // the roadmap of the last commit with the follow-up milestone completed, as the working tree has it
+  const plan = await fsp.readFile(path.join(root, rm), 'utf8').catch(() => ''), m = followUpOf(parseRoadmap(plan).milestones, file);
+  if (m?.status === 'complete') {
+    const was = await git(root, ['show', `HEAD:${rm}`]);
+    const md = was.code === 0 ? completeFollowUp(ensureFollowUp(was.out, file)?.md ?? was.out, file) : null;
+    if (md && md !== was.out) files.push([rm, md]);
+  }
+  const head = (await ok(root, ['rev-parse', 'HEAD'])).trim(), ids = fresh.map((x) => x.id);
+  const what = `decision${ids.length === 1 ? '' : 's'} ${ids.length > 2 ? `${ids.slice(0, -1).join(', ')} and ${ids.at(-1)}` : ids.join(' and ')} accepted`;
+  const msg = files.length > 1 ? `${m.id} "${m.title}" is complete: ${what}\n` : `Review of ${file}: ${what}\n`;
+  const idx = path.join(os.tmpdir(), `osd-review-${process.pid}-${crypto.randomBytes(4).toString('hex')}.idx`), env = { GIT_INDEX_FILE: idx };
+  const info = [];
+  let commit;
+  try {
+    await ok(root, ['read-tree', head], { env });
+    for (const [p, text] of files) info.push('--cacheinfo', `100644,${(await ok(root, ['hash-object', '-w', '--stdin', '--path', p], { input: text })).trim()},${p}`);
+    await ok(root, ['update-index', ...info], { env });
+    const tree = (await ok(root, ['write-tree'], { env })).trim();
+    const c = await git(root, ['commit-tree', tree, '-p', head, '-F', '-'], { input: msg });
+    if (c.code !== 0) return { left: `git commit-tree: ${c.err || 'failed'}` };
+    commit = c.out.trim();
+  } finally { await fsp.rm(idx, { force: true }); }
+  const ref = `refs/heads/${branch}`;
+  if ((await git(root, ['update-ref', '-m', 'openspec-dashboard: the accepted decisions', ref, commit, head])).code !== 0) return { left: `${branch} moved meanwhile` };
+  // the index follows for these files only; the working tree has them already
+  const r = await git(root, ['update-index', ...info]);
+  if (r.code !== 0) {
+    await git(root, ['update-ref', '-m', 'openspec-dashboard: undo', ref, head, commit]);
+    return { left: r.err || 'the index is in use' };
+  }
+  return { commit, branch };
 }
 
 // ---------------------------------------------------------------- moving a branch, and its checkout if there is one

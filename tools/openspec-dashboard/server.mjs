@@ -3596,6 +3596,8 @@ async function decideOn(project, { file, id, op, text }) {
     if (out && out.md !== md) await writeAtomic(rm, out.md);
     if (out?.id) x.followUpMilestone = out.id;
   }
+  // the last one accepted: committed on staging, where it waits for the approval
+  if (op === 'accept') x.committed = await review.commitAccepted(project.root, file).catch((e) => ({ left: e.message }));
   project.schedule(0);
   return x;
 }

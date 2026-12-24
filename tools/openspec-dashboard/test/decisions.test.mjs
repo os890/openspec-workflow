@@ -107,3 +107,40 @@ test('the board shows the box only while something is open', () => {
   assert.match(dcItemHtml('M5', items[1]), /Origin<\/dt><dd>your answer, for now/);
   assert.ok(!dcItemHtml('M5', { ...items[0], status: 'accepted' }).includes('data-dc-act'));
 });
+
+test('all accepted: committed on staging, only the review; not while something is open, rejected, staged or elsewhere', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const review = await import('../review.mjs');
+  const { root, text } = project(), at = { file: 'M5' }, rm = path.join(root, 'openspec', 'roadmap.md');
+  const git = (...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.org', ...a], { encoding: 'utf8' }).trim();
+  const accept = (id) => decisions.act(root, { ...at, id, op: 'accept' }, write);
+  const plan = ensureFollowUp('- **M5 "Whisper"** (1; in review): x\n', 'M5').md;
+  fs.writeFileSync(rm, plan); fs.writeFileSync(path.join(root, 'other.txt'), 'a');
+  git('init', '-q', '-b', 'main'); git('config', 'user.name', 't'); git('config', 'user.email', 't@example.org');
+  git('add', '.'); git('commit', '-q', '-m', 'one');
+  await accept('D1');
+  assert.equal(await review.commitAccepted(root, 'M5'), null); // no staging
+  git('branch', 'staging');
+  assert.equal(await review.commitAccepted(root, 'M5'), null); // D2 is open
+  await accept('D2');
+  assert.match((await review.commitAccepted(root, 'M5')).left, /main is checked out/);
+  git('switch', '-q', 'staging');
+  fs.writeFileSync(rm, completeFollowUp(plan, 'M5') + '- **M9 "Planned meanwhile"** (9; planned): y\n'); fs.writeFileSync(path.join(root, 'other.txt'), 'b'); fs.writeFileSync(path.join(root, 'new.md'), 'draft');
+  git('add', 'openspec/decisions/M5.md');
+  assert.match((await review.commitAccepted(root, 'M5')).left, /staged/);
+  git('reset', '-q');
+  git('add', 'other.txt'); // staged by someone: stays staged, is not committed
+  const r = await review.commitAccepted(root, 'M5');
+  assert.deepEqual([r.branch, r.commit], ['staging', git('rev-parse', 'staging')]);
+  assert.equal(git('log', '-1', '--format=%s'), 'M5b "Follow-up of M5" is complete: decisions D1 and D2 accepted');
+  assert.equal(git('show', '--name-only', '--format='), 'openspec/decisions/M5.md\nopenspec/roadmap.md');
+  assert.equal(git('show', 'HEAD:openspec/roadmap.md'), completeFollowUp(plan, 'M5').trim());
+  assert.equal(git('show', 'HEAD:openspec/decisions/M5.md'), text().trim());
+  assert.equal(git('status', '--porcelain'), 'M openspec/roadmap.md\nM  other.txt\n?? new.md'); // (the first line is trimmed)
+  assert.deepEqual((await review.status(root)).branches.map((b) => [b.name, b.ahead, b.state]), [['staging', 1, 'in-review']]);
+  assert.equal(await review.commitAccepted(root, 'M5'), null); // nothing new
+  fs.appendFileSync(path.join(root, 'openspec', 'decisions', 'M5.md'), '\n## D3: x\n\n- Status: open\n'); git('commit', '-q', '-m', 'D3', '--', 'openspec/decisions/M5.md');
+  await decisions.act(root, { ...at, id: 'D3', op: 'reject', text: 'mine' }, write);
+  await decisions.act(root, { ...at, id: 'D3', op: 'follow-up', ticket: 'mine' }, write);
+  assert.equal(await review.commitAccepted(root, 'M5'), null); // its ticket takes it along
+});

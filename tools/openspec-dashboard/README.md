@@ -411,7 +411,9 @@ workflow skill's templates). The state has them as `decisions`; `POST /api/decis
 text}`, with `--agent` and the page's token) sets the status. A rejection starts a brainstorming with `decision`
 (`{file, id}`), and `POST /api/backlog/add` with the same `decision` adds the saved ticket as its follow-up. The follow-up milestone
 (`Follow-up of <id>`: `ensureFollowUp`, `completeFollowUp` in `roadmap.mjs`) takes those tickets; ▶ on it opens the
-review while decisions are open, and "next" skips it while it is planned.
+review while decisions are open, and "next" skips it while it is planned. Once all are accepted, `commitAccepted`
+(`review.mjs`) commits the file and the completed milestone on the checked-out staging branch, and nothing else that is
+not committed there; with another branch checked out, a session's next commit takes them along.
 
 ## Local CI (the full gate on local-ci)
 

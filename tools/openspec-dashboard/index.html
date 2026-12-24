@@ -7704,7 +7704,7 @@ function rvBanner(s) {
   return (s.review?.branches ?? []).filter((b) => b.state !== 'none').map((b) => {
     const ids = b.milestones.length ? b.milestones.map((x) => `<b>${esc(x)}</b>`).join(', ') : `${b.ahead} commit${b.ahead === 1 ? '' : 's'}`;
     const rej = b.state === 'changes-requested' && b.lastReject;
-    return `<div class="rv-banner ${rej ? 'rej' : ''}">${rej ? `✎ Changes requested for ${ids}${b.lastReject.by ? ` by ${esc(b.lastReject.by)}` : ''}` : `🔍 ${ids} ${b.milestones.length === 1 ? 'waits' : 'wait'} for the review on ${esc(b.name)}`}${b.conflicts?.length ? ` <span class="rv-conf" title="${esc(b.conflicts.join('\n'))}">⚠ conflicts with ${esc(s.review.main)} in ${b.conflicts.length} file${b.conflicts.length === 1 ? '' : 's'}: resolve that first</span>` : ''}
+    return `<div class="rv-banner ${rej ? 'rej' : ''}">${rej ? `✎ Changes requested for ${ids}${b.lastReject.by ? ` by ${esc(b.lastReject.by)}` : ''}` : `🔍 ${ids} ${(b.milestones.length || b.ahead) === 1 ? 'waits' : 'wait'} for the review on ${esc(b.name)}`}${b.conflicts?.length ? ` <span class="rv-conf" title="${esc(b.conflicts.join('\n'))}">⚠ conflicts with ${esc(s.review.main)} in ${b.conflicts.length} file${b.conflicts.length === 1 ? '' : 's'}: resolve that first</span>` : ''}
       <span class="rv-banner-b">${rej && AGENT_TOKEN && b.milestones[0] ? `<button class="btn" type="button" data-rv-rework="${esc(b.milestones[0])}" data-rv-file="${esc(b.lastReject.file ?? '')}">🔁 Rework…</button>` : ''}${b.conflicts?.length && AGENT_TOKEN ? `<button class="btn ${rej ? '' : 'primary'}" type="button" data-rv-resolve="${esc(b.name)}">⤵ Resolve conflict…</button>` : ''}<button class="btn ${rej || b.conflicts?.length ? '' : 'primary'}" type="button" data-rv-open="${esc(b.name)}">Review…</button></span></div>`;
   }).join('');
 }
@@ -7731,7 +7731,7 @@ function dcBanner(s) {
   if (!n) return '';
   return `<div class="rv-banner">⚖ <span>${n} decision${n === 1 ? '' : 's'} to review: ${fs.map((f) => `<b>${esc(f.followUp ?? f.file)}</b>${f.followUp ? ` (follow-up of ${esc(f.file)})` : ''}`).join(', ')}<span class="muted">, whenever you like</span></span><span class="rv-banner-b"><button class="btn" type="button" data-dc-open title="What a session decided on its own: accept it, or reject it with your own idea">Review…</button></span></div>`;
 }
-const dc = { edit: null, text: '', note: '', busy: false, ms: null }; // edit: "<file>/<id>" whose rejection is being written
+const dc = { edit: null, text: '', note: '', ok: '', busy: false, ms: null }; // edit: "<file>/<id>" whose rejection is being written
 function dcItemHtml(f, x, ready = true) {
   const key = `${f}/${x.id}`, row = (k, v) => (v ? `<dt>${k}</dt><dd>${esc(v)}</dd>` : ''), pending = dcPending(x), dis = dc.busy ? 'disabled' : '';
   const b = (act, label, primary) => `<button class="btn ${primary ? 'primary' : ''}" type="button" ${dis} data-dc-act="${act}" data-dc-key="${esc(key)}">${label}</button>`;
@@ -7749,14 +7749,14 @@ function dcDraw() {
   $('decisions').innerHTML = `<div class="set-head"><h2 id="dc-title">${dc.ms ? `${esc(dc.ms)}: decisions to review` : 'Decisions to review'}</h2><span class="muted">${open.length} open</span><button class="link" type="button" data-dc-close>Close ✕</button></div>
     <div class="ag-note">Sessions decide smaller points themselves so that they do not interrupt you. Accept each one, or reject it with your own idea: a brainstorming finishes it with you and creates the follow-up tickets${dc.ms ? ` in ${esc(dc.ms)}` : ''}.</div>
     ${early.length ? `<div class="ag-note"><b>${esc(early.join(', '))} is not handed over yet.</b> Its session may still change or add decisions; you can review them afterwards.</div>` : ''}
-    ${dc.note ? `<div class="ag-note warn">${esc(dc.note)}</div>` : ''}
+    ${dc.note ? `<div class="ag-note warn">${esc(dc.note)}</div>` : ''}${dc.ok ? `<div class="ag-note">${esc(dc.ok)}</div>` : ''}
     ${open.map(([f, x]) => dcItemHtml(f, x, !early.includes(f))).join('') || '<p class="muted">Nothing open.</p>'}
     ${hasRows && AGENT_TOKEN ? `<div class="dc-b"><button class="btn ${open.length ? '' : 'primary'}" type="button" data-dc-start>▶ Start the tickets of ${esc(dc.ms)}…</button>${open.length ? '<span class="muted">the open decisions can wait</span>' : ''}</div>` : ''}
     ${done.length ? `<details data-dc-done ${was ? 'open' : ''} style="margin-top:14px"><summary class="muted">Reviewed (${done.length})</summary>${done.map(([f, x]) => dcItemHtml(f, x)).join('')}</details>` : ''}`;
   const now = sel && $('decisions').querySelector('[data-dc-text]');
   if (now) { now.focus(); now.setSelectionRange(...sel); }
 }
-function dcOpen(ms = null) { Object.assign(dc, { edit: null, text: '', note: '', ms }); dcDraw(); if (!$('decisions').open) $('decisions').showModal(); }
+function dcOpen(ms = null) { Object.assign(dc, { edit: null, text: '', note: '', ok: '', ms }); dcDraw(); if (!$('decisions').open) $('decisions').showModal(); }
 function dcRefresh() { if ($('decisions').open) dcDraw(); }
 const dcSeed = (f, x, suggestion) => [`I reject decision ${x.id} "${x.title}" (openspec/decisions/${f}.md)${x.ticket ? `, made in \`${x.ticket}\`` : ''}.`, x.decided && `Decided was: ${x.decided}`, `My idea instead: ${suggestion}`, 'Help me finish this idea, then write the follow-up ticket or tickets.'].filter(Boolean).join('\n\n');
 async function dcAct(act, key) {
@@ -7766,10 +7766,11 @@ async function dcAct(act, key) {
   const go = (suggestion) => { $('decisions').close(); startBrainstorm({ seed: dcSeed(file, x, suggestion), decision: { file, id } }); };
   if (act === 'brainstorm') return go(x.suggestion ?? '');
   const text = dc.text.trim();
-  Object.assign(dc, { busy: true, note: '' }); dcDraw();
+  Object.assign(dc, { busy: true, note: '', ok: '' }); dcDraw();
   try {
     const r = await fetch(withProject('/api/decisions'), { method: 'POST', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: JSON.stringify({ file, id, op: act, text }) });
-    const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error ?? `HTTP ${r.status}`);
+    const { committed: c, ...d } = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error ?? `HTTP ${r.status}`);
+    if (c) dc.ok = c.commit ? `✓ All accepted and committed on ${c.branch} (${c.commit.slice(0, 7)}): it waits above the board for your approval.` : `All accepted, but not committed (${c.left}): the next commit of a session takes it along.`;
     Object.assign(x, { suggestion: undefined }, d); Object.assign(dc, { edit: null, text: '' });
     if (act === 'reject') go(text);
   } catch (e) { dc.note = '✕ ' + e.message; }

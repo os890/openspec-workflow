@@ -715,7 +715,9 @@ session may still change a decision until then. You decide when to work on it: *
 Once everything is reviewed, **▶** on M5b starts its tickets like those of any milestone. When no ticket came out of the
 review, M5b is complete.
 
-The dashboard writes this into the project's files without committing, as it does for new tickets.
+With a review on staging, accepting the last one commits the review on `staging`, and the board offers it for your
+approval. In all other cases (tickets came out of it, or another branch is checked out) the dashboard writes this into
+the project's files without committing, as it does for new tickets.
 
 ### Local CI: the full gate after the approval
 
