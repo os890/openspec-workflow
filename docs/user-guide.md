@@ -180,7 +180,8 @@ ones first) and **＋ New session** (a Terminal window in the project's folder).
 read mode, so you can see what it is doing. **Prompt** holds the message, by default `/goal start/continue with
 milestone <id> "<title>" until it is finished and merged as soon as all acceptance criteria are done and quality
 gates passed (into main, or into staging for the milestone review when the project reviews milestones there)`, plus
-the rule for tests: only those the changes of a task can affect, and the full gate once, before main. You can change it. While another milestone is in progress, ▶ starts this one in a worktree of its own after a
+two rules: read the project's workflow rules and referenced skills completely and follow them strictly for every task;
+and run only the tests the changes of a task can affect, with the full gate once, before main. You can change it. While another milestone is in progress, ▶ starts this one in a worktree of its own after a
 collision check (see [Parallel milestones](#parallel-milestones-worktrees)). **Send** types the prompt into the session's terminal; a working
 session takes it after its current turn. Your choice of session and prompt is remembered for ▶ in this project,
 with the milestone's id and title filled in for the next one. The message is typed, so the session must run in
