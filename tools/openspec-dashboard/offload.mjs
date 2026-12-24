@@ -6,7 +6,7 @@
 // command and sends back what the build changed (target/, reports, …). Nothing has to be set up per project.
 //
 //   node offload.mjs on | off             turn it on (a PreToolUse hook in ~/.claude/settings.json) or off
-//   node offload.mjs bundle [dir]        a folder (and zip) for a new build Mac: the filled-in setup script and a README
+//   node offload.mjs bundle [dir]        openspec-build-mac/ (and its zip) in dir, for a new build Mac: the filled-in setup script and a README
 //   node offload.mjs setup-script [file]  only the self-contained setup script (filled in: key, LAN, JDKs, images)
 //   node offload.mjs add <host> [--user u] [--name n] [--yes]   trust a build Mac (shows its key fingerprint first)
 //   node offload.mjs remove <name>
@@ -194,8 +194,26 @@ function pipeInto(cmd, args, opts, feed) { // spawn with stdin fed from another 
   });
 }
 
-async function upload(h, info, root, dir) { // only what changed since the last upload to this Mac (the whole tree when it lost track)
+// the files in this project's folder on a build Mac: path -> "size:seconds"; null when it does not tell
+async function remoteTree(h, dir) {
+  const r = await ssh(h, ['tree', dir], { timeout: 60000 });
+  if (r.code !== 0) return null;
+  return new Map(r.out.split('\n').map((l) => l.match(/^(\d+:-?\d+):\.\/(.+)$/)).filter(Boolean).map((m) => [m[2], m[1]]));
+}
+// which of these paths git does not ignore in this folder; none when git cannot tell
+function notIgnored(root, paths) {
+  if (!paths.length) return [];
+  const r = spawnSync('git', ['-C', root, 'check-ignore', '--stdin', '-z'], { input: paths.join('\0'), maxBuffer: 1 << 28 });
+  if (r.status !== 0 && r.status !== 1) return [];
+  const ignored = new Set(r.stdout.toString().split('\0'));
+  return paths.filter((p) => !ignored.has(p));
+}
+// Sends only what changed since the last upload to this Mac (the whole tree when it lost track). exact (local CI): the
+// folder there becomes this one, as a checkout and `git clean` make it here: what a run there changed is sent again,
+// what it left is deleted, and only what git ignores (target/, node_modules/) stays
+async function upload(h, info, root, dir, { exact = false } = {}) {
   const files = projectFiles(root);
+  const there = exact ? await remoteTree(h, dir) : null;
   const sentFile = path.join(F.sent, `${hostKey(h).replace(/[^\w.-]/g, '_')}-${dir}.json`);
   const sent = readJson(sentFile, null);
   const full = !sent || sent.id !== info.id || !info.id;
@@ -204,14 +222,16 @@ async function upload(h, info, root, dir) { // only what changed since the last 
     let st; try { st = fs.lstatSync(path.join(root, p)); } catch { continue; } // listed but deleted meanwhile
     if (!st.isFile() && !st.isSymbolicLink()) continue;
     now[p] = `${st.size}:${Math.floor(st.mtimeMs)}`;
-    if (full || sent.files[p] !== now[p]) changed.push(p);
+    if (full || sent.files[p] !== now[p] || (there && there.get(p) !== `${st.size}:${Math.floor(st.mtimeMs / 1000)}`)) changed.push(p);
   }
+  const drop = there ? notIgnored(root, [...there.keys()].filter((p) => !Object.hasOwn(now, p))) : [];
   const id = randomBytes(8).toString('hex');
   const ctl = fs.mkdtempSync(path.join(os.tmpdir(), 'osd-offload-'));
   try {
     fs.mkdirSync(path.join(ctl, '.offload-ctl'));
     fs.writeFileSync(path.join(ctl, '.offload-ctl', 'list'), Object.keys(now).join('\0'));
     fs.writeFileSync(path.join(ctl, '.offload-ctl', 'id'), id);
+    if (drop.length) fs.writeFileSync(path.join(ctl, '.offload-ctl', 'drop'), drop.map((p) => p + '\0').join(''));
     const list = path.join(ctl, 'tar-list'), ctlTar = path.join(ctl, 'ctl.tar');
     fs.writeFileSync(list, changed.map((p) => p + '\0').join(''));
     const c = spawnSync('/usr/bin/tar', ['-c', '-f', ctlTar, '-C', ctl, '.offload-ctl']);
@@ -314,10 +334,12 @@ export async function runCommand({ root, command, onData = () => {}, entry = {},
     if (missing.length) return { fallback: `${name} lacks ${missing.join(', ')} (set it up there over ssh)`, missing, host: name };
     if (entry.stopped) return { code: 130, host: name };
     const t0 = Date.now();
-    const up = await upload(host, pick.info, root, dir);
+    const exact = pick.info?.v >= 5;
+    const up = await upload(host, pick.info, root, dir, { exact });
     if (entry.stopped) return { code: 130, host: name };
     if (up.code !== 0) return { fallback: up.code === 255 ? `${name} went away during the upload` : up.code === 75 ? `${name} became busy` : `upload to ${name} failed (${up.err})` };
     onData(`# remote: ${name}${up.full ? ' (first upload of this project there)' : ''}${up.changed ? `, ${up.changed} file${up.changed === 1 ? '' : 's'} sent` : ''}\n`);
+    if (!exact) onData(`# ${name} has an older setup: files that earlier runs changed or left there stay. Run the current setup bundle there.\n`);
     // the build Mac's own limit is a little later: it only counts when this Mac is gone
     const words = ['run', dir, '-', '-', b64(command), '-', job, String(Math.ceil(timeoutMin * 60) + 60)];
     let timedOut = false;
@@ -411,8 +433,9 @@ export function setupScript(out = path.join(os.homedir(), 'Downloads', 'offload-
 }
 
 // a folder (and a zip of it) to take to a new build Mac: the filled-in setup script and a README with the steps
-export function bundle(dir = path.join(os.homedir(), 'Downloads', 'openspec-build-mac')) {
-  fs.rmSync(dir, { recursive: true, force: true });
+// (openspec-build-mac in the given folder, Downloads by default); nothing else there is touched
+export function bundle(into = path.join(os.homedir(), 'Downloads')) {
+  const name = 'openspec-build-mac', dir = path.basename(path.resolve(into)) === name ? path.resolve(into) : path.join(path.resolve(into), name);
   fs.mkdirSync(dir, { recursive: true });
   const r = setupScript(path.join(dir, 'offload-setup.command'));
   const fp = spawnSync('ssh-keygen', ['-l', '-f', `${F.key}.pub`]).stdout?.toString().split(/\s+/)[1] ?? '?';
@@ -575,7 +598,7 @@ export function removeHost(name) {
 // Bonjour: build Macs announce _openspec-offload._tcp; other Macs with Remote Login on show up as _ssh._tcp
 export const browse = (type, ms) => new Promise((resolve) => {
   const p = spawn('dns-sd', ['-B', type, 'local.'], { stdio: ['ignore', 'pipe', 'ignore'] });
-  let out = ''; p.stdout.on('data', (d) => { out += d; });
+  let out = ''; p.stdout.setEncoding('utf8'); p.stdout.on('data', (d) => { out += d; });
   p.on('error', () => resolve([]));
   setTimeout(() => { p.kill(); const seen = new Map();
     for (const l of out.split('\n')) { const m = l.match(/\s(Add|Rmv)\s+\d+\s+\d+\s+\S+\s+\S+\s+(.+)$/); if (m) { if (m[1] === 'Add') seen.set(m[2].trim(), true); else seen.delete(m[2].trim()); } }
@@ -583,7 +606,7 @@ export const browse = (type, ms) => new Promise((resolve) => {
 });
 export const resolveSvc = (name, type, ms = 1500) => new Promise((resolve) => {
   const p = spawn('dns-sd', ['-L', name, type, 'local.'], { stdio: ['ignore', 'pipe', 'ignore'] });
-  let out = ''; p.stdout.on('data', (d) => { out += d; });
+  let out = ''; p.stdout.setEncoding('utf8'); p.stdout.on('data', (d) => { out += d; });
   p.on('error', () => resolve(null));
   setTimeout(() => { p.kill(); const m = out.match(/can be reached at (\S+?)\.?:(\d+)/); const txt = Object.fromEntries([...out.matchAll(/\b(user|v|rpMd)=([^\s"]+)/g)].map((x) => [x[1], x[2]]));
     resolve(m ? { host: m[1].replace(/\.$/, ''), port: Number(m[2]), ...txt } : null); }, ms);

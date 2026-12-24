@@ -98,7 +98,7 @@ Diagrams: [the overview](../../diagrams/build-macs-overview.svg) (high level, fo
   yes before it restricts SSH. Then add the Mac in the popover (or `node offload.mjs add <host>`): it shows the host
   key's fingerprint, which has to match the one the script printed at its end.
 - **Security on the build Mac**: the key is in `authorized_keys` with `command=` (only `offload-remote.sh serve`:
-  `ping`, `put`, `run`, `get`, `image`, `clean`, each argument checked), `from=<LAN>` and `restrict` (no shell, no
+  `ping`, `has`, `tree`, `put`, `run`, `get`, `image`, `clean`, each argument checked), `from=<LAN>` and `restrict` (no shell, no
   pty, no forwarding); `sshd_config.d/010-openspec-offload.conf`: public keys only, `AllowUsers <account>@<LAN>`, no
   forwarding, no tunnels; Remote Login only for that account; the packet filter (anchor `com.apple/250.openspec-offload`,
   re-applied every 5 minutes by a LaunchDaemon) lets SSH in only from the LAN and no new TCP connection from outside
@@ -415,6 +415,7 @@ review while decisions are open, and "next" skips it while it is planned.
 ## Local CI (the full gate on local-ci)
 
 With a `localCi:` block in `openspec/config.yaml` (`gate`, optional `precheck`, `requires`, `parallel`, `timeoutMin`;
+`gate` and `precheck` may have several lines (`|`, `>`), the first one that fails ends them;
 see the skill's config snippet), an approval merges staging into `local-ci` instead of main, and `ci.mjs` queues a
 run of that revision. One scheduler per repository (git common dir) runs in the main checkout's project:
 
@@ -432,7 +433,8 @@ run of that revision. One scheduler per repository (git common dir) runs in the 
   after **Run again** it waits for the new run.
 - **Remote:** ☁ Remote uses the offload's build Macs (`offload.runCommand`). No build Mac, a busy one for two minutes,
   one without a tool of `requires`, or one lost during the run: the run goes here, and the board shows ⚠.
-  `requires` tools beyond the common ones and a `timeoutMin` over 3 hours need the current setup on the build Mac.
+  The build Mac's folder is brought to the revision first; only what git ignores stays there. This, `requires` tools
+  beyond the common ones and a `timeoutMin` over 3 hours need the current setup on the build Mac.
 - **Several dashboards** on one repository: one runs the gates (`ci.owner`), the others show them; when it is gone,
   another one takes over. A dashboard that stops ends its gate, and the run waits in the queue for the next one.
 

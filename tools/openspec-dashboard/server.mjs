@@ -4103,14 +4103,13 @@ const ciByRepo = new Map(), ciCommon = new Map();
 const commonOf = (root) => ciCommon.get(root) ?? new Promise((resolve) => execFile('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 10000 }, (e, out) => {
   const d = e ? null : out.trim(); if (d) ciCommon.set(root, d); resolve(d);
 }));
-async function ciFor(root) {
-  if (!ci.config(root)) return null;
+async function ciFor(root) { // the main checkout's config decides, also for a worktree (its branch may have an older one)
   const common = await commonOf(root);
   if (!common) return null;
-  let c = ciByRepo.get(common);
-  if (c) return c;
   const main = path.basename(common) === '.git' ? path.dirname(common) : root;
   if (!ci.config(main)) return null;
+  let c = ciByRepo.get(common);
+  if (c) return c;
   let t = null;
   const changed = () => { clearTimeout(t); t = setTimeout(() => { for (const p of projects) if (p.root === main || p.root.startsWith(`${main}.worktrees${path.sep}`)) p.schedule(100); }, 300); };
   c = ci.create(main, { onChange: changed, log: (m) => console.log(`  ${m}`), remote: process.platform === 'darwin' ? ci.offloadRunner(offload) : null });

@@ -1,4 +1,4 @@
-// node --test test/  (the settings files of the user that the hooks are written to)
+// node --test test/  (files of the user that the hooks and the setup bundle write next to)
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -40,4 +40,15 @@ test('our hook comes and goes, the others stay, also in the same entry', () => {
   }
   fs.rmSync(local); installHook(project);
   assert.ok(read(local).hooks.Stop);
+});
+
+test('the setup bundle goes into a folder of its own; what is in the given one stays', { skip: process.platform !== 'darwin' }, () => {
+  const into = path.join(base, 'usb');
+  fs.mkdirSync(into); fs.writeFileSync(path.join(into, 'mine.txt'), 'mine');
+  for (const given of [into, path.join(into, 'openspec-build-mac')]) {
+    const r = offload.bundle(given);
+    assert.equal(r.dir, path.join(into, 'openspec-build-mac'));
+    assert.deepEqual(fs.readdirSync(r.dir).sort(), ['README.md', 'offload-setup.command']);
+    assert.equal(fs.readFileSync(path.join(into, 'mine.txt'), 'utf8'), 'mine');
+  }
 });

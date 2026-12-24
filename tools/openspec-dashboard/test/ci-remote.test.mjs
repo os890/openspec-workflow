@@ -21,7 +21,7 @@ const offload = await import('../offload.mjs');
 const { offloadRunner, stepScript } = await import('../ci.mjs');
 fs.mkdirSync(offload.DIR, { recursive: true });
 fs.mkdirSync(path.join(home, '.openspec-offload'), { recursive: true });
-fs.writeFileSync(path.join(home, '.openspec-offload', 'config'), 'SLOTS=8\n');
+fs.writeFileSync(path.join(home, '.openspec-offload', 'config'), 'SLOTS=8\nWATCH_SEC=2\n');
 const F = fs.readFileSync(new URL('../offload.mjs', import.meta.url), 'utf8');
 const file = (k) => path.join(offload.DIR, F.match(new RegExp(`\\b${k}: path\\.join\\(DIR, '([^']+)'\\)`))[1]);
 fs.writeFileSync(file('config'), JSON.stringify({ on: true, hosts: [{ name: 'mini', address: 'mini.local', user: 'u' }] }));
@@ -54,6 +54,25 @@ describe('local CI on a build Mac', { concurrency: 3, skip: process.platform !==
     assert.match(r.out, /timed out/);
     await new Promise((x) => setTimeout(x, 7000));
     assert.ok(!fs.existsSync(mark), 'the command there ended too');
+  });
+
+  test('a command that takes longer than one look at the connection goes on', async () => {
+    const r = await go({ command: 'sleep 7; echo through' });
+    assert.deepEqual([r.code, r.fallback], [0, undefined]);
+    assert.match(r.out, /^through$/m);
+  });
+
+  test('a run starts from the revision: what an earlier one changed or left there is gone, ignored caches stay', async () => {
+    const root = project();
+    fs.mkdirSync(path.join(root, 'src')); fs.writeFileSync(path.join(root, 'src', 'ü b.txt'), 'b');
+    fs.writeFileSync(path.join(root, '.gitignore'), 'target/\n');
+    execFileSync('git', ['-C', root, 'add', '.']);
+    const first = await go({ root, command: 'echo changed > a.txt; rm "src/ü b.txt"; mkdir -p target new/deep; echo c > target/cache; echo x > "new/deep/lëft.txt"; echo y > src/more' });
+    assert.equal(first.code, 0, first.fallback ?? first.out);
+    const r = await go({ root, command: 'cat a.txt "src/ü b.txt" target/cache; find . -type f | sort; test ! -e new' });
+    assert.equal(r.code, 0, r.fallback ?? r.out);
+    assert.match(r.out, /^abc$/m);
+    assert.deepEqual(r.out.split('\n').filter((l) => l.startsWith('./')).map((l) => l.normalize()), ['./.gitignore', './a.txt', './src/ü b.txt', './target/cache']);
   });
 
   test('stopped before the command starts: it never starts', async () => {

@@ -66,31 +66,43 @@ async function commonDir(root) {
 }
 
 // ---------------------------------------------------------------- the configuration (openspec/config.yaml)
-// a flat block: "localCi:" and indented "key: value" lines below it (no YAML library: the dashboard has no dependencies)
+// a flat block: "localCi:" and indented "key: value" lines below it (no YAML library: the dashboard has no dependencies);
+// a value may go on in the lines below that are indented more, also as a block (| keeps the lines, > joins them)
 export function config(root) {
   let txt;
   try { txt = fs.readFileSync(path.join(root, 'openspec', 'config.yaml'), 'utf8'); } catch { return null; }
   const lines = txt.split('\n');
   const at = lines.findIndex((l) => /^localCi:\s*(#.*)?$/.test(l));
   if (at < 0) return null;
-  const out = {};
-  for (const l of lines.slice(at + 1)) {
+  const out = {}, uncomment = (s) => s.replace(/(^|\s+)#.*$/, '');
+  for (let i = at + 1; i < lines.length; i++) {
+    const l = lines[i];
     if (!l.trim() || /^\s+#/.test(l)) continue;
     if (!/^\s/.test(l)) break;
-    const m = l.match(/^\s+([A-Za-z]+):\s*(.*?)\s*$/);
+    const m = l.match(/^\s+([A-Za-z]+):(?:\s+(.*?))?\s*$/);
     if (!m) continue;
-    let v = m[2];
+    let v = m[2] ?? '';
+    const deep = (s) => s.search(/\S/), more = []; // the lines below that belong to this value
+    while (i + 1 < lines.length && (!lines[i + 1].trim() || deep(lines[i + 1]) > deep(l))) more.push(lines[++i].trimEnd());
+    const block = uncomment(v).match(/^([|>])[+-]?\d?[+-]?$/)?.[1];
+    if (block) {
+      const cut = Math.min(...more.filter(Boolean).map(deep)), text = more.map((x) => x.slice(cut)).join('\n').trim();
+      out[m[1]] = block === '|' ? text : text.replace(/\n+/g, (n) => (n.length > 1 ? n.slice(1) : ' '));
+      continue;
+    }
     const sq = v.match(/^'((?:[^']|'')*)'\s*(?:\s#.*)?$/), dq = v.match(/^"((?:[^"\\]|\\.)*)"\s*(?:\s#.*)?$/);
     if (sq) v = sq[1].replace(/''/g, "'");
     else if (dq) v = dq[1].replace(/\\(["\\/])/g, '$1');
-    else v = v.replace(/(^|\s+)#.*$/, '');
+    else v = [v, ...more.map((x) => x.trim())].map(uncomment).filter(Boolean).join(' ');
     out[m[1]] = v;
   }
   if (!out.gate) return null;
+  // several lines: the first one that fails ends it (else only the last one would count)
+  for (const k of ['gate', 'precheck']) if (out[k]?.includes('\n')) out[k] = `set -e\n${out[k]}`;
   return {
     gate: out.gate,
     precheck: out.precheck || null,
-    requires: (out.requires ?? '').split(/[\s,]+/).filter((x) => /^[\w.+-]{1,40}$/.test(x)),
+    requires: (out.requires ?? '').split(/[\s,]+/).filter((x) => /^\w[\w.+-]{0,39}$/.test(x)),
     parallel: /^(true|yes|on)$/i.test(out.parallel ?? ''),
     timeoutMin: Math.max(5, Math.min(24 * 60, Number(out.timeoutMin) || 180)),
   };
@@ -671,7 +683,7 @@ export function stepScript(cfg, env = {}) {
   const run = String(env.OPENSPEC_CI_RUN ?? '').replace(/\D/g, '') || '0';
   const tmp = `osd_tmp=$(mktemp -d "\${TMPDIR:-/tmp}/osd-ci-${run}-XXXXXX") || exit 1; export TMPDIR="$osd_tmp"; trap 'rm -rf "$osd_tmp"' EXIT; trap 'exit 143' TERM INT HUP; `;
   const exp = Object.entries(env).filter(([k]) => k !== 'TMPDIR').map(([k, v]) => `export ${k}=${q(v)}; `).join('');
-  return tmp + exp + steps.map(([name, cmd]) => `echo ${q(`# ── ${name}: ${cmd}`)}; ( ${cmd} ); c=$?; echo "# ── ${name} exit $c"; [ $c -eq 0 ] || exit $c`).join('; ') + '; exit 0';
+  return tmp + exp + steps.map(([name, cmd]) => `echo ${q(`# ── ${name}: ${cmd}`)}; ( ${cmd}\n); c=$?; echo "# ── ${name} exit $c"; [ $c -eq 0 ] || exit $c`).join('; ') + '; exit 0';
 }
 export const offloadRunner = (offload) => async ({ root, run, cfg, write, phase, entry }) => {
   const dir = await worktree(root, 'remote', run.rev, write);
@@ -719,13 +731,14 @@ export function shell(cmd, cwd, write, entry, timeout, extraEnv = {}) {
     // the whole process group: SIGTERM, then SIGKILL for what is left after 5 s (a child that ignores it, a daemon)
     entry.stop = () => { kill('SIGTERM'); setTimeout(() => kill('SIGKILL'), 5000).unref(); };
     entry.pid = p.pid; entry.onPid?.(p.pid);
-    const t = setTimeout(() => { write(`\n# local CI: timed out after ${Math.round(timeout / 60000)} min\n`); entry.stop(); }, timeout);
+    let timedOut = false; // red with 124, whatever the gate makes of the signal
+    const t = setTimeout(() => { timedOut = true; write(`\n# local CI: timed out after ${Math.round(timeout / 60000)} min\n`); entry.stop(); }, timeout);
     p.stdout.on('data', write); p.stderr.on('data', write);
     p.on('error', (e) => { write(`\n# ${e.message}\n`); resolve(127); });
     // done when the shell ends: a child that keeps the output open (left running in the background) does not hold the
     // run; its last output still comes for 2 s, then the group is ended
     let done = false;
-    const end = (code, sig) => { if (done) return; done = true; clearTimeout(t); kill('SIGKILL'); resolve(code ?? (sig ? 128 + (os.constants.signals[sig] ?? 15) : 1)); };
+    const end = (code, sig) => { if (done) return; done = true; clearTimeout(t); kill('SIGKILL'); resolve(timedOut ? 124 : code ?? (sig ? 128 + (os.constants.signals[sig] ?? 15) : 1)); };
     p.on('exit', (code, sig) => { setTimeout(() => end(code, sig), 2000).unref(); });
     p.on('close', (code, sig) => end(code, sig));
   });

@@ -17,6 +17,7 @@
 #
 # What the main Mac's key may do here (nothing else; no shell, no forwarding, only from the LAN):
 #   ping [dir]                       state of this Mac as one JSON line
+#   tree <dir>                       the files there: size, time and name (version 5)
 #   put <dir>                        a tar of changed project files on stdin, the full file list inside
 #   run <dir> <cwd> <java> <cmd> <env> <job>   the build, its output streamed, its exit code returned
 #   get <dir> <job> <exclude>        a tar of what the build changed
@@ -32,7 +33,7 @@ OSO_ROOTFUL=''
 OSO_FROM=''
 # ---- end ----
 
-OSO_VERSION=4
+OSO_VERSION=5
 HOME_DIR="${HOME:-$(eval echo "~$(id -un)")}"
 BASE="$HOME_DIR/.openspec-offload"
 BIN="$BASE/bin/offload-remote.sh"
@@ -140,6 +141,12 @@ serve_has() { # which of these tools are here (local CI: those of localCi.requir
   return 0
 }
 
+serve_tree() { # what is there, for local CI: the main Mac sends again what a run changed and names what has to go
+  valid_dir "$1" || deny "bad folder name"
+  cd "$BASE/work/$1" 2>/dev/null || return 0
+  find . -name .git -prune -o \( -type f -o -type l \) -print0 | xargs -0 /usr/bin/stat -f '%z:%m:%N'
+}
+
 serve_put() {
   local dir="$1" w old new p
   valid_dir "$dir" || deny "bad folder name"
@@ -156,13 +163,20 @@ serve_put() {
       [ -n "$p" ] && valid_rel "$p" && rm -f "$w/$p"
     done
   fi
+  if [ -f "$w/.offload-ctl/drop" ]; then # local CI: files an earlier run left (nothing git ignores)
+    while IFS= read -r -d '' p; do
+      valid_rel "$p" || continue
+      rm -f "$w/$p"
+      case "$p" in */*) (cd "$w" && rmdir -p "${p%/*}" 2>/dev/null) ;; esac
+    done < "$w/.offload-ctl/drop"
+  fi
   mv "$new" "$old"
   if [ -f "$w/.offload-ctl/id" ]; then cp "$w/.offload-ctl/id" "$BASE/work/$dir.id"; fi
   rm -rf "$w/.offload-ctl"
 }
 
 serve_run() {
-  local dir="$1" cwd jm cmd envs job w wd jh line k v pid watch caf code killed="" limit="$7"
+  local dir="$1" cwd jm cmd envs job w wd jh line k v pid watch caf code killed="" every t limit="$7"
   case "$limit" in ''|*[!0-9]*|0*|???????*) limit=10800 ;; esac # seconds; 3 hours when the main Mac names none
   valid_dir "$dir" || deny "bad folder name"
   cwd=$(b64d "$2"); jm="$3"; cmd=$(b64d "$4"); envs=$(b64d "$5"); job="$6"
@@ -197,11 +211,13 @@ EOF
   printf '%s\n%s\n%s\n%s\n' "$pid" "$(date +%s)" "$dir" "$(printf '%s' "$cmd" | head -c 200 | tr '\n' ' ')" > "$BASE/jobs/$job"
   /usr/bin/caffeinate -i -s -w "$pid" &
   caf=$!
+  every=$(conf WATCH_SEC); case "$every" in ''|0*|*[!0-9]*) every=30 ;; esac
   ( t0=$(date +%s) # stops the build when the channel closes, or after the limit
     while :; do
-      IFS= read -r -t 30 _ <&3; rc=$?
-      [ "$rc" -eq 0 ] && continue
-      [ "$rc" -gt 128 ] && [ $(( $(date +%s) - t0 )) -lt "$limit" ] && continue
+      t=$SECONDS
+      IFS= read -r -t "$every" _ <&3 && continue
+      # bash 3.2 (macOS) returns 1 for a timeout as for a closed channel: a timeout is the one that took its time
+      [ $((SECONDS - t)) -ge $((every - 1)) ] && [ $((SECONDS - t)) -gt 0 ] && [ $(( $(date +%s) - t0 )) -lt "$limit" ] && continue
       break
     done
     kill -TERM -"$pid" 2>/dev/null && touch "$BASE/jobs/.killed-$job"; sleep 8; kill -KILL -"$pid" 2>/dev/null ) &
@@ -251,6 +267,7 @@ serve() {
   case "$1" in
     ping) serve_ping "$2" ;;
     has) serve_has "$2" ;;
+    tree) serve_tree "$2" ;;
     put) serve_put "$2" ;;
     run) serve_run "$2" "$3" "$4" "$5" "$6" "$7" "$8" ;;
     get) serve_get "$2" "$3" "$4" ;;

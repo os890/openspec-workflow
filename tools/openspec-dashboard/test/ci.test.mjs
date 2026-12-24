@@ -1,7 +1,7 @@
 // node --test test/  (local CI: throwaway repositories with a made-up gate; nothing leaves the temp folder)
 import { test, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -443,4 +443,32 @@ describe('regressions', { concurrency: 4 }, () => {
       try { await until(c, (x) => runOf(x, 1)?.merged); } finally { await c.close(); }
     } finally { s.kill('SIGKILL'); }
   });
+});
+
+test('a gate may have several lines', async () => {
+  const { dir } = repo();
+  const gate = (v) => { fs.writeFileSync(path.join(dir, 'openspec', 'config.yaml'), `localCi:\n  gate: ${v}\n  requires:\n    - git\n    - cargo\nother: 1\n`); return ci.config(dir); };
+  assert.equal(gate('>-\n    mvn verify\n    -Pfull').gate, 'mvn verify -Pfull');
+  assert.equal(gate('mvn verify # all\n    -Pfull').gate, 'mvn verify -Pfull');
+  assert.equal(gate('|\n    a # b\n\n      c').gate, 'set -e\na # b\n\n  c');
+  assert.equal(gate('| # x\n    one line').gate, 'one line');
+  assert.deepEqual(gate('x').requires, ['git', 'cargo']);
+  const run = (cmd) => new Promise((resolve) => execFile('/bin/zsh', ['-c', ci.stepScript({ gate: cmd })], (e) => resolve(e?.code ?? 0)));
+  assert.equal(await run(gate('|\n    false\n    true').gate), 1, 'the first line that fails');
+  assert.equal(await run('true # ok'), 0);
+});
+
+test('a gate that ends well after its timeout is red', async () => {
+  let out = '';
+  assert.equal(await ci.shell("trap 'exit 0' TERM; while :; do sleep 0.2; done", os.tmpdir(), (d) => { out += d; }, {}, 1500), 124);
+  assert.match(out, /timed out/);
+});
+
+test('the main checkout decides whether local CI is on, also for a worktree', async () => {
+  const src = fs.readFileSync(new URL('../server.mjs', import.meta.url), 'utf8'), at = src.indexOf('async function ciFor(');
+  const on = { '/r/app': true, '/r/app.worktrees/m1': false }, ciStub = { config: (r) => (on[r] ? {} : null), create: (main) => ({ main }), ensureBranch: async () => {} };
+  const ciFor = new Function('ci', 'commonOf', 'ciByRepo', 'path', 'projects', 'process', 'offload', `${src.slice(at, src.indexOf('\n}\n', at) + 2)}\nreturn ciFor;`)(ciStub, async () => '/r/app/.git', new Map(), path, [], { platform: 'linux' }, null);
+  assert.equal((await ciFor('/r/app.worktrees/m1')).main, '/r/app');
+  Object.assign(on, { '/r/app': false, '/r/app.worktrees/m1': true });
+  assert.equal(await ciFor('/r/app.worktrees/m1'), null);
 });
