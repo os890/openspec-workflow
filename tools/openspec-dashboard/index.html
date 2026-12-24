@@ -2363,7 +2363,7 @@ const STATUS = {
   'idea':        { label: 'Idea',        v: '--st-proposed' },
 };
 const ui = { boardView: 'board', drag: null, pendingBoard: false, blMoved: null, lastPick: null, boardFocus: false, state: null, pinned: null, tab: 'tasks', open: new Map(), fileCache: new Map(), fresh: new Set(), prevCol: new Map(), ms: '', boardMax: false, drawer: null, drawerScroll: 0, colScroll: new Map() };
-try { const t = localStorage.getItem('osd-theme'); if (t) document.documentElement.dataset.theme = t; ui.ms = localStorage.getItem('osd-ms') || ''; ui.boardFocus = localStorage.getItem('osd-board-focus') === '1'; ui.boardView = ['backlog', 'charts'].includes(localStorage.getItem('osd-board-view')) ? localStorage.getItem('osd-board-view') : 'board'; } catch {}
+try { const t = localStorage.getItem('osd-theme'); if (t) document.documentElement.dataset.theme = t; localStorage.removeItem('osd-ms'); ui.boardFocus = localStorage.getItem('osd-board-focus') === '1'; ui.boardView = ['backlog', 'charts'].includes(localStorage.getItem('osd-board-view')) ? localStorage.getItem('osd-board-view') : 'board'; } catch {}
 // visual style: flat (default) or glass; ?style=glass overrides the remembered choice
 const STYLES = ['flat', 'glass', 'clay', 'paper', 'whiteboard', 'blackboard', 'notebook', 'matrix', 'terminal', 'comic'];
 // Matrix style: falling code on a canvas behind the page; only exists while that style is active.
@@ -3246,7 +3246,16 @@ const columnOf = (c) => (c.status === 'proposed' || c.status === 'missing') ? (c
 // a milestone is done when it has changes and all of them are (○ Focus hides its filter, unless it is the one picked)
 const msDone = (s, m) => { const cs = s.changes.filter((c) => c.milestone === m.id); return cs.length > 0 ? cs.every(isDone) : m.status === 'complete' && /^Follow-up of M/.test(m.title); };
 
+// the milestone picked above the board: remembered per project, since the same id is another milestone in another one
+const msKey = (project) => `osd-ms:${project ?? ''}`;
+function msPick(id) { ui.ms = id; try { localStorage.setItem(msKey(ui.state?.projectId), id); } catch {} }
+function msRecall(project) {
+  if (ui.msOf === project) return;
+  ui.msOf = project; ui.ms = '';
+  try { ui.ms = localStorage.getItem(msKey(project)) || ''; } catch { /* not remembered */ }
+}
 function renderBoard(s) {
+  msRecall(s.projectId);
   if (ui.drag) { ui.pendingBoard = true; return; } // never replace the list under a drag
   const max = ui.boardMax;
   const cur = currentChange(s);
@@ -3412,20 +3421,28 @@ function statusAt(times, t) {
   return best;
 }
 
+// the picked milestone has no history to draw: no tickets (a follow-up milestone), or none of them has started
+function chartsIdle(s) {
+  const m = ui.ms && s.milestones.find((x) => x.id === ui.ms), cs = m ? chartShown(s) : [], n = cs.length;
+  if (!m || cs.some((c) => c.status !== 'proposed')) return null;
+  const name = `${m.id} "${m.title}"`;
+  return { tickets: n, text: n ? `${name} has not started yet (${n} ticket${n === 1 ? '' : 's'} planned), so there is no history to draw for it.` : `${name} has no tickets, so there is nothing to draw for it.` };
+}
 function chartsHtml(s, shown) {
   if (!tl.data && !tl.error) return '<div class="charts"><div class="empty" style="padding:24px">Loading the timeline…</div></div>';
   const card = (id, title, sub, wide) => `<section class="ch-card ${wide ? 'wide' : ''}" aria-labelledby="ch-${id}-t">
       <div class="ch-head"><h3 id="ch-${id}-t">${title}</h3><span class="ch-sub" id="ch-${id}-sub">${sub}</span></div>
       <div class="ch-plot" data-chart="${id}" data-keep-children></div>
     </section>`;
+  const idle = chartsIdle(s);
   return `<div class="charts" data-col="charts">
     ${tl.error ? `<div class="bl-note warn">✕ Timeline not available: ${esc(tl.error)}</div>` : ''}
-    ${card('cfd', 'Cumulative flow', 'Changes per status over time. A widening band is work piling up there.', true)}
+    ${idle ? `<div class="empty wide">${esc(idle.text)} <button class="link" type="button" data-ms="">Show all milestones</button></div>${idle.tickets ? card('deps', 'Dependencies and critical path', 'The roadmap as a graph. The highlighted chain is the longest one still open.', true) : ''}` : `${card('cfd', 'Cumulative flow', 'Changes per status over time. A widening band is work piling up there.', true)}
     ${card('burn', 'Milestone burn-up', '', false)}
     ${card('aging', 'Work in progress: age', 'How long each open change has been in its status, against the typical time.', false)}
     ${card('gantt', 'Cycle time per change', 'Each change from specified to archived, split into its phases.', true)}
     ${card('deps', 'Dependencies and critical path', 'The roadmap as a graph. The highlighted chain is the longest one still open.', true)}
-    ${card('heat', 'When tasks get checked off', 'Check-offs per hour of the day.', true)}
+    ${card('heat', 'When tasks get checked off', 'Check-offs per hour of the day.', true)}`}
     <h3 class="ch-section">Code</h3>
     ${card('codeLines', 'Lines over time', 'Non-empty lines of code, tests, docs and specs, at up to 12 commits and now (the working tree).', true)}
     ${card('codeLangs', 'Languages', 'Code and tests by language, non-empty lines.', false)}
@@ -4376,15 +4393,15 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('click', (e) => {
   const ms = e.target.closest('[data-ms]');
-  if (ms) { ui.ms = ms.dataset.ms; try { localStorage.setItem('osd-ms', ui.ms); } catch {} return renderBoard(ui.state); }
+  if (ms) { msPick(ms.dataset.ms); return renderBoard(ui.state); }
   if (e.target.closest('[data-max]')) return setMax(!ui.boardMax);
   const bv = e.target.closest('[data-board-view]');
   if (bv) { ui.boardView = bv.dataset.boardView; try { localStorage.setItem('osd-board-view', ui.boardView); } catch {} return renderBoard(ui.state); }
   if (e.target.closest('[data-board-focus]')) { ui.boardFocus = !ui.boardFocus; try { localStorage.setItem('osd-board-focus', ui.boardFocus ? '1' : '0'); } catch {} return renderBoard(ui.state); }
   if (e.target.closest('[data-close-drawer]')) { ui.drawer = null; history.replaceState(null, '', '#board'); return renderBoard(ui.state); }
   if (e.target.closest('[data-drafts]')) { // the drafts without a roadmap row: the Backlog with All, at their group
-    ui.boardView = 'backlog'; ui.ms = ''; ui.boardFocus = false;
-    try { localStorage.setItem('osd-board-view', 'backlog'); localStorage.setItem('osd-ms', ''); localStorage.setItem('osd-board-focus', '0'); } catch {}
+    ui.boardView = 'backlog'; msPick(''); ui.boardFocus = false;
+    try { localStorage.setItem('osd-board-view', 'backlog'); localStorage.setItem('osd-board-focus', '0'); } catch {}
     renderBoard(ui.state);
     return document.querySelector('.bl-loose')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
