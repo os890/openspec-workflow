@@ -85,7 +85,9 @@ code { background: var(--accent-soft); color: var(--ink); border-radius: 6px; pa
 
 /* header */
 header.top .wrap { display: flex; align-items: center; gap: 16px; padding-block: 18px 4px; flex-wrap: wrap; }
-header.top .logo { flex: none; margin-right: -8px; border-radius: 7px; }
+header.top .logo { flex: none; margin: 0 -8px 0 0; padding: 0; border: 0; background: none; border-radius: 7px; line-height: 0; cursor: pointer; }
+header.top .logo:disabled { cursor: default; }
+header.top .logo img { border-radius: 7px; }
 header.top h1 { font-size: 20px; margin: 0; font-weight: 800; letter-spacing: -.02em; }
 header.top h1 span { color: var(--muted); font-weight: 500; }
 .live { margin-left: auto; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12.5px; flex-wrap: wrap; }
@@ -2290,7 +2292,7 @@ body.split-open::before { content: ''; position: fixed; inset: 0; width: auto; z
 <body>
 <header class="top">
   <div class="wrap">
-    <img class="logo" src="/logo.svg" alt="" width="28" height="28">
+    <button class="logo" id="logo" type="button" aria-label="Next project" disabled><img src="/logo.svg" alt="" width="28" height="28" draggable="false"></button>
     <h1 id="title">OpenSpec <span>progress</span></h1>
     <div class="live">
       <select id="project" class="style-select" aria-label="Project" title="Project" hidden></select>
@@ -8614,6 +8616,22 @@ function startOverview() {
   });
   setInterval(() => ui.overview && renderOverview(ui.overview), 30000);
 }
+// the icon in the header: a click goes to the next project of the picker (after the last one the first), a double-click
+// to all projects. The click waits a moment for a second one; from the keyboard it goes at once.
+function nextProject(ids, current) {
+  const next = ids[(ids.indexOf(current) + 1) % ids.length]; // from the overview (not in the list): the first
+  return next === current ? null : next ?? null;
+}
+function logoClicks(el, ids, go) {
+  let timer = null;
+  const next = () => { const id = nextProject(ids(), PROJECT); if (id) go(id); };
+  el.addEventListener('click', (e) => {
+    clearTimeout(timer);
+    if (e.detail >= 2) return PROJECT ? go(null) : undefined;
+    if (!e.detail) return next();
+    timer = setTimeout(next, 300);
+  });
+}
 (async () => {
   let list = [];
   try { list = (await (await fetch('/api/projects')).json()).projects ?? []; } catch { /* older server: one project */ }
@@ -8627,6 +8645,8 @@ function startOverview() {
     sel.hidden = false;
     pipDockRender(); // the corner icon of the project shown
     sel.addEventListener('change', () => { location.href = hrefFor(sel.value); });
+    $('logo').disabled = false; $('logo').title = 'Click: next project · double-click: all projects';
+    logoClicks($('logo'), () => [...sel.options].map((x) => x.value).filter(Boolean), (id) => { location.href = hrefFor(id); });
     if (!PROJECT) return startOverview();
   }
   pipDockRender();
