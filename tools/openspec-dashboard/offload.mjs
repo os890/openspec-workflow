@@ -23,6 +23,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readSettings, withoutHook } from './agent-hook.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
 const HERE = path.dirname(SELF);
@@ -96,6 +97,7 @@ function ssh(h, words, { input, timeout = 15000 } = {}) { // → { code, out, er
     const p = spawn(SSH, [...sshArgs(h), words.join(' ')], { stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '', done = false;
     const t = setTimeout(() => { if (!done) { err += 'timed out'; p.kill('SIGKILL'); } }, timeout);
+    p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8'); // a chunk may end within a character
     p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { err += d; });
     p.on('error', (e) => { err += e.message; });
     p.on('close', (code) => { done = true; clearTimeout(t); resolve({ code: code ?? 255, out, err: err.trim() }); });
@@ -357,7 +359,7 @@ export function hookAnswer(input, cfg = config()) {
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...ti, command: `${p.prefix}node ${q(SELF)} run -- ${q(p.cmd)}` } } };
 }
 async function runHook() {
-  let s = ''; for await (const c of process.stdin) s += c;
+  let s = ''; process.stdin.setEncoding('utf8'); for await (const c of process.stdin) s += c;
   let input; try { input = JSON.parse(s); } catch { return; }
   const a = hookAnswer(input);
   if (a) process.stdout.write(JSON.stringify(a));
@@ -365,9 +367,9 @@ async function runHook() {
 const isOurHook = (h) => (h.hooks ?? []).some((x) => String(x.command ?? '').includes('offload.mjs'));
 export function hookInstalled() { return (readJson(CLAUDE_SETTINGS, {})?.hooks?.PreToolUse ?? []).some(isOurHook); }
 export function setOn(on) { // the hook lives in the user settings: every project, every session started from now on
-  const s = readJson(CLAUDE_SETTINGS, {}) ?? {};
+  const s = readSettings(CLAUDE_SETTINGS);
   s.hooks ??= {};
-  const kept = (s.hooks.PreToolUse ?? []).filter((h) => !isOurHook(h));
+  const kept = withoutHook(s.hooks.PreToolUse, 'offload.mjs');
   if (on) kept.push({ matcher: 'Bash', hooks: [{ type: 'command', command: `node ${JSON.stringify(SELF)} hook`, timeout: 10 }] });
   if (kept.length) s.hooks.PreToolUse = kept; else delete s.hooks.PreToolUse;
   if (!Object.keys(s.hooks).length) delete s.hooks;

@@ -31,3 +31,39 @@ test('the workflow for new projects asks for affected tests per ticket, not for 
   assert.match(read('../../../skills/openspec-ticket-workflow/SKILL.md'), /^## Which tests to run when$/m);
   assert.match(read('../../../skills/openspec-ticket-workflow/SKILL.md'), /^## Questions first$/m);
 });
+
+const fillFrom = src.indexOf('const msVals = '), fillTo = src.indexOf('const msMemKey = ');
+const { msFill, msTpl } = new Function(`${src.slice(fillFrom, fillTo)}\nreturn { msFill, msTpl };`)();
+
+test('an edited prompt becomes a template again, for the other milestones', () => {
+  const m = { id: 'M2', title: 'Costs $& more' }, next = { id: 'M7', title: 'Next' };
+  const gate = MS_GO.find((a) => a[1] === 'Gate fix')[2], extra = { run: '2', file: '/tmp/2/run-2.md', fix: 'M2.1' }, later = { run: '5', file: '/tmp/5/run-5.md', fix: 'M7.1' };
+  const text = msFill(gate, m, extra);
+  assert.ok(text.includes('"Costs $& more"') && text.includes('local CI run #2 '));
+  assert.equal(msTpl(text, gate, m, extra), gate, 'unchanged');
+  const edited = text.replace('/goal fix', '/goal quickly fix').replace('was red', 'was red (M2 again, 2 times)') + ' Also look at M2, "Costs $& more" and M2.1 in 2 days.';
+  const want = msFill(gate, next, later).replace('/goal fix', '/goal quickly fix').replace('was red', 'was red (M7 again, 2 times)') + ' Also look at M7, "Next" and M2.1 in 2 days.';
+  assert.equal(msFill(msTpl(edited, gate, m, extra), next, later), want);
+  // edited again, from the remembered one
+  const tpl = msTpl(edited, gate, m, extra), again = msFill(tpl, next, later).replace(' in 2 days', '');
+  assert.equal(msFill(msTpl(again, tpl, next, later), m, extra), edited.replace(' in 2 days', ''));
+  // a value the user replaced stays what they wrote
+  assert.ok(msFill(msTpl(text.replace(extra.file, 'notes.md'), gate, m, extra), next, later).includes('is in notes.md'));
+  // written from scratch
+  assert.equal(msTpl('go on with M2, not M20 or M2.1', gate, m, extra), 'go on with {id}, not M20 or M2.1');
+});
+
+test('nothing starts, moves or is saved while an earlier state is shown', () => {
+  const body = (name) => src.slice(src.indexOf(`function ${name}(`), src.indexOf(`function ${name}(`) + 300);
+  for (const f of ['blMove', 'ntSave', 'msGo', 'startBrainstorm']) assert.match(body(f), /ttBlocked\(\)\) return;/, f);
+  const at = src.indexOf('const TT_BLOCK = '), end = src.indexOf("$('githist').addEventListener('dblclick'", at), on = {}, tt = { rev: 'abc', err: '' };
+  new Function('tt', 'ttBar', 'window', 'setTimeout', src.slice(at, end))(tt, () => {}, { addEventListener: (type, f, capture) => { assert.equal(capture, true); on[type] = f; } }, () => {});
+  const fire = (type, hits, o = {}) => { let stopped = false; on[type]({ type, target: { closest: (sel) => sel.split(', ').some((s) => hits.includes(s)) || null }, preventDefault() {}, stopPropagation() { stopped = true; }, ...o }); return stopped; };
+  const row = '.bl-row.movable';
+  for (const [type, hits, o] of [['click', ['[data-ms-go]']], ['click', ['[data-dc-start]']], ['click', ['[data-nt-brainstorm]']], ['dragstart', [row]], ['keydown', [row], { key: 'ArrowUp', altKey: true }], ['keydown', ['[data-ms-go]'], { key: 'Enter' }]]) {
+    tt.err = ''; assert.equal(fire(type, hits, o), true, hits[0]); assert.match(tt.err, /earlier state/);
+  }
+  assert.equal(fire('click', ['[data-tt-back]']), false);
+  assert.equal(fire('keydown', [row], { key: 'ArrowUp' }), false);
+  tt.rev = null; assert.equal(fire('click', ['[data-ms-go]']), false);
+});

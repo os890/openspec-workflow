@@ -36,7 +36,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import os from 'node:os';
 import { inboxDir, readInbox, queueMessage, recordDelivered, cancelMessage, formatMessages, setListening, listenFile, STOP_TIMEOUT, installHook, findHookRoot, askFile } from './agent-hook.mjs';
@@ -1311,15 +1311,31 @@ function folderActivity(root) {
   return best;
 }
 let runningCache = { t: 0, list: [] };
+// A record outlives a session that crashed, and its pid may belong to another program by now: the record names the
+// start of its process (procStart, in UTC as ps writes it), which has to be the one of the process with that pid
+const isPsDate = (s) => /^\w{3} \w{3} +\d+ \d\d:\d\d:\d\d \d{4}$/.test(String(s ?? '').trim());
+function procStarts(pids) { // pid -> when it started (ms); nothing for what ps does not tell
+  const out = new Map();
+  if (!pids.length) return out;
+  const r = spawnSync('ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')], { encoding: 'utf8', timeout: 5000, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } });
+  for (const l of String(r.stdout ?? '').split('\n')) { const m = l.trim().match(/^(\d+)\s+(.*)$/); if (m && isPsDate(m[2])) out.set(Number(m[1]), Date.parse(`${m[2].trim()} UTC`)); }
+  return out;
+}
+const sameProcess = (d, starts) => !isPsDate(d?.procStart) || !starts.has(d.pid) || Math.abs(starts.get(d.pid) - Date.parse(`${d.procStart.trim()} UTC`)) <= 2000;
 function runningSessions() {
   if (Date.now() - runningCache.t < 3000) return runningCache.list;
-  const out = [];
+  const out = [], recs = [];
   const dir = path.join(CLAUDE_DIR, 'sessions');
   for (const f of (() => { try { return fs.readdirSync(dir); } catch { return []; } })()) {
     if (!f.endsWith('.json')) continue;
     const d = jsonOf(readSync(path.join(dir, f)), null);
     if (!d?.sessionId || !d.cwd || !Number.isInteger(d.pid) || (d.kind && d.kind !== 'interactive')) continue;
     try { process.kill(d.pid, 0); } catch (e) { if (e.code !== 'EPERM') continue; } // the process is gone
+    recs.push(d);
+  }
+  const starts = procStarts(recs.filter((d) => isPsDate(d.procStart)).map((d) => d.pid));
+  for (const d of recs) {
+    if (!sameProcess(d, starts)) continue;
     const tf = [encDir(d.cwd), encDir(realOf(d.cwd))].map((x) => path.join(x, `${d.sessionId}.jsonl`)).find((x) => fs.existsSync(x)) ?? null;
     const ti = tf ? transcriptInfo(tf) : null;
     const agentAt = tf ? subagentsAt(tf) : 0, said = tf ? lastStamp(tf, mtimeOf(tf)) : 0;
@@ -1435,7 +1451,7 @@ async function typeInto(pid, text, { own = false, fresh = false } = {}) {
   if (process.platform === 'darwin') await termAppOf(pid); // a session that just started: wait for the lookup
   if (!typeableOf(pid)) throw httpError(409, 'This session does not run in macOS Terminal; the message can only go through the hook.');
   const ps = (await runCmd('ps', ['-o', 'tty=,stat=', '-p', String(pid)])).out.trim().split(/\s+/);
-  if (!ps[0] || ps[0] === '??') throw httpError(409, 'The session has ended.');
+  if (!ps[0] || ps[0] === '??' || !sameProcess(jsonOf(readSync(path.join(CLAUDE_DIR, 'sessions', `${pid}.json`)), null), procStarts([pid]))) throw httpError(409, 'The session has ended.');
   if (!ps[1]?.includes('+')) throw httpError(409, 'Claude Code is not in the foreground of its terminal right now.');
   const tty = `/dev/${ps[0]}`;
   let check = await termScript(tty, 'check', '');
@@ -1870,6 +1886,8 @@ function createAgent(project) {
   // folders Claude may read besides the project (the attachments of a new-project brainstorm)
   const addDirArgs = () => (project.addDirs ?? []).filter((d) => fs.existsSync(d)).flatMap((d) => ['--add-dir', d]);
   const liveSession = () => jobs.find((j) => j.kind === 'session' && j.child && (j.status === 'running' || j.status === 'idle'));
+  // no more input: it finishes its turn and exits; until then it still has a process, but takes no message
+  const endInput = (job) => { job.closing = true; job.child.stdin.end(); };
   const rel = (s) => String(s).split(root + path.sep).join('');
 
   function view() {
@@ -1990,6 +2008,7 @@ function createAgent(project) {
     children.add(child);
     let buf = '';
     let err = '';
+    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8'); // a chunk may end within a character
     child.stdout.on('data', (d) => {
       buf += d;
       for (let i; (i = buf.indexOf('\n')) >= 0;) { const l = buf.slice(0, i); buf = buf.slice(i + 1); if (l.trim()) onLine(job, l); }
@@ -2017,7 +2036,7 @@ function createAgent(project) {
       changed(0);
     });
     child.stdin.write(firstInput);
-    if (!keepOpen) child.stdin.end();
+    if (!keepOpen) endInput(job);
     changed(0);
   }
   function newJob(kind, change, text) {
@@ -2083,7 +2102,7 @@ function createAgent(project) {
 
   // ---- chat: the project assistant, independent of a ticket
   const chatMode = (j) => j.mode ?? 'assistant';
-  const liveChat = (mode) => jobs.find((j) => j.kind === 'chat' && chatMode(j) === mode && j.child);
+  const liveChat = (mode) => jobs.find((j) => j.kind === 'chat' && chatMode(j) === mode && j.child && !j.closing);
   // Brainstorming shapes an idea into one ticket. The model stays read-only; when the user and it agree, it writes
   // the ticket as a fenced ```ticket block, and only the user's click in the dashboard saves it.
   // decision: one the user rejected (decisions.mjs), with the own suggestion this conversation starts from
@@ -2222,7 +2241,7 @@ function createAgent(project) {
     const scout = brief ? null : [...jobs].reverse().find((j) => j.kind === 'chat' && j.mode === 'scout' && j.sessionId);
     if (scout?.child) { // end the chat process first; the onboarding continues its conversation
       const closed = new Promise((r) => scout.child.once('close', r));
-      scout.child.stdin.end();
+      endInput(scout);
       await Promise.race([closed, new Promise((r) => setTimeout(r, 15000))]);
     }
     const job = newJob('onboard', null, null);
@@ -2243,7 +2262,7 @@ function createAgent(project) {
     if (idea && !changeOf(idea)) throw httpError(404, `No idea "${idea}".`);
     if (decision && !project.state?.decisions?.some((f) => f.file === decision.file && f.items.some((x) => x.id === decision.id))) throw httpError(404, 'No such decision.');
     let job = liveChat(mode);
-    if (job && fresh) { job.child.stdin.end(); job = null; }
+    if (job && fresh) { endInput(job); job = null; }
     if (job) {
       push(job, 'user', text);
       job.status = 'running';
@@ -2273,7 +2292,7 @@ function createAgent(project) {
   }
   // an idle chat process ends after 20 minutes; the next message resumes the same conversation
   setInterval(() => {
-    for (const j of jobs) if (j.kind === 'chat' && j.child && j.status === 'idle' && Date.now() - (j.lastActivity ?? 0) > 20 * 60e3) j.child.stdin.end();
+    for (const j of jobs) if (j.kind === 'chat' && j.child && j.status === 'idle' && Date.now() - (j.lastActivity ?? 0) > 20 * 60e3) endInput(j);
   }, 60e3);
 
   function message({ change, text, job: jobId, to, session, folder }) {
@@ -2303,6 +2322,7 @@ function createAgent(project) {
       return { delivered: true, job: job.id };
     }
     const live = to === 'inbox' ? null : target?.child ? target : liveSession();
+    if (live?.closing) throw httpError(409, 'That session is ending and takes no more messages. Send it again once it has ended: that continues the conversation.');
     if (live) {
       live.child.stdin.write(userLine(formatMessages([msg])));
       live.status = 'running';
@@ -2665,9 +2685,9 @@ function createAgent(project) {
   function control({ job: jobId, action }) {
     const job = jobs.find((j) => j.id === jobId);
     if (!job?.child) throw httpError(409, 'That session is not running.');
-    if (action === 'end') { job.child.stdin.end(); push(job, 'note', 'Ended from the dashboard: it finishes the current turn, then exits.'); }
+    if (action === 'end') { endInput(job); push(job, 'note', 'Ended from the dashboard: it finishes the current turn, then exits.'); }
     else {
-      job.stopRequested = true;
+      job.stopRequested = job.closing = true;
       job.child.kill('SIGINT');
       const child = job.child;
       setTimeout(() => { if (children.has(child)) child.kill('SIGTERM'); }, 5000);
@@ -2716,7 +2736,7 @@ function createAgent(project) {
   }
   function stopWatching() { // the project is unfollowed or archived: idle conversations end too (they can be resumed)
     inboxWatch?.close(); clearInterval(inboxTimer); inboxWatch = inboxTimer = null;
-    for (const j of jobs) if (j.kind === 'chat' && j.child) j.child.stdin.end();
+    for (const j of jobs) if (j.kind === 'chat' && j.child) endInput(j);
   }
   const busy = () => jobs.some((j) => j.child && ['starting', 'running'].includes(j.status) && j.kind !== 'chat');
   sttListeners.add(() => changed(0));
@@ -3060,6 +3080,7 @@ function startLlm() {
   me.ready = new Promise((resolve, reject) => { me.onReady = resolve; me.onFail = reject; });
   me.ready.catch(() => {});
   let buf = '', err = '';
+  child.stdout.setEncoding('utf8');
   child.stdout.on('data', (d) => {
     buf += d;
     for (let i; (i = buf.indexOf('\n')) >= 0;) {
@@ -3397,10 +3418,17 @@ const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const cell = (v) => String(v ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim();
 async function writeAtomic(file, text) {
   await fsp.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
+  const tmp = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`;
   await fsp.writeFile(tmp, text);
   await fsp.rename(tmp, file);
 }
+// what changes the plan reads a file, changes it and writes it back: one at a time per project (two tabs, a phone)
+const planQueue = new Map(); // root -> the last one
+const inTurn = (fn) => (project, body) => {
+  const p = (planQueue.get(project.root) ?? Promise.resolve()).then(() => fn(project, body));
+  planQueue.set(project.root, p.catch(() => {}));
+  return p;
+};
 // An idea keeps its one-line goal in the marker block, so planning it later starts from it.
 function proposalText(body, idea, goal) {
   let md = String(body ?? '').replace(/\r\n/g, '\n').trim();
@@ -3493,6 +3521,7 @@ async function addToBacklog(project, { name, area, milestone, dependsOn, goal, b
   const unknown = [...deps.dependsOn, ...deps.softDependsOn].filter((o) => !known.has(o));
   if (mode === 'roadmap' && unknown.length) throw httpError(400, `No roadmap row ${unknown.map((o) => '#' + o).join(', ')}.`);
   const file = path.join(project.root, 'openspec', 'backlog', `${name}.md`);
+  if (name !== replaces && await exists(file)) throw httpError(409, `There is already a draft openspec/backlog/${name}.md; pick another name.`); // e.g. saved a moment ago, not on the board yet
   // without a new text, a promoted idea keeps its own
   const oldText = old && !String(body ?? '').trim() ? await readText(path.join(project.root, 'openspec', 'backlog', `${old.name}.md`)) : null;
   const text = proposalText(String(body ?? '').trim() || oldText || `# Proposal\n\n## Why\n\n${goal ?? ''}\n`, mode === 'idea', goal);
@@ -3550,6 +3579,7 @@ async function removeIdea(project, { name }) {
 
 const NOT_STARTED = new Set(['proposed', 'missing']);
 async function moveInRoadmap(project, { change, before }) {
+  if (before === undefined) throw httpError(400, 'Before which ticket? (null: to the end)');
   const file = path.join(project.root, 'openspec', 'roadmap.md');
   const st = await statOf(file);
   const md = await readText(file);
@@ -3600,9 +3630,7 @@ async function moveInRoadmap(project, { change, before }) {
   });
   const now = await statOf(file);
   if (now && st && now.mtimeMs !== st.mtimeMs) throw httpError(409, 'roadmap.md changed meanwhile; try again.');
-  const tmp = `${file}.${process.pid}.tmp`;
-  await fsp.writeFile(tmp, out.join('\n'));
-  await fsp.rename(tmp, file);
+  await writeAtomic(file, out.join('\n'));
   project.schedule(0);
   return { moved: true };
 }
@@ -3652,8 +3680,8 @@ function overviewChanged() {
   clearTimeout(overviewTimer);
   overviewTimer = setTimeout(() => {
     if (!overviewClients.size) return;
-    const payload = `data: ${JSON.stringify(overview())}\n\n`;
-    for (const res of overviewClients) res.write(payload);
+    const payload = [false, true].map((ro) => ([...overviewClients].some((res) => !!res.osdRO === ro) ? `data: ${JSON.stringify(overview(ro))}\n\n` : ''));
+    for (const res of overviewClients) res.write(payload[res.osdRO ? 1 : 0]);
   }, 200);
 }
 
@@ -3968,6 +3996,7 @@ function olderSessions(version) {
     const d = jsonOf(readSync(path.join(os.homedir(), '.claude', 'sessions', f)), null);
     if (!d?.version || d.kind !== 'interactive' || !version || verCmp(d.version, version) >= 0) continue;
     try { process.kill(d.pid, 0); } catch (e) { if (e.code !== 'EPERM') continue; }
+    if (!sameProcess(d, procStarts([d.pid]))) continue;
     older.set(d.version, (older.get(d.version) ?? 0) + 1);
   }
   return [...older].map(([v, count]) => ({ version: v, count }));
@@ -4005,6 +4034,7 @@ async function writeDigest(days) {
   digestBusy = new Promise((resolve, reject) => {
     const child = spawn(CLAUDE, ['-p', '--output-format', 'text', '--tools', '', '--permission-prompts', 'none', ...modelArgs()], { cwd: os.homedir(), stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '';
+    child.stdout.setEncoding('utf8');
     child.stdout.on('data', (x) => { out += x; });
     child.stderr.on('data', (x) => { err = (err + x).slice(-500); });
     const timer = setTimeout(() => child.kill('SIGTERM'), 180e3);
@@ -4020,7 +4050,8 @@ async function writeDigest(days) {
   }).finally(() => { digestBusy = null; });
   return digestBusy;
 }
-const overview = () => ({ scannedAt: Date.now(), projects: projects.map((p) => p.summary()), archived: parkedList(parkedState.archived), unfollowed: parkedList(parkedState.unfollowed), discovery: AGENT ? discoveryView() : null });
+// ro: a phone or tablet paired read-only gets no chats and no sessions: no onboarding part, nothing of what Claude does
+const overview = (ro = false) => ({ scannedAt: Date.now(), projects: projects.map((p) => (ro ? { ...p.summary(), agent: null } : p.summary())), archived: parkedList(parkedState.archived), unfollowed: parkedList(parkedState.unfollowed), discovery: AGENT && !ro ? discoveryView() : null });
 async function bootProject(p) { await p.scanWorkspace(); await p.publish(); p.start(); p.agent?.startWatching(); p.cliDebounced(); }
 // Follow one more project while the dashboard runs (after onboarding, or a folder that has openspec/ already).
 function addProject(dir, id = null) {
@@ -4411,9 +4442,10 @@ async function offloadAction(b) {
   throw httpError(400, 'unknown action');
 }
 
-async function readBody(req, max = 100_000) {
-  let raw = '';
-  for await (const chunk of req) { raw += chunk; if (raw.length > max) throw httpError(413, 'Too large.'); }
+async function readBody(req, max = 200_000) { // max: bytes
+  const chunks = []; let size = 0;
+  for await (const chunk of req) { chunks.push(chunk); size += chunk.length; if (size > max) throw httpError(413, 'Too large.'); }
+  const raw = Buffer.concat(chunks).toString('utf8'); // decoded in one go: a chunk may end within a character
   try { return JSON.parse(raw || '{}'); } catch { throw httpError(400, 'Expected JSON.'); }
 }
 const AGENT_ACTIONS = { ask: 'ask', chat: 'chat', start: 'start', message: 'message', control: 'control', cancel: 'cancel', listen: 'listen', transcript: 'transcript', hook: 'hook', type: 'type', btw: 'btw', interrupt: 'interrupt', 'new-session': 'newSession', answer: 'answer', 'agent-steps': 'agentSteps', tag: 'tag', commands: 'commands' };
@@ -4478,7 +4510,8 @@ function lanGate(req, res, url) {
 }
 
 const handle = async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  let url;
+  try { url = new URL(req.url, `http://${req.headers.host}`); } catch { res.writeHead(400); return res.end('bad request'); } // e.g. "GET //"
   try {
     if (AGENT && !OWN_HOSTS.has(req.headers.host)) { res.writeHead(403); return res.end('unknown host'); }
     const gate = lanGate(req, res, url);
@@ -4530,13 +4563,13 @@ const handle = async (req, res) => {
         return res.end(JSON.stringify({ error: e.message }));
       }
     }
-    const WRITES = { '/api/file/write': writeOpenspecFile, '/api/roadmap/move': moveInRoadmap, '/api/backlog/add': addTicket, '/api/decisions': decideOn, '/api/backlog/remove': removeIdea, '/api/discover': (_, body) => discoveryAction(body), '/api/project': (_, body) => projectAction(body), '/api/open-folder': (p) => openFolder(p) };
+    const WRITES = { '/api/file/write': inTurn(writeOpenspecFile), '/api/roadmap/move': inTurn(moveInRoadmap), '/api/backlog/add': inTurn(addTicket), '/api/decisions': inTurn(decideOn), '/api/backlog/remove': inTurn(removeIdea), '/api/discover': (_, body) => discoveryAction(body), '/api/project': (_, body) => projectAction(body), '/api/open-folder': (p) => openFolder(p) };
     if (WRITES[url.pathname] && req.method === 'POST') {
       if (!AGENT) { res.writeHead(404); return res.end('start the dashboard with --agent'); }
       const origin = req.headers.origin;
       if (req.headers['x-osd-token'] !== TOKEN || (origin && !OWN_HOSTS.has(new URL(origin).host))) { res.writeHead(403); return res.end('forbidden'); }
       try {
-        return json(res, await WRITES[url.pathname](projectFor(url), await readBody(req, url.pathname === '/api/discover' ? 40 << 20 : 100_000))); // the new-project brainstorm takes attachments
+        return json(res, await WRITES[url.pathname](projectFor(url), await readBody(req, url.pathname === '/api/discover' ? 40 << 20 : url.pathname === '/api/file/write' ? 3 << 20 : undefined))); // the new-project brainstorm takes attachments
       } catch (e) {
         res.writeHead(e.status ?? 500, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({ error: e.message }));
@@ -4588,7 +4621,7 @@ const handle = async (req, res) => {
         return res.end(JSON.stringify({ error: e.message, ...e.extra }));
       }
     }
-    if (url.pathname === '/api/projects') return json(res, overview());
+    if (url.pathname === '/api/projects') return json(res, overview(gate.ro));
     if (url.pathname === '/api/system') return json(res, (systemLoad ??= system.create()).view()); // the indicators in the header
     if (url.pathname.startsWith('/api/parallel')) { // parallel milestones in worktrees (parallel.mjs)
       if (!AGENT) { res.writeHead(404); return res.end('start the dashboard with --agent'); }
@@ -4716,8 +4749,9 @@ const handle = async (req, res) => {
     }
     if (url.pathname === '/events') {
       sse(res);
+      res.osdRO = gate.ro; // a read-only device gets no sessions
       if (url.searchParams.has('overview')) {
-        res.write(`retry: 2000\ndata: ${JSON.stringify(overview())}\n\n`);
+        res.write(`retry: 2000\ndata: ${JSON.stringify(overview(gate.ro))}\n\n`);
         overviewClients.add(res);
         req.on('close', () => overviewClients.delete(res));
         return;
@@ -4726,7 +4760,6 @@ const handle = async (req, res) => {
       const p = projectFor(url);
       // a project followed a moment ago has no state yet: its first scan sends it (an empty one would break the page)
       res.write(p.state ? `retry: 2000\nid: ${p.rev}\ndata: ${JSON.stringify({ rev: p.rev, scannedAt: Date.now(), ...p.state })}\n\n` : 'retry: 2000\n\n');
-      res.osdRO = gate.ro; // a read-only device gets no sessions
       if (p.agent && !gate.ro) res.write(`event: agent\ndata: ${JSON.stringify(p.agent.view())}\n\n`);
       p.clients.add(res);
       if ((p.nextScan ?? 0) - Date.now() > 10e3) p.nextScan = Date.now() + Math.min(10e3, (p.scanMs ?? 0) * 20); // opened: scan soon
@@ -4755,6 +4788,7 @@ const handle = async (req, res) => {
     res.writeHead(404);
     res.end('not found');
   } catch (e) {
+    if (res.headersSent) return res.destroy(); // too late for a status
     res.writeHead(500);
     res.end(String(e));
   }

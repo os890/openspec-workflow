@@ -83,3 +83,10 @@ test('a review that waits is shown, not one that was sent back or is approved', 
     ['review pending: M6, M7', 'review pending: 1 commit (has conflicts)']);
   assert.deepEqual([card(reviewsPending(null)), card(undefined)], ['', '']);
 });
+
+test('a read-only device gets neither the chats nor what Claude does', () => {
+  const s = fs.readFileSync(new URL('../server.mjs', import.meta.url), 'utf8'), at = s.indexOf('const overview = (ro');
+  const overview = new Function('projects', 'parkedList', 'parkedState', 'AGENT', 'discoveryView', `${s.slice(at, s.indexOf('\n', at))}\nreturn overview;`)([{ summary: () => ({ name: 'a', agent: { session: 'x' } }) }], () => [], {}, true, () => ({ chat: 1 }));
+  assert.deepEqual([overview().projects[0].agent, overview().discovery], [{ session: 'x' }, { chat: 1 }]);
+  assert.deepEqual([overview(true).projects[0], overview(true).discovery], [{ name: 'a', agent: null }, null]);
+});

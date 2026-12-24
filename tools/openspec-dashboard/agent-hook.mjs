@@ -126,6 +126,7 @@ function formatGeneral(msgs) {
 // ---------------------------------------------------------------- the hook
 async function runHook() {
   let raw = '';
+  process.stdin.setEncoding('utf8'); // a chunk may end within a character
   for await (const chunk of process.stdin) raw += chunk;
   let input = {};
   try { input = JSON.parse(raw || '{}'); } catch { return; }
@@ -173,15 +174,30 @@ async function runHook() {
 }
 
 // ---------------------------------------------------------------- install / uninstall
+// a settings file of the user, to change something in it: {} when there is none, an error when it is no valid JSON
+// (writing it back would lose all of it). Also for offload.mjs
+export function readSettings(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return {}; throw e; }
+  if (!text.trim()) return {};
+  let v = null, why = 'not an object';
+  try { v = JSON.parse(text); } catch (e) { why = e.message; }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw Object.assign(new Error(`${file} is not valid JSON (${why}). Nothing was changed: correct the file, then try again.`), { status: 409 });
+  return v;
+}
+// the entries of an event without our own command; other hooks in the same entry stay
+export const withoutHook = (entries, script) => (entries ?? []).flatMap((h) => {
+  const all = h.hooks ?? [], hooks = all.filter((x) => !String(x.command ?? '').includes(script));
+  return hooks.length === all.length ? [h] : hooks.length ? [{ ...h, hooks }] : [];
+});
 // writes (or removes) the hook in <root>/.claude/settings.local.json (git-ignored); also used by the dashboard's "Set it up"
 export function installHook(root, remove = false) {
   const file = path.join(root, '.claude', 'settings.local.json');
-  const settings = readJson(file) ?? {};
+  const settings = readSettings(file);
   const self = fileURLToPath(import.meta.url);
-  const isOurs = (h) => (h.hooks ?? []).some((x) => String(x.command ?? '').includes('agent-hook.mjs'));
   settings.hooks ??= {};
   for (const ev of HOOK_EVENTS) {
-    const kept = (settings.hooks[ev] ?? []).filter((h) => !isOurs(h));
+    const kept = withoutHook(settings.hooks[ev], 'agent-hook.mjs');
     if (!remove) kept.push({ ...(ev === 'PostToolUse' ? { matcher: '*' } : ev === 'PreToolUse' ? { matcher: 'AskUserQuestion' } : {}), hooks: [{ type: 'command', command: `node ${JSON.stringify(self)}`, timeout: ev === 'Stop' ? STOP_TIMEOUT : 10 }] });
     if (kept.length) settings.hooks[ev] = kept; else delete settings.hooks[ev];
   }
