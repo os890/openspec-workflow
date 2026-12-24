@@ -625,6 +625,13 @@ async function parallelLines(root) {
     return { milestone: w.milestone, dir: w.path, branch: w.branch, merged, clean: !!st && !st.out.trim(), project: projects.find((p) => p.root === w.path || p.root === realOf(w.path))?.id ?? null, level: w.line?.level ?? null };
   }));
 }
+// the open gate fixes (🛠, ciFix; until a green run resolves them) worked on in worktrees of the repository `root` belongs to (its main folder or one of its
+// worktrees): the milestone, the worktree's project and the main folder's, for the button of their session
+function gateFixes(root) {
+  const main = root.replace(/\.worktrees[\\/][^\\/]+$/, ''), of = projects.find((p) => p.root === main)?.id ?? null;
+  return projects.filter((p) => p.root.startsWith(`${main}.worktrees${path.sep}`) && p.state?.line?.milestone && ci.fixOpen(p.state.ci, p.state.line.milestone))
+    .map((p) => ({ milestone: p.state.line.milestone, project: p.id, main: of }));
+}
 function createProject(root, id, historyFile, onChange) {
   const OPENSPEC = path.join(root, 'openspec');
   const rel = (p) => relTo(root, p);
@@ -1810,7 +1817,7 @@ function createAgent(project) {
       hookInstall: `node ${displayPath(hookFile)} install ${displayPath(root)}`,
       elsewhere: elsewhere().map(({ transcript: tr, ...x }) => ({ ...x, ...tagOf(x.sessionId), transcript: !!tr })),
       sessions: allSessions().map((x) => ({ ...x, ...tagOf(x.sessionId), transcript: !!x.transcript, listen: !x.hookless && fs.existsSync(listenFile(root, x.sessionId)) && (jsonOf(readSync(listenFile(root, x.sessionId)), {})?.until ?? 0) > now })),
-      messages: inbox.messages,
+      messages: inbox.messages, gateFixes: gateFixes(root),
       jobs: jobs.slice(-25).map(({ child, planIds, ...j }) => ({ ...j, log: j.log.slice(-250) })),
     };
   }

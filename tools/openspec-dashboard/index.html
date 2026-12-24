@@ -1773,10 +1773,14 @@ body.remote #folder-btn, body.remote #hm-install { display: none !important; }
 .agent-panel .press-canvas { opacity: 1; background: #0d1117; animation: press-in .7s ease-out; } /* fades in, no hard cut */
 @keyframes press-in { from { opacity: 0; } }
 /* a minimized pop out: a terminal icon in the bottom right corner; a click pops the session out again */
-.pip-dock { position: fixed; right: 18px; bottom: 18px; z-index: 60; display: flex; flex-direction: row-reverse; gap: 10px; }
+.pip-dock { position: fixed; right: 18px; bottom: 18px; z-index: 60; display: flex; flex-direction: column-reverse; gap: 10px; }
 .pip-dock-item { position: relative; }
 .pip-dock-btn { width: 48px; height: 48px; border-radius: 50%; border: 1px solid #00d65a; background: #0d1117; color: #00d65a; display: grid; place-items: center; cursor: pointer; box-shadow: 0 0 14px rgba(0, 214, 90, .45), var(--shadow); }
 .pip-dock-btn:hover { box-shadow: 0 0 22px rgba(0, 214, 90, .7), var(--shadow); }
+/* the session of a gate fix: orange, above the main session's, also while that one is not in the corner */
+.pip-dock-fix:first-child { margin-bottom: 58px; }
+.pip-dock-fix .pip-dock-btn { border-color: #f5a54a; color: #f5a54a; box-shadow: 0 0 14px rgba(245, 165, 74, .45), var(--shadow); }
+.pip-dock-fix .pip-dock-btn:hover { box-shadow: 0 0 22px rgba(245, 165, 74, .7), var(--shadow); }
 .pip-dock-x { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; border: 0; font-size: 10px; line-height: 1; background: var(--surface); color: var(--muted); box-shadow: var(--shadow); cursor: pointer; display: none; }
 .pip-dock-item:hover .pip-dock-x, .pip-dock-item:focus-within .pip-dock-x { display: block; }
 /* while the press runs the conversation steps back (nothing new comes until the compaction is done) */
@@ -4131,7 +4135,7 @@ function connect() {
     es.onopen = () => { $('conn').innerHTML = '<span class="dot on"></span>live'; };
     es.onmessage = (ev) => { const d = JSON.parse(ev.data); $('conn').innerHTML = `<span class="dot on"></span>live · ${hhmm(d.scannedAt)}`; accept(d); };
     es.onerror = () => { $('conn').innerHTML = '<span class="dot off"></span>disconnected, retrying…'; };
-    es.addEventListener('agent', (ev) => { ag.view = JSON.parse(ev.data); renderAgentLive(); icRefresh(); if (pd.sent) renderPropose(); });
+    es.addEventListener('agent', (ev) => { ag.view = JSON.parse(ev.data); pipDockRender(); renderAgentLive(); icRefresh(); if (pd.sent) renderPropose(); });
     es.addEventListener('gone', () => { live.close(); location.href = hrefFor(null); }); // unfollowed or archived
   });
 }
@@ -5260,6 +5264,8 @@ function splitOpen() {
 // project list. Minimizing replaces the project's icon (the session itself goes on); a pop out open when another one
 // pops out, or when the page goes (another project, a reload: the browser closes its picture-in-picture window),
 // becomes its project's icon.
+// While a session works on a gate fix (🛠, in a worktree: a project of its own), it has an orange icon above, by itself,
+// on the pages of the main folder and of the worktree; the green one is the main folder's on both.
 // The kinds: term (a terminal session), chat (Assistant, Brainstorm, a session's chat), ticket, scout (a candidate's
 // chat) and new (the new-project brainstorm).
 const pip = { win: null, s: null, key: null, min: false, leaving: false };
@@ -5278,22 +5284,42 @@ const PIP_DOCK = 'osd-pip-dock';
 const pipDockList = () => { try { const v = JSON.parse(localStorage.getItem(PIP_DOCK) || 'null'); return Array.isArray(v) ? v.filter(Boolean) : v ? [v] : []; } catch { return []; } };
 const pipDockSave = (list) => { try { if (list.length) localStorage.setItem(PIP_DOCK, JSON.stringify(list)); else localStorage.removeItem(PIP_DOCK); } catch { /* not kept */ } pipDockRender(); };
 const pipDockProj = (s) => s?.projectId || null;
-const pipDockAdd = (s) => { if (!s) return; pipDockSave([...pipDockList().filter((x) => pipDockProj(x) !== pipDockProj(s)), s]); };
+const pipDockAdd = (s) => { if (!s) return; if (pipFixes(ag.view, PROJECT).some((x) => x.sid === s.sid)) return pipDockRender(); pipDockSave([...pipDockList().filter((x) => pipDockProj(x) !== pipDockProj(s)), s]); };
 const pipDockDrop = (s) => { const k = popKey(s); pipDockSave(pipDockList().filter((x) => popKey(x) !== k)); };
 addEventListener('storage', (e) => { if (e.key === PIP_DOCK) pipDockRender(); }); // another tab or window of the dashboard changed them
 const POP_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="vertical-align:-2px;margin-right:3px"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="12" y="12" width="7" height="5" rx="1" fill="currentColor"/></svg>';
 const popBtnHtml = (what, hidden = false) => `<button class="link ag-splitbtn" type="button" data-ag-pip ${hidden ? 'hidden ' : ''}aria-label="Pop out" title="${esc(`Detach ${what} into a small window that stays on top of other apps (picture in picture)`)}">${POP_SVG}<span class="lbl">Pop out</span></button>`;
 const pipTerm = (s) => !s.kind || s.kind === 'term';
+// the running sessions of the gate fixes, the latest of each worktree
+function pipFixes(view, project) {
+  if (!project) return [];
+  const all = [...(view?.sessions ?? []).map((x) => ({ ...x, projectId: project })), ...(view?.elsewhere ?? [])].filter((x) => !x.ended && !x.dashboardJob);
+  return (view?.gateFixes ?? []).flatMap((f) => {
+    const x = all.filter((y) => y.projectId === f.project).sort((p, q) => (q.startedAt ?? 0) - (p.startedAt ?? 0))[0];
+    return x ? [{ kind: 'term', sid: x.sessionId, projectId: f.project, label: `Gate fix ${f.milestone}`, fix: true }] : [];
+  });
+}
+// what the corner shows, from the bottom: the main folder's icon (the overview: its own), another panel minimized on a
+// worktree's page, the gate fixes; not the one that is popped out right now (out: its session)
+function pipDockItems(list, project, view, out = null) {
+  const fixes = pipFixes(view, project), main = view?.gateFixes?.find((f) => f.project === project)?.main ?? null;
+  const own = (id) => list.findLast((s) => pipDockProj(s) === id && !fixes.some((f) => f.sid === s.sid));
+  return [...new Set([main && own(main), own(project || null)])].filter(Boolean).concat(fixes.filter((f) => f.sid !== out));
+}
+let pipDockShown = [], pipDockHtml = '';
 function pipDockRender() {
-  const list = AGENT_TOKEN && !EMBED ? pipDockList() : [], i = list.findLastIndex((s) => pipDockProj(s) === (PROJECT || null));
+  pipDockShown = AGENT_TOKEN && !EMBED ? pipDockItems(pipDockList(), PROJECT, ag.view, pip.win ? pip.s?.sid : null) : [];
   let el = $('pip-dock');
-  if (i < 0) { el?.remove(); return; }
+  if (!pipDockShown.length) { el?.remove(); return; }
+  const html = pipDockShown.map(pipDockItemHtml).join('');
+  if (el && html === pipDockHtml) return; // unchanged: it keeps the focus
   if (!el) { el = document.createElement('div'); el.id = 'pip-dock'; el.className = 'pip-dock'; document.body.append(el); }
-  el.innerHTML = pipDockItemHtml(list[i], i);
+  el.innerHTML = pipDockHtml = html;
 }
 function pipDockItemHtml(s, i) {
   const icon = pipTerm(s) ? '<rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 10 3 2.5L7 15M12.5 15H17"/>' : '<path d="M20.5 11.5a8 8 0 0 1-11.7 7.1L3.5 20l1.4-4.9a8 8 0 1 1 15.6-3.6Z"/>';
-  return `<div class="pip-dock-item"><button type="button" class="pip-dock-btn" data-pip-dock="${i}" title="${esc(`Pop out again: ${s.label}`)}" aria-label="${esc(`Pop out ${pipTerm(s) ? 'the session ' : ''}${s.label} again`)}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg></button><button type="button" class="pip-dock-x" data-pip-dock-x="${i}" title="Remove the icon" aria-label="Remove the icon">✕</button></div>`;
+  const say = s.fix ? `Pop out the session of the ${s.label.replace('Gate', 'gate')}` : `Pop out ${pipTerm(s) ? 'the session ' : ''}${s.label} again`;
+  return `<div class="pip-dock-item${s.fix ? ' pip-dock-fix' : ''}"><button type="button" class="pip-dock-btn" data-pip-dock="${i}" title="${esc(s.fix ? say : `Pop out again: ${s.label}`)}" aria-label="${esc(say)}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg></button>${s.fix ? '' : `<button type="button" class="pip-dock-x" data-pip-dock-x="${i}" title="Remove the icon" aria-label="Remove the icon">✕</button>`}</div>`;
 }
 const pipLabel = (x) => termMs(x) || (x.prompt ? x.prompt.replace(/\s+/g, ' ').slice(0, 40) : `session ${x.sessionId.slice(0, 8)}`);
 // the page that shows one panel: a terminal session like one half of side by side, the others by their own parameters
@@ -5365,6 +5391,7 @@ async function pipOpenFor(s) {
     Object.assign(pip, { win, s, min: false, doc: true });
     win.addEventListener('pagehide', () => { if (pip.win === win) pipClosed(); });
   } else Object.assign(pip, { win: window.open(src, 'osd-pip', 'popup,width=440,height=700'), s, min: false, doc: false });
+  pipDockRender();
   pipLeavePanel(s);
 }
 function pipLeavePanel(s) {
@@ -5374,7 +5401,7 @@ function pipLeavePanel(s) {
   if (ag.open && ag.convo === 'terminal') closeAgent();
 }
 function pipClosed() {
-  const s = pip.s, key = pip.key; pip.win = null;
+  const s = pip.s, key = pip.key; pip.win = null; pipDockRender();
   if (!s || pip.leaving) return;
   if (pip.min) return pipDockAdd(s); // minimized: an icon in the corner
   // back into the panel (a session in write mode): here when it is this page's project (or the overview), else there.
@@ -5407,8 +5434,8 @@ function pipMinimize(s) {
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest?.('[data-pip-dock]'), x = e.target.closest?.('[data-pip-dock-x]');
-  if (b) { const s = pipDockList()[Number(b.dataset.pipDock)]; if (s) pipOpenFor(s); return; }
-  if (x) { const s = pipDockList()[Number(x.dataset.pipDockX)]; if (s) pipDockDrop(s); }
+  if (b) { const s = pipDockShown[Number(b.dataset.pipDock)]; if (s) pipOpenFor(s); return; }
+  if (x) { const s = pipDockShown[Number(x.dataset.pipDockX)]; if (s) pipDockDrop(s); }
 });
 function splitClose() {
   const el = $('split'); if (!el) return;
@@ -8276,7 +8303,7 @@ function startProject() {
     // and every dashboard tab and window holds one; a 7th request waits forever): the state every 15 s, the sessions
     // and chats every 2 s
     const state = () => fetch(withProject('/api/state')).then((r) => r.json()).then(accept).catch(() => {});
-    const poll = () => fetch(withProject('/api/agent')).then((r) => r.json()).then((v) => { ag.view = v; renderAgentLive(); }).catch(() => {});
+    const poll = () => fetch(withProject('/api/agent')).then((r) => r.json()).then((v) => { ag.view = v; pipDockRender(); renderAgentLive(); }).catch(() => {});
     state(); poll(); setInterval(poll, 2000); setInterval(state, 15000);
   }
   else connect();

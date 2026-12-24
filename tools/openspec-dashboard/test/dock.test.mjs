@@ -1,0 +1,35 @@
+// node --test test/  (the icons in the bottom right corner: the functions of index.html, without a browser)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const src = html.slice(html.indexOf('function pipFixes('), html.indexOf('let pipDockShown'));
+const items = new Function('pipDockProj', `${src}; return pipDockItems;`)((s) => s?.projectId || null);
+const sids = (...a) => items(...a).map((x) => `${x.fix ? 'fix' : 'main'}:${x.sid ?? x.kind}`);
+const docked = [{ sid: 'main-1', projectId: 'app', label: 'M6' }, { sid: 'other', projectId: 'blog', label: 'x' }];
+const gateFixes = [{ milestone: 'M5.1', project: 'app--m5-1', main: 'app' }];
+const fix = { sessionId: 'fix-1', projectId: 'app--m5-1', startedAt: 5 };
+const onMain = { gateFixes, sessions: [{ sessionId: 'main-1' }], elsewhere: [fix] };
+const onFix = { gateFixes, sessions: [{ ...fix, projectId: undefined }], elsewhere: [{ sessionId: 'main-1', projectId: 'app' }] };
+
+test('without a gate fix: only the icon of the project shown', () => {
+  assert.deepEqual(sids(docked, 'app', { sessions: [], elsewhere: [fix] }), ['main:main-1']);
+  assert.deepEqual(sids(docked, null, null), []);
+});
+test('a running gate fix gets its icon above the main one, on both pages', () => {
+  assert.deepEqual(sids(docked, 'app', onMain), ['main:main-1', 'fix:fix-1']);
+  assert.deepEqual(sids(docked, 'app--m5-1', onFix), ['main:main-1', 'fix:fix-1']);
+  assert.deepEqual(sids([], 'app', onMain), ['fix:fix-1']);
+});
+test('not on other projects, not once the session has ended, not while it is popped out', () => {
+  assert.deepEqual(sids(docked, 'blog', { gateFixes: [], sessions: [], elsewhere: [fix] }), ['main:other']);
+  assert.deepEqual(sids(docked, 'app', { ...onMain, elsewhere: [{ ...fix, ended: true }] }), ['main:main-1']);
+  assert.deepEqual(sids(docked, 'app', onMain, 'fix-1'), ['main:main-1']);
+});
+test('the latest session of a worktree; one minimized there before is not shown twice; its other panels stay', () => {
+  const view = { ...onMain, elsewhere: [fix, { ...fix, sessionId: 'fix-2', startedAt: 9 }] };
+  assert.deepEqual(sids(docked, 'app', view), ['main:main-1', 'fix:fix-2']);
+  assert.deepEqual(sids([...docked, { sid: 'fix-1', projectId: 'app--m5-1' }], 'app--m5-1', onFix), ['main:main-1', 'fix:fix-1']);
+  assert.deepEqual(sids([...docked, { kind: 'chat', projectId: 'app--m5-1' }], 'app--m5-1', onFix), ['main:main-1', 'main:chat', 'fix:fix-1']);
+});
