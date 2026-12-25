@@ -225,7 +225,7 @@ age of open changes against the typical time, the cycle time of each change spli
 dependency graph with the critical path, and when tasks get checked off. The milestone picked above filters them.
 They are built from the git history of `openspec/` and from what the dashboard recorded while it ran, so they also
 cover the time before you first started it; hover for values, **Data** shows a table. **○ Focus** shows open work
-only: no archived band in the flow, no archived changes in the cycle times and the dependency graph.
+only: no archived changes in the cycle times and the dependency graph.
 
 Below them, **Code** is about the code itself:
 

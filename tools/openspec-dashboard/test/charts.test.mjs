@@ -5,7 +5,7 @@ import fs from 'node:fs';
 
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const cut = (from, to) => html.slice(html.indexOf(from), html.indexOf(to));
-const { dayAxis, forecastAxis } = new Function('hhmm', 'whenFmt', `${cut('function timeTicks(', '// Per change: first time')}${cut('function dayAxis(', '// Shared axis frame')}; return { dayAxis, forecastAxis };`)((t) => new Date(t).getHours() + 'h', () => 'eta');
+const { dayAxis, forecastAxis, timeFrame } = new Function('hhmm', 'whenFmt', `${cut('function timeTicks(', '// Per change: first time')}${cut('function dayAxis(', '// ---- cumulative flow')}; return { dayAxis, forecastAxis, timeFrame };`)((t) => new Date(t).getHours() + 'h', () => 'eta');
 const at = (x) => (v) => Math.round(x.at(v) * 1000) / 1000;
 const t = (day, h, m = 0) => new Date(2026, 11, day, h, m).getTime();
 
@@ -27,6 +27,36 @@ test('no break without a pause, also over midnight; a single change and one a mo
   const x = dayAxis([t(23, 9), t(24, 10, 5)], t(24, 10, 5));
   assert.ok(x.at(t(23, 9, 2)) > 0 && x.at(t(23, 9, 2)) < x.at(t(24, 10, 5)) && x.at(t(24, 10, 5)) < .5);
   assert.equal(dayAxis([t(24, 10)], t(24, 10)).at(t(24, 10)), 0);
+});
+test('a day that began a moment ago does not take the width of the busy one before', () => {
+  const x = dayAxis([...Array.from({ length: 40 }, (_, i) => t(24, 12, i * 10)), t(25, 0, 48), t(25, 0, 50)], t(25, 1, 27));
+  assert.equal(at(x)(t(25, 0, 48)), .625); // .5 : .3
+});
+test('many short pauses are no stripes: the dashed lines keep a distance, those between days come first', () => {
+  const ts = Array.from({ length: 200 }, (_, i) => t(13, 0) + i * 80 * 60e3), now = ts.at(-1) + 3600e3, axis = dayAxis(ts, now);
+  const f = timeFrame(1140, 240, ts[0], now, 100, { axis }), xs = [...f.grid.matchAll(/ch-skip" x1="([\d.]+)"/g)].map((m) => +m[1]).sort((a, b) => a - b);
+  assert.ok(axis.breaks.length > 150 && xs.length > 8 && xs.every((v, i) => !i || v - xs[i - 1] >= 48), xs.join());
+  assert.ok(xs.some((v) => Math.abs(v - f.x(axis.days.at(-1))) < .01));
+  assert.ok(!timeFrame(500, 200, 0, 9e6, 5).grid.includes('ch-skip'));
+});
+test('work in progress stays visible among many tickets', () => {
+  const { bandEdges } = new Function(`${cut('function bandEdges(', 'function cfdChart(')}; return { bandEdges };`)();
+  const thin = [false, true, true, true, false], y = (v) => 200 - v; // 1 px per ticket
+  assert.deepEqual(bandEdges([96, 0, 1, 1, 18], thin, y, 5), [104, 104, 99, 94, 84]); // the draft gives the room, the top stays
+  assert.deepEqual(bandEdges([96, 0, 1, 0, 0], thin, y, 5), [104, 104, 99, 99, 99]);
+  assert.deepEqual(bandEdges([2, 1, 0, 1, 3], thin, (v) => 200 - 20 * v, 5), [160, 140, 140, 120, 60]); // enough room: true to scale
+});
+test('the flow only rises, in focus mode too: the archived tickets stay in it', () => {
+  const H = 3600e3, t0 = t(24, 8);
+  const names = Array.from({ length: 6 }, (_, i) => `c${i}`), times = new Map(names.map((x, i) => [x, { draft: t0 + (i > 2 ? 2.5 * H : 0), archived: t0 + (i + 1) * H }]));
+  const flow = (boardFocus) => {
+    const geo = new Map(), statusAt = (o, at) => (at >= o.archived ? 'archived' : at >= o.draft ? 'draft' : null);
+    new Function('ui', 'chartGeo', 'statusAt', 'whenFmt', 'timeFrame', 'dayAxis', `${html.slice(html.indexOf('const CF = ['), html.indexOf('\n', html.indexOf('const CF_VAR =')))}\n${cut('function bandEdges(', '// ---- milestone burn-up')}; return cfdChart;`)({ boardFocus }, geo, statusAt, () => '', timeFrame, dayAxis)({}, new Set(names), times, 900);
+    return geo.get('cfd').rows.map((r) => r.lines.slice(1).reduce((a, l) => a + Number(l.split(': ')[1]), 0));
+  };
+  const all = flow(true);
+  assert.ok(all.at(-1) === 6 && all.every((v, i) => !i || v >= all[i - 1]), all.join());
+  assert.deepEqual(flow(false), all);
 });
 test('never backwards, whatever the times', () => {
   const ts = Array.from({ length: 60 }, (_, i) => t(1, 0) + i * i * 737e3), x = dayAxis(ts, ts.at(-1) + 9e6);

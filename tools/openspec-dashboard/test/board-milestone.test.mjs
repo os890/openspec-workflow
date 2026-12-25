@@ -26,3 +26,17 @@ test('a milestone without history says so instead of drawing empty charts', () =
   ui.ms = 'M2b'; assert.match(chartsIdle(s).text, /M2b "B" has no tickets/);
   ui.ms = 'M7'; assert.match(chartsIdle(s).text, /M7 "C" has not started yet \(1 ticket planned\)/);
 });
+
+test('a finished milestone is only its id until it is picked; the rest is in the tooltip', () => {
+  const page = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const src = page.slice(page.indexOf('const msDone ='), page.indexOf('// the milestone picked above the board: remembered'));
+  const { msFinished, msFilterBtn } = new Function('isDone', 'esc', `${src}; return { msFinished, msFilterBtn };`)((c) => c.status === 'archived', (x) => String(x).replace(/&/g, '&amp;'));
+  const done = [{ milestone: 'M1', status: 'archived' }], text = (x) => x.replace(/<[^>]*>/g, '');
+  const btn = (on, short) => msFilterBtn('M1', '<b>M1</b>Maintain & test', done, 'Maintain & test', on, short);
+  assert.equal(text(btn(false, true)), 'M1✓');
+  assert.match(btn(false, true), /title="M1 Maintain &amp; test · 1\/1"/);
+  assert.equal(text(btn(true, true)), 'M1Maintain & test 1/1');
+  assert.equal(text(btn(false, false)), text(btn(true, true)));
+  const s = { changes: [...done, { milestone: 'M2', status: 'proposed' }] };
+  assert.deepEqual([['M1'], ['M2', 'complete'], ['M3', 'complete'], ['M4', 'planned']].map(([id, status]) => msFinished(s, { id, status, title: 'x' })), [true, false, true, false]);
+});

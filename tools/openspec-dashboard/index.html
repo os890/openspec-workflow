@@ -729,8 +729,8 @@ details.as-sec summary.as-l { cursor: pointer; } .as-task { white-space: pre-wra
 .col.folded .vt { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 13px; white-space: nowrap; color: var(--muted); }
 /* full-screen board */
 .board-toggle { white-space: nowrap; flex: none; }
-/* the milestone filters take the free space and wrap inside it, so the Full screen button never drops to a new line */
-.board-head .ms-filter { flex: 1 1 400px; min-width: 220px; justify-content: flex-end; }
+/* the milestone filters have lines of their own below the view and the buttons */
+.board-head .ms-filter { flex: 1 0 100%; margin-left: 0; }
 .board-actions { display: inline-flex; gap: 8px; flex: none; margin-left: auto; }
 /* the monospace styles are wider: milestone filters show only id and count, the name is in the tooltip */
 :root[data-style="matrix"] .ms-filter .ms-name,
@@ -3251,6 +3251,13 @@ const columnOf = (c) => (c.status === 'proposed' || c.status === 'missing') ? (c
 // a milestone is done when it has changes and all of them are (○ Focus hides its filter, unless it is the one picked)
 const msDone = (s, m) => { const cs = s.changes.filter((c) => c.milestone === m.id); return cs.length > 0 ? cs.every(isDone) : m.status === 'complete' && /^Follow-up of M/.test(m.title); };
 
+// a filter above the board; a finished milestone has only its id until it is picked: the rest is in the tooltip
+const msFinished = (s, m) => msDone(s, m) || (m.status === 'complete' && !s.changes.some((c) => c.milestone === m.id && !isDone(c)));
+function msFilterBtn(id, label, cs, name, on, short = false) {
+  const num = `${cs.filter(isDone).length}/${cs.length}`;
+  return `<button type="button" data-ms="${esc(id)}" aria-pressed="${on}"${name ? ` title="${esc(`${id} ${name} · ${num}`)}"` : ''}${short && !on ? ` aria-label="${esc(`${id} ${name}, finished`)}"` : ''}>${short && !on ? `<b>${esc(id)}</b>✓` : `${label} <span class="num">${num}</span>`}</button>`;
+}
+
 // the milestone picked above the board: remembered per project, since the same id is another milestone in another one
 const msKey = (project) => `osd-ms:${project ?? ''}`;
 function msPick(id) { ui.ms = id; try { localStorage.setItem(msKey(ui.state?.projectId), id); } catch {} }
@@ -3274,7 +3281,7 @@ function renderBoard(s) {
     if (ui.prevCol.has(c.name) && ui.prevCol.get(c.name) !== col) moved.add(c.name);
     ui.prevCol.set(c.name, col);
   }
-  const msBtn = (id, label, cs, name = '') => `<button type="button" data-ms="${esc(id)}" aria-pressed="${ui.ms === id}"${name ? ` title="${esc(id)} ${esc(name)}"` : ''}>${label} <span class="num">${cs.filter(isDone).length}/${cs.length}</span></button>`;
+  const msBtn = (id, label, cs, name = '', short = false) => msFilterBtn(id, label, cs, name, ui.ms === id, short);
   const card = (c) => {
     const t = c.tasks;
     const flags = [];
@@ -3311,10 +3318,10 @@ function renderBoard(s) {
       ${s.changes.filter((c) => c.status === 'parking').map((c) => `<button type="button" class="btn" data-pick="${esc(c.name)}" title="Parking lot: deferred items, never archived">Parking lot · ${c.tasks ? `${c.tasks.total - c.tasks.done} open` : esc(c.name)}</button>`).join('')}
       ${(() => { const n = s.changes.filter((c) => !c.inRoadmap && isTicket(c) && !isDone(c)).length; return n ? `<button type="button" class="btn" data-drafts title="Drafts in openspec/backlog without a row in the roadmap: no number, no milestone, so no milestone filter shows them. A row in openspec/roadmap.md plans one (ask the session, as when it plans a milestone)">📝 ${n} draft${n === 1 ? '' : 's'} not in the roadmap</button>` : ''; })()}
       ${(() => { const n = s.changes.filter((c) => c.status === 'idea').length; return n ? `<button type="button" class="btn" data-board-view="backlog" title="Ideas that still need refinement before they are planned">💡 ${n} idea${n > 1 ? 's' : ''}</button>` : ''; })()}
-      <span class="ms-filter">${msBtn('', '<b>All</b>', s.changes.filter(isTicket))}${s.milestones.filter((m) => !focus || ui.ms === m.id || !msDone(s, m)).map((m) => msItem(m, msBtn(m.id, `<b>${esc(m.id)}</b><span class="ms-name">${esc(m.title)}</span>`, [...s.changes.filter((c) => c.milestone === m.id), ...dcAsTasks(s, m.id)], m.title))).join('')}</span>
-      <span class="board-actions">${AGENT_TOKEN ? '<button class="btn board-toggle" type="button" data-chat-btn aria-controls="agent">Chat</button>' : ''}
-      <button class="btn board-toggle" type="button" data-board-focus aria-pressed="${ui.boardFocus}" title="${ui.boardFocus ? 'Show the archived changes again' : ui.boardView === 'charts' ? 'Open work only: no archived band in the flow, no archived changes in the cycle times and the dependency graph' : 'Hide archived tickets and done milestones and fold empty columns, so the open tickets get the space'}">${ui.boardFocus ? '◉ Focus' : '○ Focus'}</button>
+      <span class="board-actions">${AGENT_TOKEN ? `<button class="btn board-toggle" type="button" data-chat-btn aria-controls="agent" aria-expanded="${chatShown()}">${chatBtnHtml()}</button>` : ''}
+      <button class="btn board-toggle" type="button" data-board-focus aria-pressed="${ui.boardFocus}" title="${ui.boardFocus ? 'Show the archived changes again' : ui.boardView === 'charts' ? 'Open work only: no archived changes in the cycle times and the dependency graph' : 'Hide archived tickets and done milestones and fold empty columns, so the open tickets get the space'}">${ui.boardFocus ? '◉ Focus' : '○ Focus'}</button>
       <button class="btn board-toggle" type="button" data-max aria-pressed="${max}" title="${max ? 'Back to the dashboard (Esc)' : 'Show the board across the whole window'}">${max ? 'Exit full screen ✕' : '⤢ Full screen'}</button></span>
+      <span class="ms-filter">${msBtn('', '<b>All</b>', s.changes.filter(isTicket))}${s.milestones.filter((m) => !focus || ui.ms === m.id || !msDone(s, m)).map((m) => msItem(m, msBtn(m.id, `<b>${esc(m.id)}</b><span class="ms-name">${esc(m.title)}</span>`, [...s.changes.filter((c) => c.milestone === m.id), ...dcAsTasks(s, m.id)], m.title, msFinished(s, m)))).join('')}</span>
     </div>
     ${now}
     <div class="board-body">
@@ -3442,7 +3449,7 @@ function chartsHtml(s, shown) {
   const idle = chartsIdle(s);
   return `<div class="charts" data-col="charts">
     ${tl.error ? `<div class="bl-note warn">✕ Timeline not available: ${esc(tl.error)}</div>` : ''}
-    ${idle ? `<div class="empty wide">${esc(idle.text)} <button class="link" type="button" data-ms="">Show all milestones</button></div>${idle.tickets ? card('deps', 'Dependencies and critical path', 'The roadmap as a graph. The highlighted chain is the longest one still open.', true) : ''}` : `${card('cfd', 'Cumulative flow', 'Changes per status, the latest day the widest (a dashed line: a pause without changes is left out). A widening band is work piling up there.', true)}
+    ${idle ? `<div class="empty wide">${esc(idle.text)} <button class="link" type="button" data-ms="">Show all milestones</button></div>${idle.tickets ? card('deps', 'Dependencies and critical path', 'The roadmap as a graph. The highlighted chain is the longest one still open.', true) : ''}` : `${card('cfd', 'Cumulative flow', 'Changes per status, the latest days the widest. Pauses without changes are left out (dashed lines, where there is room). A widening band is work piling up there.', true)}
     ${card('burn', 'Milestone burn-up', '', false)}
     ${card('aging', 'Work in progress: age', 'How long each open change has been in its status, against the typical time.', false)}
     ${card('gantt', 'Cycle time per change', 'Each change from specified to archived, split into its phases.', true)}
@@ -3470,9 +3477,10 @@ function drawCharts(s) {
 const chartShown = (s) => s.changes.filter((c) => isTicket(c) && c.status !== 'missing' && (!ui.ms || c.milestone === ui.ms));
 
 // A time axis of the times with changes only: it starts at the first one, and a pause of more than 15 minutes is left out
-// but for its first 5 (the state after the change); pauses would push the changes together. The latest day is the widest,
-// the one before at most half of it, then a third, …, and less when little happened (a day on which tickets were only
-// planned is a strip): what happens now is what one looks for. at(t): 0…1; breaks: where time was left out
+// but for its first 5 (the state after the change); pauses would push the changes together. The latest day counts
+// most, the one before half, then a third, …, each less when little happened (a day on which tickets were only planned is
+// a strip, and so is one that began a moment ago, at midnight): what happens now is what one looks for. at(t): 0…1;
+// breaks: where time was left out; days: where a day starts
 function dayAxis(ts, now) {
   const PAUSE = 15 * 60e3, REST = 5 * 60e3, days = new Map();
   for (const t of [...ts].sort((a, b) => a - b)) { const d = new Date(t).setHours(0, 0, 0, 0), x = days.get(d); if (x) x.push(t); else days.set(d, [t]); }
@@ -3484,7 +3492,7 @@ function dayAxis(ts, now) {
     return { k: new Set(xs.map((t) => Math.floor(t / 60e3))).size, runs, len: runs.reduce((a, r) => a + r.len, 0) }; // k: the minutes with a change
   });
   const n = list.length, most = Math.max(...list.map((s) => s.k));
-  const share = (s, i) => (i === n - 1 ? 1 : Math.max(.15, s.k / most) / (n - i)), sum = list.reduce((a, s, i) => a + share(s, i), 0);
+  const share = (s, i) => Math.max(i === n - 1 ? .3 : .15, s.k / most) / (n - i), sum = list.reduce((a, s, i) => a + share(s, i), 0);
   const segs = list.flatMap((s) => s.runs);
   let x0 = 0;
   list.forEach((s, i) => { for (const r of s.runs) { r.x = x0; r.w = (share(s, i) / sum) * (r.len / s.len); x0 += r.w; } });
@@ -3499,7 +3507,7 @@ function dayAxis(ts, now) {
     for (const s of segs) { const per = Math.floor(s.w * max); if (per >= 2) for (const k of timeTicks(s.a, s.b, per)) if (k.t < s.b && (1 - at(k.t)) * max > .4) add(k.t, k.label, .65); }
     return out.sort((a, b) => a.t - b.t).map(({ t, label }) => ({ t, label }));
   };
-  return { at, ticks, breaks: jumps.map((s) => s.a) };
+  return { at, ticks, breaks: jumps.map((s) => s.a), days: segs.filter((s) => s.first).map((s) => s.a) };
 }
 // The same axis with a forecast: from now to eta on the right, a fixed share of the width, however far away it is
 function forecastAxis(axis, now, eta, share = .25) {
@@ -3507,6 +3515,7 @@ function forecastAxis(axis, now, eta, share = .25) {
     at: (t) => (t <= now ? axis.at(t) * (1 - share) : 1 - share + share * Math.min(1, (t - now) / Math.max(1, eta - now))),
     ticks: (max) => [...axis.ticks(Math.max(1, Math.floor(max * (1 - share)))), { t: eta, label: whenFmt(eta) }],
     breaks: [...axis.breaks, now],
+    days: [...axis.days, now],
   };
 }
 // Shared axis frame for time charts.
@@ -3519,14 +3528,23 @@ function timeFrame(W, H, t0, t1, maxY, { L = 34, R = 16, T = 10, B = 24, axis = 
   let grid = '';
   for (let v = 0; v <= maxY; v += yStep) grid += `<line class="ch-grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="ch-ax" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
   const maxTicks = Math.max(2, Math.floor((W - L - R) / 80));
-  for (const t of axis?.breaks ?? []) grid += `<line class="ch-grid ch-skip" x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}"/>`;
+  // the dashed lines: those between days first, from the latest back, each only where there is room: many short pauses would be stripes
+  const skips = [], from = (axis?.breaks ?? []).toReversed();
+  for (const t of [...from.filter((b) => axis.days.includes(b)), ...from.filter((b) => !axis.days.includes(b))]) if (skips.every((s) => Math.abs(s - x(t)) >= 48)) skips.push(x(t));
+  for (const s of skips) grid += `<line class="ch-grid ch-skip" x1="${s}" x2="${s}" y1="${T}" y2="${H - B}"/>`;
   for (const k of axis ? axis.ticks(maxTicks) : timeTicks(t0, t1, maxTicks)) grid += `<text class="ch-ax" x="${x(k.t)}" y="${H - 6}" text-anchor="middle">${k.label}</text>`;
   return { x, y, grid, L, R, T, B };
 }
 
 // ---- cumulative flow
+// The upper edges (y) of the stacked bands at one time, from the counts bottom up: a band of work that is open (thin[i])
+// is at least `min` high, however many tickets there are; the band above it gives the room
+function bandEdges(counts, thin, y, min) {
+  let sum = 0, low = y(0);
+  return counts.map((n, i) => { sum += n; return (low = n ? Math.min(y(sum), low - (thin[i] ? min : 0)) : low); });
+}
 function cfdChart(s, shownNames, times, W) {
-  const BANDS = ui.boardFocus ? CF.filter(([k]) => k !== 'archived') : CF; // focus: open work only
+  const BANDS = CF; // with the archived ones in focus mode too: without them every finished ticket would be a step down
   const names = [...shownNames].filter((n) => times.get(n) && Object.keys(times.get(n)).length);
   const ts = [...new Set(names.flatMap((n) => Object.values(times.get(n))))].sort((a, b) => a - b);
   const now = Date.now();
@@ -3541,20 +3559,20 @@ function cfdChart(s, shownNames, times, W) {
   const H = 240;
   const f = timeFrame(W, H, t0, t1, maxY, { R: 104, axis: dayAxis(ts.filter((t) => t <= now), now) });
   let bands = '', gaps = '', labels = '';
-  const cum = pts.map(() => 0);
+  const thin = BANDS.map(([k]) => k !== 'archived' && k !== 'draft');
+  const edges = pts.map((p) => bandEdges(BANDS.map(([k]) => p.n[k]), thin, f.y, 5));
+  const line = Math.min(2, Math.max(.75, (f.y(0) - f.y(1)) / 4)); // between the bands; thinner when a ticket is
   const lastY = [];
-  for (const [k, label, v] of BANDS) {
-    const lo = cum.slice();
-    pts.forEach((p, i) => { cum[i] += p.n[k]; });
+  for (const [bi, [k, label]] of BANDS.entries()) {
+    const hi = edges.map((e) => e[bi]), lo = edges.map((e) => (bi ? e[bi - 1] : f.y(0)));
     if (!pts.some((p) => p.n[k])) continue;
     // step area: hold each value until the next change
     let top = '', bottom = '';
-    pts.forEach((p, i) => { const nx = i + 1 < pts.length ? f.x(pts[i + 1].t) : f.x(t1); top += `${i ? 'L' : 'M'}${f.x(p.t)},${f.y(cum[i])}L${nx},${f.y(cum[i])}`; });
-    for (let i = pts.length - 1; i >= 0; i--) { const nx = i + 1 < pts.length ? f.x(pts[i + 1].t) : f.x(t1); bottom += `L${nx},${f.y(lo[i])}L${f.x(pts[i].t)},${f.y(lo[i])}`; }
+    pts.forEach((p, i) => { const nx = i + 1 < pts.length ? f.x(pts[i + 1].t) : f.x(t1); top += `${i ? 'L' : 'M'}${f.x(p.t)},${hi[i]}L${nx},${hi[i]}`; });
+    for (let i = pts.length - 1; i >= 0; i--) { const nx = i + 1 < pts.length ? f.x(pts[i + 1].t) : f.x(t1); bottom += `L${nx},${lo[i]}L${f.x(pts[i].t)},${lo[i]}`; }
     bands += `<path d="${top}${bottom}Z" fill="${CF_VAR[k]}" fill-opacity=".88"/>`;
-    gaps += `<path d="${top}" fill="none" stroke="var(--surface)" stroke-width="2"/>`;
-    const yMid = (f.y(cum.at(-1)) + f.y(lo.at(-1))) / 2, hgt = f.y(lo.at(-1)) - f.y(cum.at(-1));
-    if (hgt >= 3) lastY.push({ k, label, y: yMid, n: pts.at(-1).n[k] });
+    gaps += `<path d="${top}" fill="none" stroke="var(--surface)" stroke-width="${line}"/>`;
+    if (pts.at(-1).n[k]) lastY.push({ k, label, y: (hi.at(-1) + lo.at(-1)) / 2, n: pts.at(-1).n[k] });
   }
   // direct labels at the right end, nudged apart so they never overlap
   lastY.sort((a, b) => a.y - b.y);
@@ -6283,14 +6301,20 @@ function renderAgentLive() {
     body.scrollTop = sc;
   }
 }
-function updateAgentBtn() {
-  if (!AGENT_TOKEN) return;
+// the Chat buttons: in the page's head and above the board, which is written anew with every live update. The dot is
+// always there, grey without an active session: a button that changes its width moves everything beside it
+const chatShown = () => ag.open && ag.panel === 'chat';
+function chatBtnHtml() {
   const live = ag.view?.jobs.some((j) => j.kind === 'session' && alive(j)) || recentExternal().some((x) => Date.now() - x.t < 3 * 60e3);
   const queued = ag.view?.messages.filter((m) => m.state === 'queued').length ?? 0;
-  const html = `${live ? '<span class="dot on"></span>' : ''}Chat${queued ? ` · ${queued} queued` : ''}`;
+  return `<span class="dot${live ? ' on' : ''}"></span>Chat${queued ? ` · ${queued} queued` : ''}`;
+}
+function updateAgentBtn() {
+  if (!AGENT_TOKEN) return;
+  const html = chatBtnHtml();
   const tb = $('term-btn'), running = (ag.view?.sessions ?? []).filter((x) => !x.ended && !x.dashboardJob).length + (PROJECT ? 0 : (ag.view?.elsewhere ?? []).length);
   if (ag.view) { tb.hidden = false; const th = running ? `${TERM_SVG}<span class="tb-n">${running}</span>` : TERM_SVG; if (tb.innerHTML !== th) tb.innerHTML = th; tb.setAttribute('aria-expanded', String(ag.open && ag.panel === 'chat' && ag.convo === 'terminal')); tb.title = PROJECT ? 'Sessions running in a terminal or an IDE: join one, follow it live, write to it' : 'All running Claude Code sessions: join one (a session of a project opens that project)'; }
-  for (const b of document.querySelectorAll('[data-chat-btn]')) { b.hidden = false; if (b.innerHTML !== html) b.innerHTML = html; b.setAttribute('aria-expanded', String(ag.open && ag.panel === 'chat')); }
+  for (const b of document.querySelectorAll('[data-chat-btn]')) { b.hidden = false; if (b.innerHTML !== html) b.innerHTML = html; b.setAttribute('aria-expanded', String(chatShown())); }
 }
 
 // ---- actions

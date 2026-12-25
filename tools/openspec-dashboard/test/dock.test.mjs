@@ -45,3 +45,13 @@ test('the latest session of a worktree; one minimized there before is not shown 
   assert.deepEqual(sids([...docked, { sid: 'fix-1', projectId: 'app--m5-1' }], 'app--m5-1', onFix), ['main:main-1', 'fix:fix-1']);
   assert.deepEqual(sids([...docked, { kind: 'chat', projectId: 'app--m5-1' }], 'app--m5-1', onFix), ['main:main-1', 'main:chat', 'fix:fix-1']);
 });
+
+test('the Chat button keeps its width: always a dot, and the board writes what the chat itself writes', () => {
+  const page = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const src = page.slice(page.indexOf('function chatBtnHtml('), page.indexOf('function updateAgentBtn('));
+  const button = (jobs, seen = []) => new Function('ag', 'alive', 'recentExternal', `${src}; return chatBtnHtml();`)({ view: { jobs, messages: [] } }, (j) => j.alive, () => seen);
+  assert.equal(button([]), '<span class="dot"></span>Chat');
+  assert.equal(button([{ kind: 'session', alive: true }]), '<span class="dot on"></span>Chat');
+  assert.equal(button([], [{ t: Date.now() }]), '<span class="dot on"></span>Chat');
+  assert.match(page, /data-chat-btn aria-controls="agent" aria-expanded="\$\{chatShown\(\)\}">\$\{chatBtnHtml\(\)\}</);
+});

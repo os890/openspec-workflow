@@ -236,7 +236,7 @@ followed (`?overview` in the address).
   proposal, design, spec deltas and `openspec validate` issues.
 - **Milestone and activity**: the milestone of that change with its other changes, and a feed of checked-off
   tasks and status changes, with a chart of tasks done over time.
-- **Board**: all changes in six columns derived from the files, filterable by milestone. **⤢ Full screen**
+- **Board**: all changes in six columns derived from the files, filterable by milestone (a finished one is only its id until you pick it; hover for the rest). **⤢ Full screen**
   (or `#board` in the address) shows only the board, still live; clicking a card opens its details in a side
   panel (`#board:<change>` links to it directly), `Esc` closes it. **○ Focus** hides the archived changes and
   the milestone filters whose changes are all done (unless it is the one picked), and folds empty columns into
@@ -343,7 +343,7 @@ An idea is an ordinary backlog draft with a marker after its title, so it stays 
 **Charts** (next to Board and Backlog, or `?view=charts`) shows, for the milestone picked above or all changes:
 
 - **Cumulative flow**: the number of changes per status over time; a band that widens is work piling up there. Pauses
-  of more than 15 minutes without a status change are left out (a dashed line); the latest day is the widest, older ones and those with few changes are narrower.
+  of more than 15 minutes without a status change are left out (a dashed line, where there is room); older days and those with few changes are narrower.
 - **Milestone burn-up**: changes done against changes planned (the line rises when a change is added), with a
   forecast from the recent pace once two changes are done. It counts changes, not tasks, because tasks only exist
   once a change is specified. Pauses are left out here too; the forecast has the right quarter.
@@ -355,7 +355,8 @@ An idea is an ordinary backlog draft with a marker after its title, so it stays 
   Click a change to open it.
 - **When tasks get checked off**: check-offs per day and hour.
 
-**○ Focus** works here too: the flow leaves out the archived band (so the open statuses get the scale), and the cycle
+**○ Focus** works here too, except in the flow, which only rises with the archived ones (open work is always at least
+5 px high there, however many tickets there are): the cycle
 times and the dependency graph show only changes that are not archived; the medians still come from all finished
 changes.
 
