@@ -729,7 +729,9 @@ details.as-sec summary.as-l { cursor: pointer; } .as-task { white-space: pre-wra
 .col.folded .vt { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 13px; white-space: nowrap; color: var(--muted); }
 /* full-screen board */
 .board-toggle { white-space: nowrap; flex: none; }
-/* the milestone filters have lines of their own below the view and the buttons */
+/* below the view and the buttons: the parking lot, drafts and ideas in a line, then the milestone filters */
+.board-extra { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 8px; }
+.board-extra:not(:has(button)) { display: none; }
 .board-head .ms-filter { flex: 1 0 100%; margin-left: 0; }
 .board-actions { display: inline-flex; gap: 8px; flex: none; margin-left: auto; }
 /* the monospace styles are wider: milestone filters show only id and count, the name is in the tooltip */
@@ -3072,7 +3074,7 @@ function renderMilestone(s) {
   const done = cs.filter(isDone).length;
   const next = msOf[idx + 1];
   const td = s.totals;
-  $('milestone').innerHTML = `${plBanner(s)}${rvBanner(s)}${dcBanner(s)}${ciDrawn = ciBanner(s)}
+  $('milestone').innerHTML = `${diskBanner(s)}${plBanner(s)}${rvBanner(s)}${dcBanner(s)}${ciDrawn = ciBanner(s)}
     <div class="label">Current milestone</div>
     <div class="ms-title"><span>${esc(m.id)}</span>${esc(m.title)}</div>
     <div class="muted num" style="font-size:12.5px;margin:2px 0 8px">${done} of ${cs.length} changes done</div>
@@ -3315,12 +3317,12 @@ function renderBoard(s) {
       <span class="view-switch" role="tablist" aria-label="View"><button type="button" role="tab" data-board-view="board" aria-selected="${ui.boardView === 'board'}">Board</button><button type="button" role="tab" data-board-view="backlog" aria-selected="${ui.boardView === 'backlog'}">Backlog</button><button type="button" role="tab" data-board-view="charts" aria-selected="${ui.boardView === 'charts'}">Charts</button></span>
       ${max ? `<span class="board-live">${$('conn').innerHTML}</span>` : ''}
       <span class="muted num" style="font-size:12.5px">${s.changes.filter(isDone).length} of ${s.changes.filter(isTicket).length} changes done · ${s.totals.done}/${s.totals.total} tasks${focus && byCol.archived.length ? ` · ${byCol.archived.length} archived hidden` : ''}</span>
-      ${s.changes.filter((c) => c.status === 'parking').map((c) => `<button type="button" class="btn" data-pick="${esc(c.name)}" title="Parking lot: deferred items, never archived">Parking lot · ${c.tasks ? `${c.tasks.total - c.tasks.done} open` : esc(c.name)}</button>`).join('')}
-      ${(() => { const n = s.changes.filter((c) => !c.inRoadmap && isTicket(c) && !isDone(c)).length; return n ? `<button type="button" class="btn" data-drafts title="Drafts in openspec/backlog without a row in the roadmap: no number, no milestone, so no milestone filter shows them. A row in openspec/roadmap.md plans one (ask the session, as when it plans a milestone)">📝 ${n} draft${n === 1 ? '' : 's'} not in the roadmap</button>` : ''; })()}
-      ${(() => { const n = s.changes.filter((c) => c.status === 'idea').length; return n ? `<button type="button" class="btn" data-board-view="backlog" title="Ideas that still need refinement before they are planned">💡 ${n} idea${n > 1 ? 's' : ''}</button>` : ''; })()}
       <span class="board-actions">${AGENT_TOKEN ? `<button class="btn board-toggle" type="button" data-chat-btn aria-controls="agent" aria-expanded="${chatShown()}">${chatBtnHtml()}</button>` : ''}
       <button class="btn board-toggle" type="button" data-board-focus aria-pressed="${ui.boardFocus}" title="${ui.boardFocus ? 'Show the archived changes again' : ui.boardView === 'charts' ? 'Open work only: no archived changes in the cycle times and the dependency graph' : 'Hide archived tickets and done milestones and fold empty columns, so the open tickets get the space'}">${ui.boardFocus ? '◉ Focus' : '○ Focus'}</button>
       <button class="btn board-toggle" type="button" data-max aria-pressed="${max}" title="${max ? 'Back to the dashboard (Esc)' : 'Show the board across the whole window'}">${max ? 'Exit full screen ✕' : '⤢ Full screen'}</button></span>
+      <span class="board-extra">${s.changes.filter((c) => c.status === 'parking').map((c) => `<button type="button" class="btn" data-pick="${esc(c.name)}" title="Parking lot: deferred items, never archived">Parking lot · ${c.tasks ? `${c.tasks.total - c.tasks.done} open` : esc(c.name)}</button>`).join('')}
+      ${(() => { const n = s.changes.filter((c) => !c.inRoadmap && isTicket(c) && !isDone(c)).length; return n ? `<button type="button" class="btn" data-drafts title="Drafts in openspec/backlog without a row in the roadmap: no number, no milestone, so no milestone filter shows them. A row in openspec/roadmap.md plans one (ask the session, as when it plans a milestone)">📝 ${n} draft${n === 1 ? '' : 's'} not in the roadmap</button>` : ''; })()}
+      ${(() => { const n = s.changes.filter((c) => c.status === 'idea').length; return n ? `<button type="button" class="btn" data-board-view="backlog" title="Ideas that still need refinement before they are planned">💡 ${n} idea${n > 1 ? 's' : ''}</button>` : ''; })()}</span>
       <span class="ms-filter">${msBtn('', '<b>All</b>', s.changes.filter(isTicket))}${s.milestones.filter((m) => !focus || ui.ms === m.id || !msDone(s, m)).map((m) => msItem(m, msBtn(m.id, `<b>${esc(m.id)}</b><span class="ms-name">${esc(m.title)}</span>`, [...s.changes.filter((c) => c.milestone === m.id), ...dcAsTasks(s, m.id)], m.title, msFinished(s, m)))).join('')}</span>
     </div>
     ${now}
@@ -3944,7 +3946,7 @@ function backlogHtml(s, shown, picked) {
   const focus = ui.boardFocus;
   // with a milestone picked above (ui.ms), only its group: the others would look empty ("Nothing open here") only
   // because the filter hides their tickets
-  const groups = s.milestones.filter((m) => !ui.ms || m.id === ui.ms).map((m) => ({ id: m.id, title: m.title, cs: shown.filter((c) => c.milestone === m.id), dec: (s.decisions ?? []).find((f) => f.followUp === m.id && f.pending) }));
+  const groups = s.milestones.filter((m) => !ui.ms || m.id === ui.ms).map((m) => ({ id: m.id, title: m.title, cs: shown.filter((c) => c.milestone === m.id), dec: (s.decisions ?? []).find((f) => f.followUp === m.id && f.pending), away: dcAway((s.decisions ?? []).filter((f) => f.followUp === m.id)) }));
   const loose = shown.filter((c) => !c.milestone && isTicket(c));
   if (loose.length) groups.push({ id: '', title: 'Drafts not in the roadmap', cs: loose, loose: true }); // no row yet: no number, no milestone
   const row = (c) => {
@@ -3981,7 +3983,7 @@ function backlogHtml(s, shown, picked) {
       const doneN = g.cs.filter(isDone).length;
       return `<section class="bl-group ${g.loose ? 'bl-loose' : ''}">
         <div class="bl-head"><b>${esc(g.id)}</b> ${esc(g.title)}${g.loose ? '<span class="muted"> · no row in openspec/roadmap.md yet, so no number and no milestone</span>' : ''}<span class="muted num">${doneN}/${g.cs.length} done${focus && g.cs.some((c) => c.status === 'archived') ? ` · ${g.cs.filter((c) => c.status === 'archived').length} archived hidden` : ''}</span></div>
-        <ol class="bl-list" data-blms="${esc(g.id)}">${(g.dec && !dcReady(s, g.dec.file) ? `<li class="bl-empty">⚖ ${g.dec.pending} decision${g.dec.pending === 1 ? '' : 's'} so far, to review once ${esc(g.dec.file)} is handed over</li>` : g.dec ? g.dec.items.filter(dcPending).map((x) => `<li class="bl-row bl-dec"><span class="bl-grip" aria-hidden="true"></span><span class="bl-o">⚖</span><span class="bl-name">${esc(x.title)}<span class="slug">review decision ${esc(x.id)} of ${esc(g.dec.file)}</span></span><span class="bl-actions"><button class="btn" type="button" data-dc-open="${esc(g.id)}">Review…</button></span></li>`).join('') : '') + cs.map(row).join('') || `<li class="bl-empty">${g.cs.length ? 'Nothing open here.' : 'No tickets planned yet.'}</li>`}</ol>
+        <ol class="bl-list" data-blms="${esc(g.id)}">${(g.dec && !dcReady(s, g.dec.file) ? `<li class="bl-empty">⚖ ${g.dec.pending} decision${g.dec.pending === 1 ? '' : 's'} so far, to review once ${esc(g.dec.file)} is handed over</li>` : g.dec ? g.dec.items.filter(dcPending).map((x) => `<li class="bl-row bl-dec"><span class="bl-grip" aria-hidden="true"></span><span class="bl-o">⚖</span><span class="bl-name">${esc(x.title)}<span class="slug">review decision ${esc(x.id)} of ${esc(g.dec.file)}</span></span><span class="bl-actions"><button class="btn" type="button" data-dc-open="${esc(g.id)}">Review…</button></span></li>`).join('') : '') + g.away.map((a) => `<li class="bl-empty">⚖ ${dcAwayText(a)}</li>`).join('') + cs.map(row).join('') || `<li class="bl-empty">${g.cs.length ? 'Nothing open here.' : 'No tickets planned yet.'}</li>`}</ol>
       </section>`;
     }).join('')}
     ${ideasHtml}
@@ -4272,7 +4274,7 @@ function connect() {
     es.onmessage = (ev) => { const d = JSON.parse(ev.data); $('conn').innerHTML = `<span class="dot on"></span>live · ${hhmm(d.scannedAt)}`; accept(d); };
     es.onerror = () => { $('conn').innerHTML = '<span class="dot off"></span>disconnected, retrying…'; };
     es.addEventListener('agent', (ev) => { ag.view = JSON.parse(ev.data); pipDockRender(); ciOnAgent(); renderAgentLive(); icRefresh(); if (pd.sent) renderPropose(); });
-    es.addEventListener('gone', () => { live.close(); location.href = hrefFor(null); }); // unfollowed or archived
+    es.addEventListener('gone', () => { live.close(); location.href = hrefFor(ui.mainOf ?? null); }); // unfollowed or archived; a finished worktree: its project
   });
 }
 
@@ -4321,6 +4323,10 @@ const MS_GO = [
   // branch and the files. The session of the branch's folder gets it (the gate fix's own one), or a new one
   ['⤵', 'Resolve conflict', 'The review branch {branch}{what} cannot be approved: it does not merge cleanly into {into}. Conflicts: {files}. Merge {into} into {branch} in this folder and resolve them. First check that the folder has no uncommitted work and switch to {branch} if another branch is checked out (if there is uncommitted work, stop and tell me). Look at what each side changed on purpose since their common ancestor, not only at the markers: keep both changes, and where one side has replaced text or rows that the other still has in the older form, keep the newer form. If it is not clear which one is right, ask me with AskUserQuestion. Then run the targeted checks for what the merge touches, commit the merge, and switch back to the branch that was checked out before. Do not change {into} or main, and do not approve anything: I review {branch} again on the board', true],
   ['🔁', 'Rework', '/goal rework milestone {id} "{title}" after its review on staging: the requested changes (the reason and the comments on files and lines) are in {file}. Plan the rework milestone as the ticket workflow says, do it, and merge it into staging for the next review as soon as all acceptance criteria are done and quality gates passed' + MS_RULES + MS_ASK + MS_TESTS, true],
+  // not a shortcut of its own: "Finish the review" of decisions that were reviewed in a worktree; never remembered
+  ['⚖', 'Finish the review', 'I reviewed decisions of {file} in this folder, and my answers in openspec/decisions/{file}.md are not in the main folder yet. Bring them there. Look at git status and at the commits this branch has and {into} does not have first. Commit the review on the branch that is checked out here: openspec/decisions/{file}.md, the drafts in openspec/backlog/ of the follow-up tickets it names, and their rows in openspec/roadmap.md. Leave out uncommitted changes that do not belong to it and tell me about them. Do not change any answer. Then merge this branch into {into} with git merge --no-ff, in the folder that has {into} checked out, and only if that folder has no uncommitted changes to tracked files (otherwise stop and tell me). If the branch brings more than the review, tell me what before the merge and ask me with AskUserQuestion whether it may go along. If a conflict is not clear, ask me too. Do not approve anything and do not merge into local-ci or main: the dashboard does that', true],
+  // not a shortcut of its own: the warning that a milestone left much on the disk ({main}: the project's folder)
+  ['💾', 'Find large leftovers', 'The folder of this project ({main}, with its worktrees in {main}.worktrees) grew by {gb} GB during milestone {id} "{title}", also after the cleanup. Find out what takes the space and why, as a bugfix. Measure first (du, git status --ignored, the largest folders, how many files of which kind and from which days), and look for a cause that makes it grow with every build or test run, e.g. old build output that is never replaced, instead of only deleting it. Prove the cause with a small example. Then tell me what you found and ask me with AskUserQuestion before you delete anything: what may go, how much that frees, and what has to be built again. Fix the cause, and the cleanup script of the project (cleanup: in openspec/config.yaml; the skill openspec-ticket-workflow has references/cleanup.md), as a ticket with the ticket workflow of the project. Look also at containers, images and volumes this project made, but only report those', true],
 ];
 const msVals = (m, extra = {}) => ({ ...extra, id: m.id, title: m.title });
 const msFill = (tpl, m, extra) => { const v = msVals(m, extra); return tpl.replace(/\{(\w+)\}/g, (x, k) => (Object.hasOwn(v, k) && v[k] != null ? v[k] : x)); };
@@ -4396,11 +4402,11 @@ function plExtra(line) {
 async function msGo(id, k, extra = {}) {
   if (ttBlocked()) return;
   let m = ui.state?.milestones.find((x) => x.id === id), act = MS_GO[k];
-  const once = act?.[1] === 'Resolve conflict'; // its prompt and session are not remembered; a branch may bring no milestone
+  const once = ['Resolve conflict', 'Finish the review', 'Find large leftovers'].includes(act?.[1]); // its prompt and session are not remembered; a branch may bring no milestone
   if (once) m ??= { id: '', title: '' };
   if (!m || !act || !AGENT_TOKEN) return;
   // a follow-up milestone starts with the review of its decisions; its tickets come out of that
-  const dec = k === 0 && !extra.reviewed && ui.state?.decisions?.find((f) => f.followUp === id && f.pending);
+  const dec = k === 0 && !extra.reviewed && ui.state?.decisions?.find((f) => f.followUp === id && (f.pending || f.items.some((x) => x.elsewhere)));
   if (dec) return dcOpen(id);
   if ('reviewed' in extra) { const { reviewed, ...rest } = extra; extra = rest; }
   // ▶ while another milestone is in progress: this one starts in a worktree of its own, after a collision check
@@ -4423,7 +4429,7 @@ async function msGo(id, k, extra = {}) {
   const mem = once ? {} : msMem(k), ss = termSessions().filter((x) => !x.ended);
   // the remembered choice while it can still get it; else the latest idle session; else a new one
   // (a gate fix: also when the last one started a new session; one in its worktree knows the earlier fix)
-  const sel = mem.session === 'new' && act[1] !== 'Gate fix' ? 'new' : ss.find((x) => x.sessionId === mem.session && !msWhyNot(x))?.sessionId ?? ss.find(termIdle)?.sessionId ?? (once ? ss.find((x) => !msWhyNot(x))?.sessionId : null) ?? 'new'; // a conflict: also a working one, it takes the prompt after its turn
+  const sel = act[1] === 'Find large leftovers' ? 'new' : mem.session === 'new' && act[1] !== 'Gate fix' ? 'new' : ss.find((x) => x.sessionId === mem.session && !msWhyNot(x))?.sessionId ?? ss.find(termIdle)?.sessionId ?? (once ? ss.find((x) => !msWhyNot(x))?.sessionId : null) ?? 'new'; // a conflict: also a working one, it takes the prompt after its turn
   ag.msPick = { k, m, extra, once, tpl: mem.prompt ?? act[2], text: msFill(mem.prompt ?? act[2], m, extra), sel, back: { term: ag.term, termWrite: ag.termWrite } };
   Object.assign(ag, { term: sel === 'new' ? ag.term : sel, termWrite: false, termDetails: false, note: '', stick: true });
   openChat('terminal'); termPoll(true);
@@ -4461,7 +4467,7 @@ function msPickHtml() {
     <div class="ag-note">${p.sel === 'new' ? 'Claude Code starts in a new Terminal window; the prompt is typed there once it runs.' : why ? `✕ This session cannot get it: ${esc(why)}.` : x && !termIdle(x) ? 'It is working: Claude Code takes the prompt after its current turn. Its thread is below, in read mode.' : 'Idle, waiting at its prompt. Its thread is below, in read mode.'}</div>
     <label class="ms-pick-l">Prompt ${changed ? '<button class="link" type="button" data-msp-default title="Back to the default prompt">Default</button>' : ''}
       <textarea data-msp-text data-keep-children rows="4">${esc(p.text)}</textarea></label>
-    <div class="ag-row"><span class="ag-note">${p.once ? 'Afterwards, review the branch again and approve it.' : `Remembered for ${esc(act[0])} in this project (the milestone's id and title are filled in).`}</span>
+    <div class="ag-row"><span class="ag-note">${p.once ? act[1] === 'Find large leftovers' ? 'It asks you before it deletes anything.' : act[1] === 'Finish the review' ? 'With only .md files in openspec/ it is then approved by itself; else approve it on the main folder\'s board.' : 'Afterwards, review the branch again and approve it.' : `Remembered for ${esc(act[0])} in this project (the milestone's id and title are filled in).`}</span>
       <button class="btn primary" type="button" data-msp-send ${why || !p.text.trim() ? 'disabled' : ''} style="margin-left:auto">${p.sel === 'new' ? 'Start and send' : 'Send'}</button><button class="btn" type="button" data-msp-cancel>Cancel</button></div></div>`;
 }
 document.addEventListener('click', (e) => {
@@ -5354,6 +5360,8 @@ async function ovErrFetch() {
 }
 const ovSessOf = (id) => (ag.view?.elsewhere ?? []).filter((x) => x.projectId === id).map((x) => ({ ...x, error: !!x.waiting && !!ovErrs.get(x.sessionId)?.error }));
 // one card per project: its worktrees (parallel milestones, gate fixes) belong to it, with their sessions and activity
+// the project picker: a worktree is reached from its project's page, not from here
+const pickable = (list) => list.filter((p) => !p.worktreeOf || !list.some((x) => x.id === p.worktreeOf));
 const ovCards = (list) => list.filter((p) => !p.worktreeOf || !list.some((x) => x.id === p.worktreeOf)).map((p) => ({ ...p, worktrees: list.filter((x) => x.worktreeOf === p.id) }));
 const ovSessAll = (p) => [p, ...(p.worktrees ?? [])].flatMap((x) => ovSessOf(x.id));
 // a project's last activity: the server's, or what its sessions and their sub-agents did since
@@ -5396,6 +5404,20 @@ async function openTermOverview() {
   $('agent').hidden = false; document.body.classList.add('ag-open');
   buildAgent();
 }
+// a milestone left much on the disk (disk.mjs): the warning on the card and above the board, and the session that looks for it
+const diskGb = (d) => Math.round((d.kb - d.startKb) / 1048576);
+const diskText = (d) => `${diskGb(d)} GB more on the disk since ${esc(d.milestone)} started`;
+const diskBtns = (d, id, main) => (AGENT_TOKEN ? `<button class="btn" type="button" data-disk-go="${esc(id)}" data-disk-ms="${esc(d.milestone)}" data-disk-gb="${diskGb(d)}" data-disk-main="${esc(main)}" title="Starts a new Claude Code session that looks for large leftovers and fixes the cause (shows the prompt first)">Find the leftovers…</button><button class="link" type="button" data-disk-no="${esc(id)}" title="Remove this warning">Dismiss</button>` : '');
+const ovDiskHtml = (p) => (p.disk ? `<div class="ov-row"><span class="warn" title="The project's folder with its worktrees, after the cleanup">⚠ ${diskText(p.disk)}</span>${diskBtns(p.disk, p.id, p.root)}</div>` : '');
+const diskBanner = (s) => (s.disk ? `<div class="rv-banner">⚠ <span>${diskText(s.disk)}<span class="muted">, also after the cleanup</span></span><span class="rv-banner-b">${diskBtns(s.disk, s.projectId, s.projectPath)}</span></div>` : '');
+document.addEventListener('click', (e) => { // on a card, which is a link itself
+  const go = e.target.closest?.('[data-disk-go]'), no = e.target.closest?.('[data-disk-no]');
+  if (!go && !no) return;
+  e.preventDefault(); e.stopPropagation();
+  if (go) { const d = go.dataset; location.href = plHref(d.diskGo, d.diskMs, 'Find large leftovers', { gb: d.diskGb, main: d.diskMain }); return; }
+  no.disabled = true;
+  fetch(`/api/disk/dismiss?project=${encodeURIComponent(no.dataset.diskNo)}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: '{}' }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); }).catch((err) => { no.disabled = false; alert(err.message); });
+}, true);
 function ovCardOpened(e) {
   const card = e.button < 2 ? e.target.closest?.('[data-ov-id]') : null; // not the right button
   if (!card || e.target.closest('[data-proj-act]')) return;
@@ -5560,7 +5582,7 @@ const pipTerm = (s) => !s.kind || s.kind === 'term';
 function pipFixes(view, project, off = pipFixOff()) {
   if (!project) return [];
   const all = [...(view?.sessions ?? []).map((x) => ({ ...x, projectId: project })), ...(view?.elsewhere ?? [])].filter((x) => !x.ended && !x.dashboardJob);
-  return (view?.gateFixes ?? []).filter((f) => !f.over).flatMap((f) => {
+  return (view?.gateFixes ?? []).filter((f) => !f.over && !f.own).flatMap((f) => {
     const x = all.filter((y) => y.projectId === f.project).sort((p, q) => (q.startedAt ?? 0) - (p.startedAt ?? 0))[0];
     const idle = !!x?.waiting && !x.agentsWorking && !x.shell, since = x?.since ?? 0;
     return x && !(idle && off[x.sessionId] >= since) ? [{ kind: 'term', sid: x.sessionId, projectId: f.project, label: `Gate fix ${f.milestone}`, fix: true, idle, since }] : [];
@@ -7696,9 +7718,9 @@ document.addEventListener('keydown', (e) => {
 function plBanner(s) {
   if (s.line) {
     const l = s.line, others = (l.others ?? []).map((o) => esc(o.milestone)).join(', ');
-    return `<div class="pl-banner">⑂ Worktree for <b>${esc(l.milestone)}</b> on <code>${esc(l.branch)}</code>${others ? `, in parallel to ${others}` : ''}${l.accepted ? ' · <span title="The collision check found possible causes; the merge risk was accepted">merge risk accepted</span>' : ''}</div>`;
+    return `<div class="pl-banner">⑂ Worktree for <b>${esc(l.milestone)}</b> on <code>${esc(l.branch)}</code>${others ? `, in parallel to ${others}` : ''}${l.accepted ? ' · <span title="The collision check found possible causes; the merge risk was accepted">merge risk accepted</span>' : ''}${ui.mainOf ? `<span class="rv-banner-b"><a class="btn" href="${esc(hrefFor(ui.mainOf))}">Back to the project</a></span>` : ''}</div>`;
   }
-  return (s.lines ?? []).map((l) => `<div class="pl-banner">⑂ <b>${esc(l.milestone ?? '?')}</b> runs in parallel in a worktree (<code>${esc(l.branch ?? 'detached')}</code>)${l.merged ? ` · its work is in main${l.tidy && l.clean && l.open ? '; the worktree goes by itself once the session in it is closed' : ''}` : ''}
+  return (s.lines ?? []).map((l) => `<div class="pl-banner">⑂ <b>${esc(l.milestone ?? '?')}</b> runs in parallel in a worktree (<code>${esc(l.branch ?? 'detached')}</code>)${l.merged ? ` · its work is in main${l.tidy && l.clean && (l.open || l.used) ? `; the worktree goes by itself once ${[l.open && 'the session in it', l.used && 'the program that runs from it'].filter(Boolean).join(' and ')} is closed` : ''}` : ''}
     <span class="rv-banner-b">${l.project ? `<a class="btn" href="${esc(hrefFor(l.project))}">Open</a>` : ''}${l.merged && l.clean && AGENT_TOKEN && l.milestone ? `<button class="btn" type="button" data-pl-remove="${esc(l.milestone)}" title="Its work is in main and the folder is clean: remove the worktree and its merged branches">Remove the worktree</button>` : ''}</span></div>`).join('');
 }
 document.addEventListener('click', (e) => {
@@ -7740,7 +7762,7 @@ document.addEventListener('click', (e) => {
 // the board: decisions a session made on its own (openspec/decisions/<milestone>.md, decisions.mjs). The dialog goes through
 // them: accept, or reject with an own suggestion, which starts a brainstorming; its tickets become the follow-up
 // the review tasks of a follow-up milestone count like its tickets
-const dcAsTasks = (s, id) => (s.decisions ?? []).filter((f) => f.followUp === id).flatMap((f) => f.items.map((x) => ({ status: dcPending(x) ? 'proposed' : 'archived' })));
+const dcAsTasks = (s, id) => (s.decisions ?? []).filter((f) => f.followUp === id).flatMap((f) => f.items.filter((x) => !x.elsewhere).map((x) => ({ status: dcPending(x) ? 'proposed' : 'archived' })));
 // handed over? the same rule as isReady in decisions.mjs, which the server checks again
 const dcReady = (s, file) => {
   const ms = s.milestones ?? [], m = ms.find((x) => x.id === file), bs = s.review?.branches ?? [];
@@ -7749,11 +7771,30 @@ const dcReady = (s, file) => {
   const handed = (x) => x.status === 'complete' || (!x.status && own(x).length > 0 && own(x).every((c) => c.status === 'archived')) || (x.status === 'in review' && (!bs.length || bs.some((b) => b.milestones?.includes(x.id) || b.approved?.some((a) => a.milestones?.includes(x.id)))));
   return handed(m) && ms.filter((x) => x.id.startsWith(`${file}.`)).every(handed);
 };
-const dcPending = (x) => x.status === 'open' || (x.status === 'rejected' && !x.followUps.length);
+const dcPending = (x) => !x.elsewhere && (x.status === 'open' || (x.status === 'rejected' && !x.followUps.length));
+// reviewed in another checkout (a worktree, the main folder) and not merged here: counted per file and place
+const dcAway = (fs) => {
+  const by = new Map();
+  for (const f of fs) for (const { elsewhere: w } of f.items) if (w) { const k = `${f.file}/${w.worktree}`, a = by.get(k) ?? { file: f.file, followUp: f.followUp, ...w, n: 0 }; a.n++; by.set(k, a); }
+  return [...by.values()];
+};
+// brings them there: the ▶ dialog on the page of the folder they were made in, with a session of that folder
+const dcFinishBtn = (file, project) => (AGENT_TOKEN ? `<button class="btn primary" type="button" data-dc-finish="${esc(file)}" data-dc-project="${esc(project ?? '')}" title="Hand it to a Claude Code session: it commits the answers with their follow-up tickets and merges them (asks which session, and the prompt, first)">Finish the review…</button>` : '');
+function dcFinish(file, project) {
+  const s = ui.state, id = s.decisions?.find((f) => f.file === file)?.followUp ?? file, into = s.review?.branches?.some((b) => b.name === 'staging') ? 'staging' : 'the branch that is reviewed before main (see the ticket workflow)';
+  if ($('decisions').open) $('decisions').close();
+  if (project && project !== PROJECT) { location.href = plHref(project, id, 'Finish the review', { file, into }); return; }
+  return msGo(id, MS_GO.findIndex((a) => a[1] === 'Finish the review'), { file, into });
+}
+const dcWhere = (w) => (w.worktree ? `the worktree ${esc(w.worktree)}` : 'the main folder');
+const dcAwayText = (a) => `${a.n} decision${a.n === 1 ? '' : 's'} of <b>${esc(a.file)}</b> ${a.n === 1 ? 'is' : 'are'} reviewed in ${dcWhere(a)} already, not merged here yet`;
 function dcBanner(s) {
   const fs = (s.decisions ?? []).filter((f) => f.pending && dcReady(s, f.file)), n = fs.reduce((a, f) => a + f.pending, 0);
-  if (!n) return '';
-  return `<div class="rv-banner">⚖ <span>${n} decision${n === 1 ? '' : 's'} to review: ${fs.map((f) => `<b>${esc(f.followUp ?? f.file)}</b>${f.followUp ? ` (follow-up of ${esc(f.file)})` : ''}`).join(', ')}<span class="muted">, whenever you like</span></span><span class="rv-banner-b"><button class="btn" type="button" data-dc-open title="What a session decided on its own: accept it, or reject it with your own idea">Review…</button></span></div>`;
+  // on a worktree's page the main folder's answers need no box: they come with its next merge
+  const away = (s.line ? [] : dcAway(s.decisions ?? []).filter((a) => a.worktree)).map((a) => `<div class="rv-banner">⚖ <span>${dcAwayText(a)}</span>${a.project ? `<span class="rv-banner-b"><a class="btn" href="${esc(hrefFor(a.project))}">Open</a>${dcFinishBtn(a.file, a.project)}</span>` : ''}</div>`).join('')
+    + (s.decisions ?? []).filter((f) => f.unmerged).map((f) => `<div class="rv-banner">⚖ <span>${f.unmerged} reviewed decision${f.unmerged === 1 ? '' : 's'} of <b>${esc(f.file)}</b> ${f.unmerged === 1 ? 'is' : 'are'} not in the main folder yet</span><span class="rv-banner-b">${dcFinishBtn(f.file, null)}</span></div>`).join('');
+  if (!n) return away;
+  return `${away}<div class="rv-banner">⚖ <span>${n} decision${n === 1 ? '' : 's'} to review: ${fs.map((f) => `<b>${esc(f.followUp ?? f.file)}</b>${f.followUp ? ` (follow-up of ${esc(f.file)})` : ''}`).join(', ')}<span class="muted">, whenever you like</span></span><span class="rv-banner-b"><button class="btn" type="button" data-dc-open title="What a session decided on its own: accept it, or reject it with your own idea">Review…</button></span></div>`;
 }
 const dc = { edit: null, text: '', note: '', ok: '', busy: false, ms: null }; // edit: "<file>/<id>" whose rejection is being written
 function dcItemHtml(f, x, ready = true) {
@@ -7764,7 +7805,7 @@ function dcItemHtml(f, x, ready = true) {
     : x.status === 'rejected' ? `<div class="dc-b">${b('brainstorm', '💡 Brainstorm again…', true)}${b('accept', 'Accept after all')}<span class="muted">rejected, no follow-up ticket saved yet</span></div>`
     : `<div class="dc-b">${b('accept', '✓ Accept', true)}${b('edit', '✕ Reject…')}</div>`;
   return `<section class="dc-item ${pending ? '' : 'done'}"><h3>${esc(x.id)} ${esc(x.title)} <span class="muted">· ${esc(f)}${x.ticket ? ` · ${esc(x.ticket)}` : ''}</span></h3>
-    <dl>${row('Origin', x.origin)}${row('Decided', x.decided)}${row('Why', x.why)}${row('Alternatives', x.alternatives)}${row('Changing it later', x.later)}${row('Your suggestion', x.suggestion)}${row('Follow-up', x.followUps.join(', '))}${pending ? '' : row('Result', `${x.status}${x.reviewed ? ` on ${x.reviewed}` : ''}`)}</dl>${actions}</section>`;
+    <dl>${row('Origin', x.origin)}${row('Decided', x.decided)}${row('Why', x.why)}${row('Alternatives', x.alternatives)}${row('Changing it later', x.later)}${row('Your suggestion', x.suggestion)}${row('Follow-up', x.followUps.join(', '))}${x.elsewhere ? row('Result', `${x.elsewhere.status} in ${x.elsewhere.worktree ? `the worktree ${x.elsewhere.worktree}` : 'the main folder'}, not merged here yet`) : pending ? '' : row('Result', `${x.status}${x.reviewed ? ` on ${x.reviewed}` : ''}`)}</dl>${actions}</section>`;
 }
 function dcDraw() {
   const files = (ui.state?.decisions ?? []).filter((f) => (dc.ms ? f.followUp === dc.ms : dcReady(ui.state, f.file))), early = files.filter((f) => f.pending && !dcReady(ui.state, f.file)).map((f) => f.file), hasRows = dc.ms && ui.state.changes.some((c) => c.milestone === dc.ms && !isDone(c));
@@ -7773,6 +7814,7 @@ function dcDraw() {
   $('decisions').innerHTML = `<div class="set-head"><h2 id="dc-title">${dc.ms ? `${esc(dc.ms)}: decisions to review` : 'Decisions to review'}</h2><span class="muted">${open.length} open</span><button class="link" type="button" data-dc-close>Close ✕</button></div>
     <div class="ag-note">Sessions decide smaller points themselves so that they do not interrupt you. Accept each one, or reject it with your own idea: a brainstorming finishes it with you and creates the follow-up tickets${dc.ms ? ` in ${esc(dc.ms)}` : ''}.</div>
     ${early.length ? `<div class="ag-note"><b>${esc(early.join(', '))} is not handed over yet.</b> Its session may still change or add decisions; you can review them afterwards.</div>` : ''}
+    ${dcAway(files).map((a) => `<div class="ag-note">${dcAwayText(a)}. Merge them instead of deciding them again${a.project ? `: <a href="${esc(hrefFor(a.project))}">open it</a>` : ''}.</div>`).join('')}
     ${dc.note ? `<div class="ag-note warn">${esc(dc.note)}</div>` : ''}${dc.ok ? `<div class="ag-note">${esc(dc.ok)}</div>` : ''}
     ${open.map(([f, x]) => dcItemHtml(f, x, !early.includes(f))).join('') || '<p class="muted">Nothing open.</p>'}
     ${hasRows && AGENT_TOKEN ? `<div class="dc-b"><button class="btn ${open.length ? '' : 'primary'}" type="button" data-dc-start>▶ Start the tickets of ${esc(dc.ms)}…</button>${open.length ? '<span class="muted">the open decisions can wait</span>' : ''}</div>` : ''}
@@ -7794,7 +7836,7 @@ async function dcAct(act, key) {
   try {
     const r = await fetch(withProject('/api/decisions'), { method: 'POST', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: JSON.stringify({ file, id, op: act, text }) });
     const { committed: c, ...d } = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error ?? `HTTP ${r.status}`);
-    if (c) dc.ok = c.commit ? `✓ All accepted and committed on ${c.branch} (${c.commit.slice(0, 7)}): it waits above the board for your approval.` : `All accepted, but not committed (${c.left}): the next commit of a session takes it along.`;
+    if (c) dc.ok = c.commit ? c.merged ? `✓ All accepted, committed and merged into ${c.merged}.` : `✓ All accepted and committed on ${c.branch} (${c.commit.slice(0, 7)}), not merged (${c.waits}): it waits above the board for your approval.` : `All accepted, but not committed (${c.left}): the next commit of a session takes it along.`;
     Object.assign(x, { suggestion: undefined }, d); Object.assign(dc, { edit: null, text: '' });
     if (act === 'reject') go(text);
   } catch (e) { dc.note = '✕ ' + e.message; }
@@ -7802,6 +7844,7 @@ async function dcAct(act, key) {
 }
 document.addEventListener('input', (e) => { if (e.target.matches?.('[data-dc-text]')) dc.text = e.target.value; });
 document.addEventListener('click', (e) => {
+  const fin = e.target.closest?.('[data-dc-finish]'); if (fin) { e.stopPropagation(); return dcFinish(fin.dataset.dcFinish, fin.dataset.dcProject || null); }
   const o = e.target.closest?.('[data-dc-open]'); if (o) { e.stopPropagation(); return dcOpen(o.dataset.dcOpen || null); }
   if (e.target.closest?.('[data-dc-start]')) { const id = dc.ms; $('decisions').close(); return msGo(id, 0, { reviewed: true }); }
   if (e.target === $('decisions') || e.target.closest?.('[data-dc-close]')) return $('decisions').close();
@@ -7843,6 +7886,7 @@ function ciBanner(s, view = ag.view) {
   // what already happens about a red run, so that it needs nothing from the user: it runs again, its fix is in the gate,
   // was red itself (that run has the buttons), waits for its review, or a session works on it. Also for a run with the
   // same failure. By the recorded fixes, not by fixFor: "Run anyway" sets that too
+  const linked = (m) => (c.linked ?? []).some((x) => x.milestone === m); // picked with "Fixed in…"
   const caredFor = (r) => {
     const again = runs.find((x) => x.rerunOf === r.id && ['queued', 'running', 'held'].includes(x.state));
     if (again) return { text: `runs again as #${again.id}` };
@@ -7850,19 +7894,25 @@ function ciBanner(s, view = ag.view) {
     const f = runs.find((x) => x.id > r.id && has(x) && (['queued', 'running'].includes(x.state) || (reds.includes(x) && !x.duplicateOf)));
     if (f) return { text: `its fix ${f.state === 'running' ? 'runs' : f.state === 'queued' ? 'waits to run' : 'was red too,'} as #${f.id}` };
     const rv = (s.review?.branches ?? []).find((x) => x.state === 'in-review' && has(x));
-    if (rv) return { text: `its fix ${fixes.find((m) => rv.milestones.includes(m))} waits for your review` };
-    for (const m of fixes) { const x = ciFixSession(view, s.projectId, m, r.t1 ?? 0); if (x) return { text: `a session works on its fix ${m}`, session: x }; }
-    return null;
+    const change = linked(r.fix); // the pick can be changed until its run starts
+    if (rv) return { change, text: `its fix ${fixes.find((m) => rv.milestones.includes(m))} waits for your review` };
+    for (const m of fixes) { const x = ciFixSession(view, s.projectId, m, r.t1 ?? 0); if (x) return { change, text: `a session works on its fix ${m}`, session: x }; }
+    const own = fixes.findLast(linked);
+    return own && !runs.some((x) => x.id > r.id && has(x) && ['stopped', 'held'].includes(x.state)) ? { change, text: `its fix ${own} is in progress` } : null;
   };
+  // "Fixed in…": the milestones that are there already and contain the red revision
+  const pickBtn = (r, label) => btn(label, `data-ci-pick="${r.id}" aria-expanded="${ui.ciPick === r.id}" title="The fix is made in a milestone that is there already: go on with that one"`);
+  const pickRow = (r) => (ui.ciPick !== r.id || !AGENT_TOKEN ? '' : `<div class="ci-line"><span class="muted">Run #${r.id} is fixed in</span>${(r.fixChoices ?? []).map((m) => { const t = s.milestones?.find((x) => x.id === m)?.title; return btn(`<b>${esc(m)}</b>${t ? ` ${esc(t)}` : ''}`, `data-ci-link="${r.id}" data-ci-ms="${esc(m)}"`); }).join('')}${linked(r.fix) ? btn(`Not in ${esc(r.fix)}`, `data-ci-link="${r.id}" data-ci-ms=""`) : ''}${btn('Cancel', `data-ci-pick="${r.id}"`)}</div>`);
   for (const r of reds) {
     const cared = caredFor(r);
     if (cared) {
       const open = cared.session && AGENT_TOKEN ? `<a class="btn" href="${esc(ciSessionHref(cared.session))}">Open the session</a>` : '';
-      lines.push(`<div class="ci-line">✕ Full gate red for ${ciMs(r)} <span class="muted">· run #${r.id} · ${esc(cared.text)}</span><span class="rv-banner-b">${open}${log(r)}</span></div>`); continue;
+      lines.push(`<div class="ci-line">✕ Full gate red for ${ciMs(r)} <span class="muted">· run #${r.id} · ${esc(cared.text)}</span><span class="rv-banner-b">${open}${log(r)}${cared.change ? pickBtn(r, 'Change…') : ''}</span></div>${cared.change ? pickRow(r) : ''}`); continue;
     }
     const dup = r.duplicateOf ? ` <span class="muted">(the same failure as run #${r.duplicateOf})</span>` : '';
     const fix = r.duplicateOf ? '' : btn(`🛠 ${r.fix ? `Fix ${esc(r.fix)}` : `Fix ${esc(r.milestones?.at(-1)?.replace(/\.\d+$/, '') ?? '')}`}…`, `data-ci-fix="${r.id}"`, true);
-    lines.push(`<div class="ci-line">✕ Full gate red for ${ciMs(r)} <span class="muted">· run #${r.id}${r.failedPhase ? ` · ${esc(r.failedPhase)}` : ''} · ${ciTook(r)} ${ciWhere(r)}</span>${dup}<span class="rv-banner-b">${fix}${log(r)}${btn('Run again', `data-ci-act="rerun" data-ci-id="${r.id}"`)}${btn('Dismiss', `data-ci-act="dismiss" data-ci-id="${r.id}" title="The failure needs no fix (the machine, a flaky test): what waits for it goes on"`)}</span></div>
+    const pick = !r.duplicateOf && (r.fixChoices?.length || linked(r.fix));
+    lines.push(`<div class="ci-line">✕ Full gate red for ${ciMs(r)} <span class="muted">· run #${r.id}${r.failedPhase ? ` · ${esc(r.failedPhase)}` : ''} · ${ciTook(r)} ${ciWhere(r)}</span>${dup}<span class="rv-banner-b">${fix}${pick ? pickBtn(r, 'Fixed in…') : ''}${log(r)}${btn('Run again', `data-ci-act="rerun" data-ci-id="${r.id}"`)}${btn('Dismiss', `data-ci-act="dismiss" data-ci-id="${r.id}" title="The failure needs no fix (the machine, a flaky test): what waits for it goes on"`)}</span></div>${pick ? pickRow(r) : ''}
       ${(r.failures ?? []).length ? `<div class="ci-fail">${r.failures.slice(0, 3).map(esc).join('<br>')}${r.failures.length > 3 ? `<br>… ${r.failures.length - 3} more` : ''}</div>` : ''}`);
   }
   // stopped, and nothing brought it since: only a new run gets it into main
@@ -7931,6 +7981,13 @@ document.addEventListener('click', (e) => {
     if (a.dataset.ciAct === 'stop' && !confirm(`Stop run #${a.dataset.ciId}?`)) return;
     a.disabled = true;
     return ciPost('action', { action: a.dataset.ciAct, id: Number(a.dataset.ciId) }).catch((err) => { a.disabled = false; alert(err.message); });
+  }
+  const pk = t.closest?.('[data-ci-pick]');
+  if (pk) { e.stopPropagation(); const id = Number(pk.dataset.ciPick); ui.ciPick = ui.ciPick === id ? null : id; return renderMilestone(ui.state); }
+  const ln = t.closest?.('[data-ci-link]');
+  if (ln) {
+    e.stopPropagation(); ln.disabled = true;
+    return ciPost('action', { action: 'link', id: Number(ln.dataset.ciLink), fix: ln.dataset.ciMs || null }).then(() => { ui.ciPick = null; renderMilestone(ui.state); }).catch((err) => { ln.disabled = false; alert(err.message); });
   }
   const f = t.closest?.('[data-ci-fix]');
   if (f) { // the fix milestone: a worktree from local-ci's tip, then its session (the dialog asks which one, and the prompt)
@@ -8316,6 +8373,7 @@ function renderOverview(o) {
       <div class="ov-stack" title="${order.filter((k) => p.counts[k]).map((k) => `${STATUS[k].label}: ${p.counts[k]}`).join(' · ')}">${order.filter((k) => p.counts[k]).map((k) => `<span style="width:${(p.counts[k] / n) * 100}%;background:${stVar(k)}"></span>`).join('')}</div>
       <div class="ov-row"><span class="num">${p.done}/${p.changes} changes done</span><span class="num">${p.totals.done}/${p.totals.total} tasks</span>${p.milestone ? `<span>${esc(p.milestone.id)} ${esc(p.milestone.title)} · <span class="num">${p.milestone.done}/${p.milestone.total}</span></span>` : ''}</div>
       ${sess || gate ? `<div class="ov-row">${sess}${gate}</div>` : ''}
+      ${ovDiskHtml(p)}
       ${p.worktrees.length ? `<div class="ov-row"><span title="Worked on in worktrees of their own; open the project to get there">⑂ in worktrees: ${esc(p.worktrees.map((x) => x.line ?? x.label ?? x.name).join(', '))}</span></div>` : ''}
       <div class="ov-row"><span>last activity ${ago(ovActive(p))}</span>${p.filesLast15m ? `<span class="num">${p.filesLast15m} files written in 15 min</span>` : ''}${p.invalid ? `<span class="warn">✕ ${p.invalid} failing validation</span>` : ''}${p.agent?.session ? `<span><span class="dot on"></span>session on ${esc(title(p.agent.session))}</span>` : p.agent?.external && !sess ? '<span><span class="dot on"></span>Claude Code active</span>' : ''}${p.agent?.queued ? `<span>${p.agent.queued} message${p.agent.queued > 1 ? 's' : ''} queued</span>` : ''}${p.cli?.error ? '<span class="warn">CLI error</span>' : ''}</div>
       ${AGENT_TOKEN ? `<div class="ov-acts"><button class="link" type="button" data-proj-act="archive" data-id="${esc(p.id)}" data-name="${esc(p.label ?? p.name)}" title="Stop following it for now; it stays below, folded, with its last status">Archive</button><button class="link" type="button" data-proj-act="unfollow" data-id="${esc(p.id)}" data-name="${esc(p.label ?? p.name)}" title="Stop following it; its files stay as they are">Unfollow</button></div>` : ''}
@@ -8330,9 +8388,10 @@ function renderOverview(o) {
     ${o.discovery ? discoveryHtml(o.discovery) : ''}`);
   // the project picker follows projects added while the dashboard runs
   const sel = $('project');
-  if (sel && sel.dataset.ids !== o.projects.map((p) => p.id).join(' ')) {
-    sel.dataset.ids = o.projects.map((p) => p.id).join(' ');
-    sel.innerHTML = `<option value="">All projects (${list.length})</option>` + o.projects.map((p) => `<option value="${esc(p.id)}">${esc(p.label ?? p.name)}</option>`).join('');
+  const picks = pickable(o.projects);
+  if (sel && sel.dataset.ids !== picks.map((p) => p.id).join(' ')) {
+    sel.dataset.ids = picks.map((p) => p.id).join(' ');
+    sel.innerHTML = `<option value="">All projects (${picks.length})</option>` + picks.map((p) => `<option value="${esc(p.id)}">${esc(p.label ?? p.name)}</option>`).join('');
     sel.value = '';
   }
   if (sc.open) renderScout();
@@ -8832,10 +8891,12 @@ function logoClicks(el, ids, go) {
   if (list.length > 1 || AGENT_TOKEN) { // with --agent the overview (and its discovery) is reachable with one project too
     const gone = PROJECT && !list.some((p) => p.id === PROJECT); // unfollowed or archived meanwhile: the overview
     if (gone) { PROJECT = null; history.replaceState(null, '', hrefFor(null)); }
-    if (!PROJECT && list.length === 1 && !PARAMS.has('overview') && !gone) PROJECT = list[0].id;
+    const picks = pickable(list);
+    if (!PROJECT && picks.length === 1 && !PARAMS.has('overview') && !gone) PROJECT = picks[0].id;
+    ui.mainOf = list.find((p) => p.id === PROJECT)?.worktreeOf ?? null; // this page is a worktree's: its project
     const sel = $('project');
-    sel.innerHTML = `<option value="">All projects (${list.length})</option>` + list.map((p) => `<option value="${esc(p.id)}">${esc(p.label ?? p.name)}</option>`).join('');
-    sel.value = PROJECT ?? '';
+    sel.innerHTML = `<option value="">All projects (${picks.length})</option>` + picks.map((p) => `<option value="${esc(p.id)}">${esc(p.label ?? p.name)}</option>`).join('');
+    sel.value = ui.mainOf ?? PROJECT ?? '';
     sel.hidden = false;
     pipDockRender(); // the corner icon of the project shown
     sel.addEventListener('change', () => { location.href = hrefFor(sel.value); });

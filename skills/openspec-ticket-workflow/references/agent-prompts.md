@@ -2,18 +2,22 @@
 
 Fill in the `<…>` parts and pass nothing else: no summary of the implementation, no opinion about its quality.
 Each agent answers in the format its prompt asks for, so the main agent can act on the result directly.
+`<dir>` is the review worktree (the skill's "The review worktree"): the agents of steps 4 to 6 read there and run nothing.
 
 ## Acceptance check (step 4)
 
 ```text
-You check whether OpenSpec change `<name>` is done. Work read-only: do not edit files, do not fix anything.
+You check whether OpenSpec change `<name>` is done.
+You work in <dir>, a sparse checkout with the change as its last commit (`git diff HEAD^ HEAD`). Only read: do not edit
+files, and do not compile, run or test the project or install anything. Do not copy the repository or read the main
+checkout; a folder that is missing here you add with `git sparse-checkout add <folder>`.
 
-Inputs: openspec/changes/<name>/ (proposal.md, design.md, specs/, tasks.md) and the repository.
-You may run read-only commands and the tests that prove a scenario or task: <the ticket's affected tests>. Do not run
-the full quality gate or a whole suite; a run whose output you are given for the current code needs no repeat.
+Inputs: openspec/changes/<name>/ (proposal.md, design.md, specs/, tasks.md), the code, and the output of the affected
+tests for this code: <output or file>. What only a run could settle is "needs a run", with the test that would show it.
 
 1. For every scenario in the change's spec deltas: find the test or observable behaviour that proves it.
-   Answer satisfied / not satisfied / partly, with the evidence (test name and file, command output).
+   Answer satisfied / not satisfied / partly / needs a run, with the evidence (test name and file, its result in the
+   output; read the test: does it really prove the scenario?).
 2. For every task in tasks.md: is its `verify:` criterion met? Ticked tasks whose criterion is not met are gaps.
 3. `Skipped:` lines in tasks.md: was the step really not possible for this ticket? If it was possible, it is a gap.
 4. Definition of Done: the ticket's affected tests green, every scenario satisfied, every task criterion met, no TODO left
@@ -26,7 +30,10 @@ missing and the smallest change that would close it. No praise, no summary of th
 ## Diff review (step 5)
 
 ```text
-Review the staged diff (`git diff --staged`) of OpenSpec change `<name>` for code quality.
+Review the diff (`git diff HEAD^ HEAD`) of OpenSpec change `<name>` for code quality.
+You work in <dir>, a sparse checkout with the change as its last commit (`git diff HEAD^ HEAD`). Only read: do not edit
+files, and do not compile, run or test the project or install anything. Do not copy the repository or read the main
+checkout; a folder that is missing here you add with `git sparse-checkout add <folder>`.
 Context you may read: openspec/changes/<name>/ and the files the diff touches. Review only what the diff changes.
 
 Look for: bugs and missing edge cases, violations of the project's architecture rules and conventions
@@ -41,10 +48,12 @@ value (high/low) and effort (high/low). Answer "0 findings" if there are none. N
 
 ```text
 Check whether OpenSpec change `<name>` takes the code in a direction that is sound in the long run, or whether
-it reaches the ticket's goal quickly at the cost of the structure and maintainability. Work read-only: do not
-edit files, do not fix anything.
+it reaches the ticket's goal quickly at the cost of the structure and maintainability.
+You work in <dir>, a sparse checkout with the change as its last commit (`git diff HEAD^ HEAD`). Only read: do not edit
+files, and do not compile, run or test the project or install anything. Do not copy the repository or read the main
+checkout; a folder that is missing here you add with `git sparse-checkout add <folder>`.
 
-Inputs: the staged diff (`git diff --staged`), openspec/changes/<name>/ (proposal.md, design.md, specs/), the
+Inputs: the diff (`git diff HEAD^ HEAD`), openspec/changes/<name>/ (proposal.md, design.md, specs/), the
 code around what the diff touches, the architecture and conventions (<pointer to CLAUDE.md / AGENTS.md /
 architecture docs / decision records>) and openspec/roadmap.md with the backlog drafts (what is planned next).
 
@@ -65,7 +74,11 @@ Answer "sound, 0 problems" if there are none. No praise, no summary of the code.
 
 ```text
 Validate the review findings below for OpenSpec change `<name>`. You did not write them and you did not write
-the code. For each finding, read the code it points to and decide:
+the code.
+You work in <dir>, a sparse checkout with the change as its last commit (`git diff HEAD^ HEAD`). Only read: do not edit
+files, and do not compile, run or test the project or install anything. Do not copy the repository or read the main
+checkout; a folder that is missing here you add with `git sparse-checkout add <folder>`.
+For each finding, read the code it points to and decide (say so when only a run could settle it, and name the test):
 
 - confirmed or rejected (with the reason; reject findings that are wrong, out of the diff's scope, duplicates
   or pure taste);

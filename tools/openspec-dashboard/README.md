@@ -398,6 +398,8 @@ review. **Review…** opens it over the whole window:
   `openspec/reviews/<id>.md` added to the tree, `commit-tree` with both parents, `update-ref` against the old value).
   So no working tree is touched, except a clean checkout of main, which follows with `read-tree -u -m`.
   Afterwards staging is fast-forwarded to the merge when nothing came after the reviewed commit.
+- **Only `.md` files in `openspec/`** (with `--agent`): `autoApprove` does the same without a review once the branch has
+  not moved for 10 s; not with comments on it, after a rejection or with a conflict.
 
 **Where the state lives:** draft comments and decisions are kept in `<git common dir>/openspec-dashboard/review.json`,
 shared by all worktrees and not versioned.
@@ -414,7 +416,13 @@ text}`, with `--agent` and the page's token) sets the status. A rejection starts
 (`Follow-up of <id>`: `ensureFollowUp`, `completeFollowUp` in `roadmap.mjs`) takes those tickets; ▶ on it opens the
 review while decisions are open, and "next" skips it while it is planned. Once all are accepted, `commitAccepted`
 (`review.mjs`) commits the file and the completed milestone on the checked-out staging branch, and nothing else that is
-not committed there; with another branch checked out, a session's next commit takes them along.
+not committed there, and `acceptedMerge` merges it like an approval into `local-ci` or main, unless staging has other
+work to review. Without staging and local CI the commit is made on main, when that is checked out. With another branch
+checked out, a session's next commit takes them along.
+An entry that is open here and reviewed in another checkout of the repository (the main folder, a worktree) has
+`elsewhere` (`markElsewhere`): it is not pending, and `POST /api/decisions` refuses it.
+**Finish the review…** hands the commit and the merge to a session of that folder; a worktree's page counts its answers
+that the main folder does not have as `unmerged`.
 
 ## Local CI (the full gate on local-ci)
 
@@ -437,16 +445,26 @@ run of that revision. One scheduler per repository (git common dir) runs in the 
   failure is stopped early and held. **🛠 Fix** creates the fix milestone `<id>.<n>` in a worktree from local-ci's tip
   (`parallel.create` with `from`; the fix of a red fix goes on in that one's worktree, `parallel.next`, so its session can take it) and opens its ▶ dialog with the 🛠 Gate fix prompt. The fix's run covers the held
   runs it contains; green resolves the red. **Dismiss** and **Run anyway** let the rest go on without a fix;
-  after **Run again** it waits for the new run.
+  after **Run again** it waits for the new run. **Fixed in…** (action `link`) records a milestone that is there already
+  as the fix (`linked` in the state): one whose `milestone/<id>` branch contains the red revision. `fix: null` takes
+  the link back.
 - **Remote:** ☁ Remote uses the offload's build Macs (`offload.runCommand`). No build Mac, a busy one for two minutes,
   one without a tool of `requires`, or one lost during the run: the run goes here, and the board shows ⚠.
   The build Mac's folder is brought to the revision first; only what git ignores stays there. This, `requires` tools
   beyond the common ones and a `timeoutMin` over 3 hours need the current setup on the build Mac.
+- **Cleanup:** the project's `cleanup:` (`run`, `timeoutMin`, default 10) in `openspec/config.yaml`, also without local CI:
+  a script for what builds leave behind. `OPENSPEC_CLEANUP` says where it runs: `local-ci` (in that worktree after a run
+  here; its output is in the run's log), `project` (after an approval, in the main folder and the worktrees, once no
+  session works there), `worktree` (before a finished one is removed). Its exit code changes no result. Not on build Macs.
+- **Disk check** (`disk.mjs`, with `--agent`, also without local CI): the size of the project's folder with its worktrees is
+  recorded when a milestone starts (`<git common dir>/openspec-dashboard/disk/<id>`, in KB) and compared once it is in main
+  and the cleanup ran. More than `warnGb` (in `cleanup:`, default 10) shows a warning on the project's card and board
+  (`disk` in the state; `POST /api/disk/dismiss`), which goes once the space is free again.
 - **Several dashboards** on one repository: one runs the gates (`ci.owner`), the others show them; when it is gone,
   another one takes over. A dashboard that stops ends its gate, and the run waits in the queue for the next one.
 
 **State:** `<git common dir>/openspec-dashboard/ci.json`, logs and reports in `ci/`. **Endpoints:** `GET /api/ci`,
-`GET /api/ci/log?id=&lines=` (token), `POST /api/ci/action` (`{action: remote|stop|rerun|dismiss|run-anyway, id, on}`)
+`GET /api/ci/log?id=&lines=` (token), `POST /api/ci/action` (`{action: remote|stop|rerun|dismiss|run-anyway|link, id, on, fix}`)
 and `POST /api/ci/fix` (`{id}`) need `--agent` and the page's token.
 
 ## Parallel milestones (worktrees)
@@ -466,15 +484,15 @@ Likely causes (`high`) and possible ones (`medium`) need the developer's accepta
 Rows that are not on main yet block the start.
 
 **What starting does:**
-- The worktree is followed as a project of its own (`<project>--<id>`, labelled `<project> · <id>`); on the overview it belongs to the project's card.
+- The worktree is followed as a project of its own (`<project>--<id>`, labelled `<project> · <id>`); on the overview it belongs to the project's card, and the project picker leaves it out (its page: **Open** on the board).
 - The project's `.claude/settings.local.json` is copied into the worktree.
 - The line is recorded in `<git common dir>/openspec-dashboard/parallel.json`: its base, its target `staging-<id>`, the
   other lines, and the accepted causes.
 - The worktree's ▶ prompt makes the session check for collisions first, ask before it continues when it finds more,
   and hand the line over on `staging-<id>`, where the review merges it into main.
 
-**When the line is done:** once its own work is in main and the folder is clean, **Remove the worktree** (for a gate fix
-the dashboard itself, when no session is open in the folder; with `--agent`) runs
+**When the line is done:** its milestone is handed over or complete, its own work is in main, the folder is clean, no
+session is open in it and no program runs from it. Then the dashboard (with `--agent`), or **Remove the worktree** before that, runs
 `git worktree remove` and deletes `milestone/<id>` and `staging-<id>` if main has them. A worktree folder that is gone
 is no longer followed.
 

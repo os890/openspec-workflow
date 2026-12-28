@@ -71,9 +71,31 @@ async function commonDir(root) {
 export function config(root) {
   try { return parseConfig(fs.readFileSync(path.join(root, 'openspec', 'config.yaml'), 'utf8')); } catch { return null; }
 }
-function parseConfig(txt) {
+// the project's own cleanup ("cleanup:" with run and timeoutMin), with or without local CI
+export function cleanupConfig(root) {
+  let out = null;
+  try { out = parseBlock(fs.readFileSync(path.join(root, 'openspec', 'config.yaml'), 'utf8'), 'cleanup'); } catch { /* none */ }
+  return out?.run ? { run: out.run.includes('\n') ? `set -e\n${out.run}` : out.run, timeoutMin: Math.max(1, Math.min(120, Number(out.timeoutMin) || 10)) } : null;
+}
+// "warnGb" there: how much a milestone may leave behind before the dashboard warns (disk.mjs)
+export function warnGb(root) {
+  try { return Number(parseBlock(fs.readFileSync(path.join(root, 'openspec', 'config.yaml'), 'utf8'), 'cleanup')?.warnGb) || 10; } catch { return 10; }
+}
+// runs it in dir, a checkout nothing works in now. where (OPENSPEC_CLEANUP): local-ci (after a run, in its worktree),
+// project (after an approval), worktree (before a finished one is removed). It never changes a result: → its exit code
+export async function cleanup(root, dir, where, write = () => {}, entry = {}, env = {}) {
+  const cfg = cleanupConfig(root);
+  if (!cfg) return null;
+  const free = () => { try { const s = fs.statfsSync(dir); return s.bavail * s.bsize; } catch { return 0; } };
+  const before = free();
+  write(`\n# ── cleanup (${where}): ${cfg.run}\n`);
+  const code = await shell(cfg.run, dir, write, entry, cfg.timeoutMin * 60e3, { ...env, OPENSPEC_CLEANUP: where });
+  write(`# ── cleanup exit ${code} · ${Math.max(0, (free() - before) / 1e9).toFixed(1)} GB freed\n`);
+  return code;
+}
+function parseBlock(txt, name) {
   const lines = txt.split('\n');
-  const at = lines.findIndex((l) => /^localCi:\s*(#.*)?$/.test(l));
+  const at = lines.findIndex((l) => new RegExp(`^${name}:\\s*(#.*)?$`).test(l));
   if (at < 0) return null;
   const out = {}, uncomment = (s) => s.replace(/(^|\s+)#.*$/, '');
   for (let i = at + 1; i < lines.length; i++) {
@@ -97,7 +119,11 @@ function parseConfig(txt) {
     else v = [v, ...more.map((x) => x.trim())].map(uncomment).filter(Boolean).join(' ');
     out[m[1]] = v;
   }
-  if (!out.gate) return null;
+  return out;
+}
+function parseConfig(txt) {
+  const out = parseBlock(txt, 'localCi');
+  if (!out?.gate) return null;
   // several lines: the first one that fails ends it (else only the last one would count)
   for (const k of ['gate', 'precheck']) if (out[k]?.includes('\n')) out[k] = `set -e\n${out[k]}`;
   return {
@@ -322,6 +348,15 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     }
     return out;
   }
+  // the milestones that may be the fix of a red run ("Fixed in…"): their branch contains its revision, and they are not
+  // recorded as a fix yet
+  async function fixChoices(s, red) {
+    const r = await git(root, ['for-each-ref', '--contains', red.rev, '--format=%(refname:short)', 'refs/heads/milestone/']);
+    return r.out.split('\n').map((b) => b.match(/^milestone\/m(\d+[a-z]?(?:\.\d+)?)$/i)).filter(Boolean).map((m) => `M${m[1].toLowerCase()}`)
+      .filter((m) => !(m in (s.fixes ?? {})) && !red.milestones.includes(m));
+  }
+  // the runs of a milestone that did not start yet follow when it becomes the fix of a red run, or no longer is
+  const waitingOf = (s, milestone) => s.runs.filter((r) => ['queued', 'held'].includes(r.state) && r.milestones.includes(milestone));
   const blockerOf = async (s, run) => (await redsAgainst(s, run))[0] ?? null;
   async function coversFix(s, run, red) {
     for (const r of openReds(s)) if (r.id !== red.id && bringsFix(run, r) && (await isAncestor(root, red.rev, r.rev))) return true;
@@ -430,10 +465,16 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
       write(`\n# local CI: ${e.message}\n`); result = { code: 1, runner: 'local', error: e.message };
     }
     if (partial && isFailLine(partial)) failures.push(partial.replace(ANSI, '').slice(0, 400));
+    // the project's cleanup, while the run still holds its worktree; what it prints is no failure of the gate
+    const stopped = entry.stopped;
+    if (result.runner === 'local' && !stopped && !closed && fs.existsSync(worktreeDir(root, 'local'))) {
+      await phase('cleanup');
+      await cleanup(root, worktreeDir(root, 'local'), 'local-ci', (d) => out.write(d), entry, { OPENSPEC_CI_RUN: String(id), OPENSPEC_CI_SLOT: 'local' }).catch((e) => out.write(`# cleanup: ${e.message}\n`));
+    }
     try { entry.cleanup?.(); } catch { /* gone */ }
     await new Promise((r) => out.end(r));
     live.delete(id); knownOf.delete(id);
-    await finish(id, result, failures, entry.stopped);
+    await finish(id, result, failures, stopped);
     // a red one: the other runs compare with it from now on, the failures they showed already included
     for (const [other, e] of live) knownReds(other).then(() => { for (const l of [...e.lines]) knownCheck(other, l); }).catch(() => {});
     poke();
@@ -630,6 +671,25 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
       await update((s) => { s.fixes[fix] = run.id; s.runs.find((x) => x.id === run.id).fix = fix; });
       return { fix, run: run.id };
     }
+    if (a === 'link') { // the red run is fixed in a milestone that is there already (fix: its id; null: not any more)
+      const to = fix ?? null;
+      if (to !== null && !MS_ID.test(String(to))) throw httpError(400, 'Not a milestone id.');
+      await update(async (s) => {
+        const r = s.runs.find((x) => x.id === run.id);
+        if (!openReds(s).includes(r)) throw httpError(409, 'Only a red run that is not fixed yet can be linked to its fix.');
+        if (to !== null && !(await fixChoices(s, r)).includes(to)) throw httpError(409, `${to} cannot be the fix of run #${r.id}: its branch does not contain that revision, or it is a fix already.`);
+        s.linked ??= {};
+        if (s.linked[r.fix]) {
+          for (const x of waitingOf(s, r.fix)) { x.fixFor = (x.fixFor ?? []).filter((y) => y !== r.id); if (x.kind === 'fix' && !x.fixFor.length) x.kind = 'milestone'; }
+          delete s.fixes[r.fix]; delete s.linked[r.fix];
+          r.fix = Object.keys(s.fixes).findLast((m) => s.fixes[m] === r.id) ?? null; // the one 🛠 Fix made before, if any
+        }
+        if (to === null) return;
+        s.fixes[to] = r.id; s.linked[to] = true; r.fix = to;
+        for (const x of waitingOf(s, to)) { x.fixFor = [...new Set([...(x.fixFor ?? []), r.id])]; x.kind = 'fix'; } // approved already
+      });
+      poke(); return { fix: to, run: run.id };
+    }
     throw httpError(400, 'Unknown action.');
   }
   const pick = (r) => ({ rev: r.rev, subject: r.subject, milestones: r.milestones, by: r.by, fixFor: r.fixFor ?? [] });
@@ -654,7 +714,11 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     const ahead = head && mainHead ? Number((await git(root, ['rev-list', '--count', `${mainHead}..${head}`])).out.trim()) || 0 : 0;
     const runs = s.runs.slice(-20).reverse().map((r) => ({ ...r, failures: (r.failures ?? []).slice(0, 12), signature: undefined, live: live.has(r.id) }));
     for (const r of runs) if (r.state === 'running') Object.assign(r, await progress(r, s.runs));
-    return { branch: BRANCH, head, main, mainHead, ahead, remote: !!s.remote, remoteWarn: s.remote ? s.remoteWarn ?? null : null, parallel: cfg.parallel, precheck: cfg.precheck, gate: cfg.gate, requires: cfg.requires, runs, fixes: s.fixes ?? {} };
+    for (const red of openReds(s)) { const r = runs.find((x) => x.id === red.id); if (r) r.fixChoices = await fixChoices(s, red); }
+    // the fixes picked with "Fixed in…", and the folder that has their branch (the main checkout, too)
+    const linked = [];
+    for (const m of Object.keys(s.linked ?? {})) linked.push({ milestone: m, dir: await checkedOut(root, `refs/heads/milestone/${m.toLowerCase()}`) });
+    return { branch: BRANCH, head, main, mainHead, ahead, remote: !!s.remote, remoteWarn: s.remote ? s.remoteWarn ?? null : null, parallel: cfg.parallel, precheck: cfg.precheck, gate: cfg.gate, requires: cfg.requires, runs, fixes: s.fixes ?? {}, linked };
   }
   async function logTail(id, lines = 200) {
     const run = (await loadState(root)).runs.find((x) => x.id === Number(id));

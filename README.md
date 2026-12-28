@@ -145,6 +145,8 @@ Horizontal versions for slides and wide pages:
   command or observable behaviour (`verify: …`).
 - **Checks are done by fresh agents.** The agent that wrote the code does not accept, review or validate it.
   Review findings are confirmed by another agent before anyone acts on them.
+- **Review agents only read.** They get a sparse checkout in a git worktree and neither build nor run the project; the
+  implementing agent runs the tests and hands over the output.
 - **Pareto.** Fix what is high value and low effort now. A behaviour change becomes a spec update plus a
   follow-up on the roadmap; minors go to a parking lot that is triaged at every milestone.
 - **Only affected tests while working.** Each task runs the tests its changes can break; the full gate runs once,
@@ -159,7 +161,7 @@ Horizontal versions for slides and wide pages:
 | 2 | Build | Implement with tests, tick each task once verified | `/openspec-apply-change` |
 | 3 | Build | The tests the ticket can affect | your build |
 | 4 | Accept | Fresh agent checks every scenario and task criterion against evidence; deviations are recorded | `/openspec-verify-change`, `/openspec-update-change` |
-| 5 | Review | Fresh agent reviews the staged diff only; optionally another fresh agent checks whether the quick way hurts the structure and maintainability in the long run | any agent |
+| 5 | Review | Fresh agent reviews the ticket's diff only; optionally another fresh agent checks whether the quick way hurts the structure and maintainability in the long run | any agent |
 | 6 | Review | Another fresh agent confirms or rejects each finding, classifies pareto / minor | any agent |
 | 7 | Review | Fix pareto findings; route the rest to spec + roadmap, backlog draft or parking lot; a tactical shortcut goes to the parking lot as a trade-off, a harmful one is restructured or decided by the user | `/openspec-update-change` |
 | 8 | Document | Fresh docs agent and diagram agent, only if docs are affected | any agent |
@@ -189,6 +191,7 @@ skill's references hold the pieces it uses:
   `openspec/config.yaml`,
 - [agent-prompts.md](skills/openspec-ticket-workflow/references/agent-prompts.md): prompts for the fresh agents
   (acceptance check, diff review, long-term check, findings validation, docs, diagrams),
+- [cleanup.md](skills/openspec-ticket-workflow/references/cleanup.md): a cleanup script for what builds leave behind,
 - [templates.md](skills/openspec-ticket-workflow/references/templates.md): roadmap, backlog draft, idea and parking
   lot,
 - [dashboard-messages.md](skills/openspec-ticket-workflow/references/dashboard-messages.md): what the reactions,

@@ -123,6 +123,9 @@ export async function status(root, { target = null } = {}) {
   return { main, branches: out };
 }
 
+// every approval so far, also of staging branches that are gone (with a finished worktree)
+export const approvals = async (root) => Object.values((await loadState(root)).branches).flatMap((b) => (b.log ?? []).filter((x) => x.decision === 'approve' && x.merge));
+
 // what waits for a decision, for the project's card on the overview (from status()); not what was sent back
 export const reviewsPending = (status) => (status?.branches ?? []).filter((b) => b.state === 'in-review')
   .map((b) => ({ branch: b.name, milestones: b.milestones ?? [], ahead: b.ahead, conflicts: b.conflicts?.length ?? 0 }));
@@ -286,7 +289,8 @@ function recordMd({ title, decision, reason, comments, by, at, head, base, main,
   return lines.join('\n');
 }
 
-export async function decide(root, { branch, head, decision, reason, by, milestoneTitles = {}, target = null }) {
+// milestones: what the branch brings, when its merges do not say it (the review of decisions: acceptedMerge)
+export async function decide(root, { branch, head, decision, reason, by, milestoneTitles = {}, milestones = null, target = null }) {
   if (!BRANCH.test(String(branch))) throw httpError(400, 'Not a staging branch.');
   if (!SHA.test(String(head))) throw httpError(400, 'Not a commit id.');
   if (decision !== 'approve' && decision !== 'reject') throw httpError(400, 'Approve or reject.');
@@ -298,7 +302,7 @@ export async function decide(root, { branch, head, decision, reason, by, milesto
   const st = await loadState(root);
   const bs = branchState(st, branch);
   const at = Date.now();
-  const ids = v.milestones;
+  const ids = v.milestones.length ? v.milestones : milestones ?? [];
   const title = ids.length ? ids.map((x) => `${x}${milestoneTitles[x] ? ` "${milestoneTitles[x]}"` : ''}`).join(', ') : `${branch} (${v.commits.length} commits)`;
   const md = recordMd({ title, decision, reason, comments: bs.comments, by, at, head, base: v.base, main: v.main, mainHead: v.mainHead, files: v.files.length, commits: v.commits.length });
   const entry = { decision, at, by: String(by ?? '').slice(0, 100), head, base: v.base, main: v.mainHead, milestones: ids, reason, comments: bs.comments };
@@ -356,11 +360,12 @@ export async function decide(root, { branch, head, decision, reason, by, milesto
 
 // ---------------------------------------------------------------- the accepted decisions of a milestone
 // Everything in openspec/decisions/<file>.md is reviewed and what is new was accepted: no ticket comes out of it whose
-// commit would take the review along, so it gets a commit of its own on the checked-out staging branch, which then waits
-// for its approval like a milestone. Only this review: what else is not committed there (other drafts, other lines of the
+// commit would take the review along, so it gets a commit of its own on the checked-out staging branch (acceptedMerge
+// brings it on), or on main in a project without staging and local CI (direct). Only this review: what else is not committed there (other drafts, other lines of the
 // roadmap) stays as it is. Null: nothing to commit, or a rejection whose tickets take it along; { left }: why not.
-export async function commitAccepted(root, file) {
-  if (!(await stagingBranches(root)).length) return null; // without a review on staging the commits are the sessions'
+export async function commitAccepted(root, file, { direct = false } = {}) {
+  const staged = (await stagingBranches(root)).length > 0;
+  if (!staged && !direct) return null;
   const rel = `openspec/decisions/${file}.md`, rm = 'openspec/roadmap.md';
   const now = await fsp.readFile(path.join(root, rel), 'utf8');
   const before = await git(root, ['show', `HEAD:./${rel}`]);
@@ -369,7 +374,8 @@ export async function commitAccepted(root, file) {
   const fresh = items.filter((x) => x.status !== old.get(x.id));
   if (!fresh.length || items.some(decisions.isPending) || fresh.some((x) => x.status !== 'accepted')) return null;
   const branch = (await git(root, ['symbolic-ref', '-q', '--short', 'HEAD'])).out.trim();
-  if (!BRANCH.test(branch)) return { left: `${branch || 'no branch'} is checked out, not staging` };
+  const want = staged ? 'staging' : await mainBranch(root);
+  if (staged ? !BRANCH.test(branch) : !want || branch !== want) return { left: `${branch || 'no branch'} is checked out, not ${want ?? 'main'}` };
   if ((await git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])).code === 0) return { left: 'a merge is being made there' };
   if ((await ok(root, ['rev-parse', '--show-prefix'])).trim()) return { left: 'the project is a folder of a larger repository' };
   if ((await git(root, ['diff', '--cached', '--quiet', 'HEAD', '--', rel, rm])).code !== 0) return { left: 'changes of these files are staged' };
@@ -404,7 +410,31 @@ export async function commitAccepted(root, file) {
     await git(root, ['update-ref', '-m', 'openspec-dashboard: undo', ref, head, commit]);
     return { left: r.err || 'the index is in use' };
   }
-  return { commit, branch };
+  return { commit, branch, ...(files.length > 1 ? { milestone: m.id } : {}), ...(staged ? {} : { merged: branch }) };
+}
+// Accepting everything was the approval: that commit goes where an approved milestone goes, unless staging has something
+// else that still waits for its review. { merge, main, milestones } or { waits }: why it waits for the approval.
+export async function acceptedMerge(root, { commit, branch, milestone = null }, { target = null, milestoneTitles = {} } = {}) {
+  const main = await mainBranch(root, target);
+  if (!main) return { waits: 'there is no main branch' };
+  const more = (await git(root, ['rev-list', '--count', `${main}..${commit}^`])).out.trim();
+  if (more !== '0') return { waits: `${branch} has other work to review` };
+  const by = (await git(root, ['config', 'user.name'])).out.trim();
+  try { return await decide(root, { branch, head: commit, decision: 'approve', reason: 'All decisions were accepted.', by, milestones: milestone ? [milestone] : null, milestoneTitles, target }); }
+  catch (e) { return { waits: e.message }; }
+}
+
+// A staging branch that brings nothing but .md files in openspec/ (plans, decisions, specs) needs no review by hand: it is
+// approved like one. b: its entry of status(). Not when the user has comments on it or sent it back, and not with a
+// conflict. No renames: code that became .md counts as code that is gone. null: it waits for its review.
+export async function autoApprove(root, b, { target = null, milestoneTitles = {} } = {}) {
+  if (b.state !== 'in-review' || b.drafts || b.lastReject || b.conflicts.length) return null;
+  const main = await mainBranch(root, target);
+  if (!main) return null;
+  const r = await git(root, ['diff', '--name-only', '--no-renames', '-z', `refs/heads/${main}...${b.head}`]), files = r.out.split('\0').filter(Boolean);
+  if (r.code !== 0 || !files.length || !files.every((f) => /^openspec\/.*\.md$/i.test(f))) return null;
+  const by = (await git(root, ['config', 'user.name'])).out.trim();
+  return decide(root, { branch: b.name, head: b.head, decision: 'approve', reason: 'Approved by the dashboard: only .md files in openspec/ changed.', by, milestoneTitles, target });
 }
 
 // ---------------------------------------------------------------- moving a branch, and its checkout if there is one

@@ -77,3 +77,20 @@ test('with remote on, the board says that no build Mac answers, or what one lack
   assert.match(draw([], { remote: true, ui: { ciHosts: [{ name: 'mini', ok: true, missing: ['cargo'] }] } }), /mini lacks cargo/);
   assert.ok(!draw([], { remote: true, ui: { ciHosts: [{ name: 'mini', ok: true, missing: [] }] } }).includes('ci-warn'));
 });
+
+test('"Fixed in…" lists the milestones that may be the fix; the one picked is waited for, and can be changed', () => {
+  const red = (more) => run(1, 'red', { fixChoices: ['M1.2'], failures: ['test a ... FAILED'], ...more });
+  assert.ok(!draw([red({ fixChoices: [] })]).includes('Fixed in…'));
+  const h = draw([red()]);
+  assert.ok(h.includes('data-ci-pick="1"') && h.includes('data-ci-fix="1"') && !h.includes('data-ci-link'));
+  assert.match(draw([red()], { ui: { ciPick: 1 } }), /data-ci-link="1" data-ci-ms="M1\.2"/);
+  const picked = { fixes: { 'M1.2': 1 }, linked: [{ milestone: 'M1.2', dir: '/app' }] }, fixed = red({ fix: 'M1.2', fixChoices: [] });
+  const p = draw([fixed], picked);
+  assert.match(p, /its fix M1\.2 is in progress/);
+  assert.ok(p.includes('Change…') && !p.includes('data-ci-fix') && !p.includes('data-ci-act="dismiss"') && !p.includes('ci-banner red'));
+  assert.match(draw([fixed], { ...picked, ui: { ciPick: 1 } }), /data-ci-link="1" data-ci-ms="" ?>Not in M1\.2/);
+  // in the gate: nothing to change any more; red or stopped there: the buttons are back
+  assert.ok(!draw([run(2, 'running', { milestones: ['M1.2'] }), fixed], picked).includes('Change…'));
+  assert.ok(draw([run(2, 'red', { milestones: ['M1.2'] }), fixed], picked).includes('data-ci-fix="2"'));
+  assert.ok(draw([run(2, 'stopped', { milestones: ['M1.2'] }), fixed], picked).includes('data-ci-fix="1"'));
+});

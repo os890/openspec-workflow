@@ -689,6 +689,9 @@ The board then shows a box above the current milestone: **🔍 M1 waits for the 
 
 ![The review of a milestone: all changes against main, side by side, with a comment on a line and one on the file](images/dashboard-review.png)
 
+**Only `.md` files in `openspec/`** (plans, decisions, specs) need no review: the dashboard approves and merges them by
+itself a few seconds after they are on staging. It waits for you when you have commented on them or requested changes.
+
 The dashboard refuses to merge, and changes nothing, when:
 - main is checked out with uncommitted changes;
 - staging got new commits since you opened the review (**Reload** shows them);
@@ -715,9 +718,14 @@ session may still change a decision until then. You decide when to work on it: *
 Once everything is reviewed, **▶** on M5b starts its tickets like those of any milestone. When no ticket came out of the
 review, M5b is complete.
 
-With a review on staging, accepting the last one commits the review on `staging`, and the board offers it for your
-approval. In all other cases (tickets came out of it, or another branch is checked out) the dashboard writes this into
-the project's files without committing, as it does for new tickets.
+Accepting the last one is the approval: the dashboard commits the review on `staging` and merges it into `local-ci`, or
+into main without local CI. When `staging` has other work that you haven't reviewed, it waits for your approval together
+with that. When tickets came out of the review, or another branch is checked out, the dashboard only writes this into the
+project's files, as it does for new tickets, and the next commit of a session takes it along.
+
+A review belongs to the folder you made it in. What you reviewed on a worktree's page is not asked again on the project's
+page, which says where the answers are until they are merged. **Finish the review…** on either page hands that to a
+session of the worktree: it commits your answers with their follow-up tickets and merges them for your approval.
 
 ### Local CI: the full gate after the approval
 
@@ -737,11 +745,18 @@ runs later, while the next milestone goes on:
   there fixes it like a rework, and you review and approve it as usual. When the fix is red itself, the next one goes
   on in the same worktree, and the dialog offers its session first. Its run then checks everything together, and
   M2, M3 and the fix go into main.
+- **Fixed in…** next to it: the fix is already being made in another milestone (a worktree or the main folder). Pick
+  it, and the board waits for that one instead of creating a fix milestone; **Change…** takes it back. It lists the
+  milestones whose branch contains the red revision.
 - **The same failure** in another run gets no second fix: that run is linked to the first, or stopped early.
 - **☁ Remote** runs the gates on a build Mac of the offload (☰ › offload). When none answers, the run goes here and
   ⚠ says why; nothing waits for the build Mac.
 - **Run again** repeats a red or a stopped run; what waited for it goes on waiting until the new run is green.
 - **Last runs** lists the recent runs with their logs.
+- **Cleanup:** builds leave a lot behind. A project can name a script for that (`cleanup:` in `openspec/config.yaml`, also
+  without local CI). The dashboard runs it after a gate, after an approval and before it removes a finished worktree.
+- **Disk warning:** when a project takes over 10 GB more once a milestone is in main than when it started, also after the
+  cleanup, its card on the overview says so. **Find the leftovers…** starts a session that looks for the cause.
 
 The gate must stand two runs at once (here and on a build Mac, or a run next to a session's own checks): no fixed
 container or image names, ports or paths outside the checkout. Every run gets its own `TMPDIR` and
@@ -772,7 +787,7 @@ a worktree: commit its planning to main first.
 ![▶ while M1 is in progress: M4 would start in a worktree, and the check found a file M1 has changed already](images/dashboard-parallel-check.png)
 
 **What happens after the start:**
-- The worktree is followed like a project of its own (**todo-app · M4** in the project list), and its page opens
+- The worktree has a page of its own (**todo-app · M4**, not in the project list), which opens
   with ▶ ready to start a session there.
 - The session's first step is its own collision check, with the code in front of it. If it finds more, it asks you
   before it changes anything: pause the milestone (the worktree stays), or continue and accept the risk.
@@ -783,8 +798,8 @@ a worktree: commit its planning to main first.
   the milestone over on its own staging branch (`staging-m4`).
 - You review it like any milestone (**Review…**). Approving merges it into main, also for projects that don't use the
   staging review otherwise.
-- Afterwards **Remove the worktree** removes the folder and its merged branches. The worktree of a gate fix goes by itself
-  once no session is open in it.
+- Afterwards the dashboard removes the folder and its merged branches by itself, once no session is open in it, no program
+  runs from it and nothing is uncommitted. Files git ignores (build output) go with it.
 
 ▶ on the milestone the main folder works on continues there as before. When the main folder is free, a new milestone
 starts there, after the same check against the worktrees.

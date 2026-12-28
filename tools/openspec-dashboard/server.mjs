@@ -46,6 +46,7 @@ import * as parallel from './parallel.mjs';
 import * as ci from './ci.mjs';
 import * as system from './system.mjs';
 import * as decisions from './decisions.mjs';
+import * as disk from './disk.mjs';
 import { squash, inputBox, hasInputBox, asks, confirmTyped, screenAsk, TYPE_RE } from './screen.mjs';
 import { orderNum, parseNumberList, nextLabel, ROADMAP_ROW, parseDeps, parseRoadmap, milestoneOf, parseTasks, followUpOf, ensureFollowUp, completeFollowUp } from './roadmap.mjs';
 
@@ -634,7 +635,7 @@ async function parallelLines(root) {
   return Promise.all(ws.map(async (w) => {
     const merged = await parallel.isDone(root, w, main);
     const st = await gitRead(w.path, ['status', '--porcelain']);
-    return { milestone: w.milestone, dir: w.path, branch: w.branch, merged, clean: !!st && !st.out.trim(), project: projects.find((p) => p.root === w.path || p.root === realOf(w.path))?.id ?? null, level: w.line?.level ?? null, tidy: AGENT && isFix(w, fixes), open: sessionOpenIn(w.path) };
+    return { milestone: w.milestone, dir: w.path, branch: w.branch, merged, clean: !!st && !st.out.trim(), project: projects.find((p) => p.root === w.path || p.root === realOf(w.path))?.id ?? null, level: w.line?.level ?? null, used: merged && (await usedByProcess(w.path)), tidy: AGENT && goesByItself(w, fixes, projects.find((p) => p.root === root)?.state), open: sessionOpenIn(w.path) };
   }));
 }
 // is any Claude Code process open in this folder or below it (idle ones and those the board does not list, too)
@@ -646,10 +647,16 @@ function sessionOpenIn(dir) {
   const starts = procStarts(recs.filter((d) => isPsDate(d.procStart)).map((d) => d.pid));
   return recs.some((d) => sameProcess(d, starts)) || projects.some((p) => (realOf(p.root) + path.sep).startsWith(top) && p.agent?.busy());
 }
-const ciFixes = async (root) => (await ciFor(root).then((c) => c?.status()).catch(() => null))?.fixes ?? {};
-const isFix = (w, fixes) => [w.milestone, ...(w.line?.earlier ?? [])].some((m) => m in fixes);
-// the worktree of a gate fix goes by itself once the fix is in main (so its gate was green), the folder is clean and no
-// session is open in it; those of other milestones wait for "Remove the worktree"
+// a program that runs from a folder (an app built there, a server started there by its path)
+const usedByProcess = (dir) => new Promise((resolve) => execFile('ps', ['-axwwo', 'command='], { maxBuffer: 32e6 }, (e, out) => resolve(!e && out.split('\n').some((l) => l.includes(`${dir}${path.sep}`) || l.includes(`${realOf(dir)}${path.sep}`)))));
+const ciFixes = async (root) => { const st = await ciFor(root).then((c) => c?.status()).catch(() => null); return { made: st?.fixes ?? {}, linked: (st?.linked ?? []).map((x) => x.milestone) }; };
+// a worktree that 🛠 made, not one that was there before ("Fixed in…")
+const isFix = (w, { made, linked }) => { const ms = [w.milestone, ...(w.line?.earlier ?? [])]; return ms.some((m) => m in made) && !ms.some((m) => linked.includes(m)); };
+// any other one the dashboard made (it has a line): once its milestone is handed over or complete. Its plans alone may be in
+// main long before that
+const goesByItself = (w, fixes, state) => isFix(w, fixes) || (!!w.line && !!state && decisions.isReady(w.milestone, state));
+// a finished worktree goes by itself: its work is in main (with local CI: its gate was green), the folder is clean and no
+// session is open in it, and nothing runs from it
 let tidying = null;
 const tidyFixes = () => (tidying ??= (async () => {
   for (const p of projects.filter((x) => !x.worktreeOf)) {
@@ -657,17 +664,85 @@ const tidyFixes = () => (tidying ??= (async () => {
     if (!ws.length) continue;
     const fixes = await ciFixes(p.root), main = await parallel.mainBranch(p.root);
     for (const w of ws) {
-      if (!w.milestone || !isFix(w, fixes) || sessionOpenIn(w.path) || !(await parallel.isDone(p.root, w, main))) continue;
-      try { await parallel.remove(p.root, w.milestone); p.schedule(50); } catch { /* e.g. changes that are not committed: the board says so */ }
+      if (!w.milestone || !goesByItself(w, fixes, p.state) || sessionOpenIn(w.path) || !(await parallel.isDone(p.root, w, main)) || (await usedByProcess(w.path))) continue;
+      try { if ((await gitRead(w.path, ['status', '--porcelain']))?.out.trim() === '') await cleanUp(p.root, w.path, 'worktree'); await parallel.remove(p.root, w.milestone); p.schedule(50); } catch { /* e.g. changes that are not committed: the board says so */ }
     }
   }
 })().finally(() => { tidying = null; }));
+// The project's cleanup script ("cleanup:" in openspec/config.yaml): after an approval in the main folder and its worktrees,
+// each once no session works there (it may delete build output that a running build needs)
+const cleanupDue = new Map(); // folder -> the project's main folder
+async function cleanUp(root, dir, where) {
+  let text = '';
+  const code = await ci.cleanup(root, dir, where, (d) => { text = (text + d).slice(-4000); }).catch((e) => { text += e.message; return -1; });
+  if (code !== null) console.log(`  cleanup of ${displayPath(dir)}: ${code ? `exit ${code}\n${text}` : text.match(/[\d.]+ GB freed/)?.[0] ?? 'done'}`);
+}
+async function cleanupAfter(root) {
+  const main = realOf(root).replace(/\.worktrees[\\/][^\\/]+$/, '');
+  if (ci.cleanupConfig(main)) for (const d of [main, ...(await parallel.worktrees(main).catch(() => [])).map((w) => w.path)]) cleanupDue.set(d, main);
+}
+const workedIn = (dir) => runningSessions().some((x) => (!x.waiting || x.shell || Date.now() - (x.agentAt ?? 0) < 2 * 60e3) && `${realOf(x.cwd)}${path.sep}`.startsWith(`${realOf(dir)}${path.sep}`)) || projects.some((p) => realOf(p.root) === realOf(dir) && p.agent?.busy());
+let cleaning = false;
+async function cleanupsDue() {
+  if (cleaning) return;
+  cleaning = true;
+  try {
+    for (const [dir, main] of [...cleanupDue]) {
+      if (fs.existsSync(dir) && workedIn(dir)) continue;
+      cleanupDue.delete(dir);
+      if (fs.existsSync(dir)) await cleanUp(main, dir, 'project');
+    }
+  } finally { cleaning = false; }
+}
+// the disk space of a project at the start of its milestones, and what is left behind once they are in main (disk.mjs)
+let diskBusy = false;
+async function diskCheck() {
+  if (diskBusy) return;
+  diskBusy = true;
+  try {
+    for (const p of projects.filter((x) => !x.worktreeOf && x.state)) {
+      const common = await commonOf(p.root), s = p.state; if (!common) continue;
+      const lines = projects.filter((x) => x.worktreeOf === p.id && x.state).map((x) => x.state);
+      let kb; const now = async () => (kb ??= await disk.measure(p.root)); // once per round
+      const have = disk.starts(common), old = disk.warning(common);
+      for (const id of disk.running([s, ...lines])) if (!have.some((x) => x.id === id)) disk.record(common, id, await now());
+      // not while something is still to be cleaned up, or a gate writes there
+      if ([...cleanupDue.values()].includes(realOf(p.root)) || ci.gatesRunning(s.ci).length) continue;
+      const main = await parallel.mainBranch(p.root), approvals = have.length ? await review.approvals(p.root).catch(() => []) : [];
+      for (const start of have) {
+        const a = disk.approvalOf(approvals, start);
+        const there = a ? (await gitRead(p.root, ['merge-base', a.merge, `refs/heads/${main}`]))?.out.trim() === a.merge : !s.review?.branches?.length && decisions.isReady(start.id, s);
+        if (!there || !(await now())) continue;
+        const w = disk.compare(start, kb, ci.warnGb(p.root));
+        if (w) { disk.setWarning(common, w); console.log(`  ${p.id}: ${((kb - start.kb) / 1048576).toFixed(1)} GB more on disk since the start of ${start.id}`); }
+        disk.forget(common, start.id); p.schedule(50);
+      }
+      // it goes by itself once the space is free again (looked at once an hour)
+      if (old && Date.now() - (old.checked ?? old.at) > 3600e3 && (await now()) && disk.warning(common)?.at === old.at) {
+        const w = disk.compare({ id: old.milestone, kb: old.startKb }, kb, old.limitGb);
+        disk.setWarning(common, w && { ...w, at: old.at, checked: Date.now() }); p.schedule(50);
+      }
+    }
+  } finally { diskBusy = false; }
+}
+const diskWarning = async (root) => { const common = await commonOf(root); return common ? disk.warning(common) : null; };
+async function diskDismiss(project) {
+  const common = await commonOf(project.root); if (common) disk.setWarning(common, null);
+  project.schedule(0); return { ok: true };
+}
 // the open gate fixes (🛠, ciFix; until a green run resolves them) worked on in worktrees of the repository `root` belongs to (its main folder or one of its
 // worktrees): the milestone, the worktree's project and the main folder's, for the button of their session
 function gateFixes(root) {
   const main = root.replace(/\.worktrees[\\/][^\\/]+$/, ''), of = projects.find((p) => p.root === main)?.id ?? null;
-  return projects.filter((p) => p.root.startsWith(`${main}.worktrees${path.sep}`) && p.state?.line?.milestone && ci.fixOpen(p.state.ci, p.state.line.milestone))
+  const made = projects.filter((p) => p.root.startsWith(`${main}.worktrees${path.sep}`) && p.state?.line?.milestone && ci.fixOpen(p.state.ci, p.state.line.milestone))
     .map((p) => ({ milestone: p.state.line.milestone, project: p.id, main: of, over: ci.fixOver(p.state.ci, p.state.line.milestone) })); // over: no icon, but its page still shows the main folder's
+  // picked with "Fixed in…": where its branch is checked out; in the main folder it gets no icon of its own (own)
+  const st = projects.find((p) => p.root === main)?.state?.ci;
+  for (const { milestone, dir } of st?.linked ?? []) {
+    const p = dir && ci.fixOpen(st, milestone) && !made.some((x) => x.milestone === milestone) && projects.find((x) => x.root === dir || x.root === realOf(dir));
+    if (p) made.push({ milestone, project: p.id, main: of, over: ci.fixOver(st, milestone), own: p.id === of });
+  }
+  return made;
 }
 function createProject(root, id, historyFile, onChange) {
   const OPENSPEC = path.join(root, 'openspec');
@@ -885,6 +960,7 @@ function createProject(root, id, historyFile, onChange) {
     // local CI (localCi in openspec/config.yaml): the full gate on local-ci; an approval merges there instead of into main
     const ciStatus = at ? null : await ciFor(root).then((c) => c?.status()).catch(() => null);
     const reviewStatus = at ? null : await review.status(root, { target: ciStatus ? ci.BRANCH : null }).catch(() => null);
+    if (AGENT && reviewStatus && !project.worktreeOf && !/\.worktrees[\\/][^\\/]+$/.test(root)) autoApprove(root, reviewStatus, milestones).catch(() => {});
     // where each of them is worked on (a worktree, else the main folder): its sessions resolve a conflict with the target
     if (reviewStatus) {
       const ws = await parallel.worktrees(root).catch(() => []), idOf = (dir) => projects.find((p) => p.root === dir || p.root === realOf(dir))?.id ?? null;
@@ -906,8 +982,8 @@ function createProject(root, id, historyFile, onChange) {
       milestones,
       review: reviewStatus,
       ci: ciStatus,
-      line, lines,
-      decisions: (await decisions.readAll(OPENSPEC)).map((f) => ({ ...f, followUp: followUpOf(milestones, f.file)?.id ?? null })),
+      line, lines, disk: at || line ? null : await diskWarning(root),
+      decisions: (at ? await decisions.readAll(OPENSPEC) : await decisionsOf(root)).map((f) => ({ ...f, followUp: followUpOf(milestones, f.file)?.id ?? null })),
       warnings: [...roadmapWarnings, ...changes.flatMap((c) => (c.tasks?.warnings ?? []).map((w) => ({ ...w, change: c.name })))],
       changes,
       nextUp: nextUp?.name ?? null,
@@ -1048,6 +1124,7 @@ function createProject(root, id, historyFile, onChange) {
       agent: project.agent?.brief() ?? null,
       gates: s.line?.milestone ? [] : ci.gatesRunning(s.ci), // one per repository: on the main folder's card, not on its worktrees'
       reviews: s.line?.milestone ? [] : review.reviewsPending(s.review), // the same
+      disk: s.disk ?? null,
     };
   }
 
@@ -3584,9 +3661,47 @@ async function addTicket(project, body) {
   }
   return r;
 }
+// approved into local-ci: the revision gets its run of the full gate; main follows when it is green
+const enqueueApproved = async (cx, out, { by, branch }) => (cx && out.merge ? cx.enqueue({ rev: out.merge, milestones: out.milestones ?? [], by, branch }) : undefined);
+// the decisions of a project's folder, and which of them are reviewed in another checkout of its repository already
+async function decisionsOf(root) {
+  const main = realOf(root).replace(/\.worktrees[\\/][^\\/]+$/, '');
+  let files = await decisions.readAll(path.join(root, 'openspec'));
+  if (files.length && main !== realOf(root)) files = decisions.markUnmerged(files, await decisions.readAll(path.join(main, 'openspec')));
+  if (!files.some((f) => f.pending)) return files;
+  const ws = await parallel.worktrees(root).catch(() => []);
+  const others = [{ dir: main, name: null }, ...ws.map((w) => ({ dir: w.path, name: path.basename(w.path) }))].filter((x) => realOf(x.dir) !== realOf(root));
+  return decisions.markElsewhere(files, await Promise.all(others.map(async ({ dir, name }) => ({ files: await decisions.readAll(path.join(dir, 'openspec')), worktree: name, project: projects.find((p) => realOf(p.root) === realOf(dir))?.id ?? null }))));
+}
+// only .md files in openspec/ on a staging branch: approved without a review by hand (review.mjs), once the branch has not
+// moved for a moment (a session may still be merging). What fails is tried again a minute later and can be approved by hand
+const autoSeen = new Map(); // "<root> <branch>" -> { head, at: not before }
+let autoBusy = false;
+async function autoApprove(root, status, milestones) {
+  if (autoBusy) return;
+  autoBusy = true;
+  try {
+    for (const b of status.branches) {
+      const k = `${root} ${b.name}`, was = autoSeen.get(k);
+      if (b.state !== 'in-review') { autoSeen.delete(k); continue; }
+      if (was?.head !== b.head) { autoSeen.set(k, { head: b.head, at: Date.now() + 10e3 }); continue; }
+      if (Date.now() < was.at) continue;
+      was.at = Date.now() + 60e3;
+      try {
+        const cx = await ciFor(root), out = await review.autoApprove(root, b, { target: cx ? ci.BRANCH : null, milestoneTitles: Object.fromEntries(milestones.map((m) => [m.id, m.title])) });
+        if (!out) continue;
+        await enqueueApproved(cx, out, { by: '', branch: b.name });
+        console.log(`  ${path.basename(root)}: ${b.name} approved, only .md files in openspec/ (${out.merge.slice(0, 7)})`);
+        for (const p of projects) if (p.root === root || p.worktreeOf && projects.find((x) => x.id === p.worktreeOf)?.root === root) p.schedule(50);
+      } catch (e) { console.log(`  ${path.basename(root)}: ${b.name} not approved by itself: ${e.message}`); }
+    }
+  } finally { autoBusy = false; }
+}
 async function decideOn(project, { file, id, op, text }) {
   if (!['accept', 'reject'].includes(op)) throw httpError(400, 'Accept or reject it.');
   if (!decisions.isReady(file, project.state ?? {})) throw httpError(409, `${file} is not handed over yet: its session may still change this decision. Review it afterwards.`);
+  const there = (await decisionsOf(project.root)).find((f) => f.file === file)?.items.find((i) => i.id === id)?.elsewhere;
+  if (there) throw httpError(409, `${id} is ${there.status} in ${there.worktree ? `the worktree ${there.worktree}` : 'the main folder'} already: merge that instead of deciding it twice.`);
   const x = await decisions.act(project.root, { file, id, op, text }, writeAtomic);
   // the follow-up milestone: there for the tickets of a rejection; complete when all is reviewed and none came
   const rm = path.join(project.root, 'openspec', 'roadmap.md'), md = await readText(rm);
@@ -3596,8 +3711,20 @@ async function decideOn(project, { file, id, op, text }) {
     if (out && out.md !== md) await writeAtomic(rm, out.md);
     if (out?.id) x.followUpMilestone = out.id;
   }
-  // the last one accepted: committed on staging, where it waits for the approval
-  if (op === 'accept') x.committed = await review.commitAccepted(project.root, file).catch((e) => ({ left: e.message }));
+  // the last one accepted: committed on staging and merged like an approved milestone, into local-ci or main
+  if (op === 'accept') {
+    try {
+      const cx = await ciFor(project.root), c = await review.commitAccepted(project.root, file, { direct: !cx });
+      x.committed = c;
+      if (c?.commit && !c.merged) {
+        if (cx) await ci.ensureBranch(cx.root);
+        const titles = Object.fromEntries(parseRoadmap(await readText(rm) ?? '').milestones.map((m) => [m.id, m.title]));
+        const out = await review.acceptedMerge(project.root, c, { target: cx ? ci.BRANCH : null, milestoneTitles: titles });
+        Object.assign(c, out.merge ? { merged: out.main } : { waits: out.waits });
+        await enqueueApproved(cx, out, { by: '', branch: c.branch });
+      }
+    } catch (e) { x.committed = { ...x.committed, [x.committed?.commit ? 'waits' : 'left']: e.message }; }
+  }
   project.schedule(0);
   return x;
 }
@@ -4612,7 +4739,7 @@ const handle = async (req, res) => {
         return res.end(JSON.stringify({ error: e.message }));
       }
     }
-    const WRITES = { '/api/file/write': inTurn(writeOpenspecFile), '/api/roadmap/move': inTurn(moveInRoadmap), '/api/backlog/add': inTurn(addTicket), '/api/decisions': inTurn(decideOn), '/api/backlog/remove': inTurn(removeIdea), '/api/discover': (_, body) => discoveryAction(body), '/api/project': (_, body) => projectAction(body), '/api/open-folder': (p) => openFolder(p) };
+    const WRITES = { '/api/file/write': inTurn(writeOpenspecFile), '/api/roadmap/move': inTurn(moveInRoadmap), '/api/backlog/add': inTurn(addTicket), '/api/decisions': inTurn(decideOn), '/api/disk/dismiss': inTurn(diskDismiss), '/api/backlog/remove': inTurn(removeIdea), '/api/discover': (_, body) => discoveryAction(body), '/api/project': (_, body) => projectAction(body), '/api/open-folder': (p) => openFolder(p) };
     if (WRITES[url.pathname] && req.method === 'POST') {
       if (!AGENT) { res.writeHead(404); return res.end('start the dashboard with --agent'); }
       const origin = req.headers.origin;
@@ -4748,8 +4875,8 @@ const handle = async (req, res) => {
         if (url.pathname === '/api/review/comment') return json(res, await review.comment(p.root, b));
         const titles = Object.fromEntries((p.state?.milestones ?? []).map((m) => [m.id, m.title]));
         const out = await review.decide(p.root, { ...b, milestoneTitles: titles, target });
-        // approved into local-ci: the revision gets its run of the full gate; main follows when it is green
-        if (cx && out.merge) out.ci = await cx.enqueue({ rev: out.merge, milestones: out.milestones ?? [], by: b.by ?? '', branch: b.branch });
+        out.ci = await enqueueApproved(cx, out, { by: b.by ?? '', branch: b.branch });
+        if (out.merge) await cleanupAfter(p.root);
         p.schedule(50);
         return json(res, out);
       } catch (e) { if (!e.status) throw e; res.writeHead(e.status, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: e.message })); }
@@ -4859,4 +4986,4 @@ server.listen(PORT, HOST, () => {
   if (settings.lan.on) console.log(`  Phones and tablets: ${lanAddresses().map((a) => `http://${a}:${PORT}/`).join(' ') || 'no network address'} (paired devices, ${settings.lan.write ? 'read and write' : 'read-only'})`);
 });
 for (const p of projects) p.cliDebounced(); // first CLI run per project; later runs only when openspec/ changed
-syncWorktrees().catch(() => {}); setInterval(() => (AGENT ? tidyFixes() : Promise.resolve()).then(syncWorktrees).catch(() => {}), 30000);
+syncWorktrees().catch(() => {}); setInterval(() => (AGENT ? tidyFixes().then(cleanupsDue).then(() => { diskCheck().catch(() => {}); }) : Promise.resolve()).then(syncWorktrees).catch(() => {}), 30000);

@@ -138,9 +138,66 @@ test('all accepted: committed on staging, only the review; not while something i
   assert.equal(git('show', 'HEAD:openspec/decisions/M5.md'), text().trim());
   assert.equal(git('status', '--porcelain'), 'M openspec/roadmap.md\nM  other.txt\n?? new.md'); // (the first line is trimmed)
   assert.deepEqual((await review.status(root)).branches.map((b) => [b.name, b.ahead, b.state]), [['staging', 1, 'in-review']]);
+  // merged like an approval; other work on staging is never merged with it
+  const m = await review.acceptedMerge(root, r, { milestoneTitles: { M5b: 'Follow-up of M5' } });
+  assert.deepEqual([m.main, m.milestones, m.merge], ['main', ['M5b'], git('rev-parse', 'main')]);
+  assert.equal(git('log', '-1', '--format=%s', 'main'), 'Approve M5b "Follow-up of M5": merge staging into main');
+  assert.equal(git('log', '-1', '--format=%P', 'main').split(' ')[1], r.commit);
+  assert.equal((await review.status(root)).branches[0].state, 'none');
+  git('commit', '-q', '--allow-empty', '-m', 'not reviewed'); git('commit', '-q', '--allow-empty', '-m', 'decisions');
+  assert.match((await review.acceptedMerge(root, { commit: git('rev-parse', 'HEAD'), branch: 'staging' })).waits, /other work/);
+  assert.equal(git('rev-parse', 'main'), m.merge);
   assert.equal(await review.commitAccepted(root, 'M5'), null); // nothing new
   fs.appendFileSync(path.join(root, 'openspec', 'decisions', 'M5.md'), '\n## D3: x\n\n- Status: open\n'); git('commit', '-q', '-m', 'D3', '--', 'openspec/decisions/M5.md');
   await decisions.act(root, { ...at, id: 'D3', op: 'reject', text: 'mine' }, write);
   await decisions.act(root, { ...at, id: 'D3', op: 'follow-up', ticket: 'mine' }, write);
   assert.equal(await review.commitAccepted(root, 'M5'), null); // its ticket takes it along
+});
+
+test('without staging the review is committed on main, only when asked for and with main checked out', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const review = await import('../review.mjs');
+  const { root } = project(), git = (...a) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main'); git('config', 'user.name', 't'); git('config', 'user.email', 't@example.org');
+  git('add', '.'); git('commit', '-q', '-m', 'one');
+  for (const id of ['D1', 'D2']) await decisions.act(root, { file: 'M5', id, op: 'accept' }, write);
+  assert.equal(await review.commitAccepted(root, 'M5'), null); // local CI, but no staging yet
+  git('switch', '-q', '-c', 'milestone/m6');
+  assert.match((await review.commitAccepted(root, 'M5', { direct: true })).left, /milestone\/m6 is checked out, not main/);
+  git('switch', '-q', 'main');
+  const r = await review.commitAccepted(root, 'M5', { direct: true });
+  assert.deepEqual([r.commit, r.branch, r.merged], [git('rev-parse', 'main'), 'main', 'main']);
+  assert.equal(git('log', '-1', '--format=%s'), 'Review of M5: decisions D1 and D2 accepted');
+});
+
+test('what is reviewed in another checkout is not asked again here, and the board says where it is', () => {
+  const md = (...x) => x.map(([id, status, more = '']) => `## ${id}: Q${id}\n\n- Status: ${status}\n- Decided: yes\n${more}`).join('\n');
+  const file = (...x) => { const items = decisions.parse(md(...x)); return [{ file: 'M5', items, pending: items.filter(decisions.isPending).length, followUp: 'M5b' }]; };
+  const mark = (here, there, where = { worktree: 'm5.1', project: 'app--m5-1' }) => decisions.markElsewhere(here, [{ files: there, ...where }])[0];
+  const here = file(['D1', 'open'], ['D2', 'open'], ['D3', 'open'], ['D4', 'accepted']);
+  const f = mark(here, file(['D1', 'accepted'], ['D2', 'rejected', '- Follow-up: `t`\n'], ['D3', 'open'], ['D4', 'open']));
+  assert.deepEqual([f.pending, f.items.map((x) => x.elsewhere?.status ?? null)], [1, ['accepted', 'rejected', null, null]]);
+  // another decision with the same number; rejected in both without a ticket: still to do here
+  const other = file(['D1', 'accepted']); other[0].items[0].title = 'Something else';
+  assert.equal(mark(file(['D1', 'open']), other).pending, 1);
+  assert.equal(mark(file(['D1', 'rejected']), file(['D1', 'rejected'])).pending, 1);
+  assert.equal(mark(file(['D1', 'open']), []).pending, 1);
+
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const src = html.slice(html.indexOf('const dcAsTasks ='), html.indexOf('function dcDraw()'));
+  const { dcBanner, dcItemHtml, dcAsTasks } = new Function('esc', 'AGENT_TOKEN', 'hrefFor', `${src}; return { dcBanner, dcItemHtml, dcAsTasks };`)((s) => String(s), 't', (id) => `/?project=${id}`);
+  const s = { milestones: [{ id: 'M5', status: 'complete' }], decisions: [f] }, b = dcBanner(s);
+  assert.match(b, /2 decisions of <b>M5<\/b> are reviewed in the worktree m5\.1 already, not merged here yet[\s\S]*href="\/\?project=app--m5-1"/);
+  assert.match(b, /1 decision to review: <b>M5b<\/b>/);
+  assert.ok(!dcItemHtml('M5', f.items[0]).includes('data-dc-act') && dcItemHtml('M5', f.items[2]).includes('data-dc-act'));
+  assert.match(dcItemHtml('M5', f.items[0]), /accepted in the worktree m5\.1, not merged here yet/);
+  assert.equal(dcAsTasks(s, 'M5b').length, 2);
+  assert.match(b, /data-dc-finish="M5" data-dc-project="app--m5-1"/);
+  // a worktree's page: its own answers that the main folder does not have
+  const mine = decisions.markUnmerged(file(['D1', 'accepted'], ['D2', 'accepted'], ['D3', 'open']), file(['D1', 'open'], ['D2', 'accepted'], ['D3', 'open']));
+  assert.equal(mine[0].unmerged, 1);
+  assert.match(dcBanner({ ...s, line: { milestone: 'M6' }, decisions: mine }), /1 reviewed decision of <b>M5<\/b> is not in the main folder yet[\s\S]*data-dc-finish="M5" data-dc-project=""/);
+  // the main folder has them, nothing to say
+  const w = mark(file(['D1', 'open']), file(['D1', 'accepted']), { worktree: null, project: 'app' });
+  assert.equal(dcBanner({ ...s, line: { milestone: 'M6' }, decisions: [w] }), '');
 });

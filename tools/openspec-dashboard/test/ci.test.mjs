@@ -345,6 +345,34 @@ describe('regressions', { concurrency: 4 }, () => {
     } finally { await c.close(); }
   });
 
+  test('a red run is linked to a milestone that is there already: its run brings the fix', async () => {
+    const { dir, c } = await setup();
+    try {
+      git(dir, 'branch', 'milestone/m9', 'main'); // does not contain the red revision
+      const red = onLocalCi(dir, 'fail a::b', 'M2');
+      await c.enqueue({ rev: red, milestones: ['M2'] });
+      await until(c, (x) => runOf(x, 1)?.state === 'red');
+      git(dir, 'branch', 'milestone/m2.2', red);
+      assert.deepEqual(runOf(await c.status(), 1).fixChoices, ['M2.2']);
+      await assert.rejects(c.action({ action: 'link', id: 1, fix: 'M9' }), /cannot be the fix/);
+      await c.action({ action: 'link', id: 1, fix: 'M2.2' });
+      let s = await c.status();
+      assert.deepEqual([s.fixes, s.linked, runOf(s, 1).fix], [{ 'M2.2': 1 }, [{ milestone: 'M2.2', dir: null }], 'M2.2']);
+      git(dir, 'checkout', '-q', 'milestone/m2.2');
+      assert.equal(fs.realpathSync((await c.status()).linked[0].dir), fs.realpathSync(dir), 'the main checkout is found, too');
+      git(dir, 'checkout', '-q', 'main');
+      await c.action({ action: 'link', id: 1, fix: null }); // taken back
+      s = await c.status();
+      assert.deepEqual([s.fixes, s.linked, runOf(s, 1).fix], [{}, [], null]);
+      const fix = onLocalCi(dir, 'ok', 'M2.2');
+      await c.enqueue({ rev: fix, milestones: ['M2.2'] });
+      await until(c, (x) => runOf(x, 2)?.state === 'held');
+      await c.action({ action: 'link', id: 1, fix: 'M2.2' }); // approved already: it need not wait any more
+      s = await until(c, (x) => runOf(x, 2)?.merged);
+      assert.deepEqual([runOf(s, 2).kind, runOf(s, 1).resolvedBy, git(dir, 'rev-parse', 'main')], ['fix', 2, fix]);
+      await assert.rejects(c.action({ action: 'link', id: 1, fix: null }), /not fixed yet/);
+    } finally { await c.close(); }
+  });
   test('a green fix also settles the runs that were linked to the red one', async () => {
     const { dir, c } = await setup();
     try {
@@ -538,4 +566,23 @@ describe('a revision that brings only .md files to main', { concurrency: 3 }, ()
       assert.deepEqual([s.runs.find((r) => r.id === 4).skipped, starts(base)], ['docs', n]);
     } finally { await c.close?.(); }
   });
+});
+
+test("the project's cleanup runs in the run's worktree and changes no result", async () => {
+  const { dir } = repo('cleanup:\n  run: echo "$OPENSPEC_CLEANUP $PWD" >> ../../cleaned; echo "test x ... FAILED"; exit 3   # any code\n');
+  assert.deepEqual(ci.cleanupConfig(dir), { run: 'echo "$OPENSPEC_CLEANUP $PWD" >> ../../cleaned; echo "test x ... FAILED"; exit 3', timeoutMin: 10 });
+  assert.equal(ci.config(dir).gate, 'sh gate.sh');
+  commit(dir, 'ok', 'start');
+  await ci.ensureBranch(dir);
+  const c = ci.create(dir);
+  try {
+    await c.enqueue({ rev: onLocalCi(dir, 'ok', 'M1'), milestones: ['M1'] });
+    await c.enqueue({ rev: onLocalCi(dir, 'fail a::b', 'M2'), milestones: ['M2'] });
+    const s = await until(c, (x) => runOf(x, 1)?.merged && runOf(x, 2)?.state === 'red');
+    assert.ok(runOf(s, 2).failures.every((l) => !l.includes('test x')), 'its output is no failure of the gate');
+    const cleaned = fs.readFileSync(path.join(dir, '..', 'cleaned'), 'utf8').trim().split('\n');
+    assert.deepEqual(cleaned.map((l) => l.replace(/ .*\//, ' ')), ['local-ci local-ci', 'local-ci local-ci']);
+    assert.match(fs.readFileSync(runOf(s, 1).log, 'utf8'), /cleanup exit 3 · [\d.]+ GB freed/);
+  } finally { await c.close(); }
+  assert.equal(ci.cleanupConfig(repo().dir), null);
 });

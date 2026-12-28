@@ -96,3 +96,8 @@ test('a read-only device gets neither the chats nor what Claude does', () => {
   assert.deepEqual([overview().projects[0].agent, overview().discovery], [{ session: 'x' }, { chat: 1 }]);
   assert.deepEqual([overview(true).projects[0], overview(true).discovery], [{ name: 'a', agent: null }, null]);
 });
+
+test('the project picker leaves out worktrees, but not one whose project is not followed', () => {
+  const pickable = new Function(`${html.slice(html.indexOf('const pickable ='), html.indexOf('const ovCards ='))}; return pickable;`)();
+  assert.deepEqual(pickable([{ id: 'app' }, { id: 'app--m4', worktreeOf: 'app' }, { id: 'x--m1', worktreeOf: 'x' }]).map((p) => p.id), ['app', 'x--m1']);
+});

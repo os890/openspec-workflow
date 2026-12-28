@@ -32,6 +32,8 @@ If the project does not have these yet, run **Setup** first.
    `tasks.md` from the templates.
 4. Add one line to the project's agent instructions: "Follow the ticket workflow in `openspec/config.yaml`;
    one OpenSpec change = one ticket = one commit."
+5. Set up the cleanup of build output: read [references/cleanup.md](references/cleanup.md), look at what this project's
+   builds and tests leave behind and how it grows, and propose a cleanup script to the user.
 
 ## Picking the next ticket
 
@@ -86,7 +88,7 @@ review it later in the OpenSpec dashboard.
 - **The review:** the user accepts an entry, or rejects it with an own suggestion. That starts a brainstorming in the
   dashboard, and the tickets saved from it are the entry's follow-up: rows of the follow-up milestone. Once the user
   starts it, do them like any other ticket. Everything accepted and no ticket: the milestone is `complete`. The dashboard changes the file, the backlog and the roadmap and
-  commits only a review on staging in which everything was accepted: include what is not committed in your next commit.
+  commits (and merges) only a review in which everything was accepted: include what is not committed in your next commit.
 - **Without the dashboard**, go through the open entries with the user when they ask for it: same choices, same result.
 - Open entries do not block the hand-over of the milestone. The dashboard offers their review only after it.
 
@@ -117,22 +119,23 @@ of its own: never two in one command, never afterwards.
    (not when the code is written). Never tick all of them at the end.
 3. **Affected tests of the ticket.** Impact check over the whole ticket; run what is not green yet for the current
    code. Red: fix and repeat what failed. Never lower a threshold, skip a check or weaken a test to get green.
-4. **Acceptance check.** Start a fresh agent with the "Acceptance check" prompt from
-   [references/agent-prompts.md](references/agent-prompts.md) (`/openspec-verify-change`, read-only). For every
+4. **Acceptance check.** Stage the ticket's changes and create **the review worktree** (see below), where the agents of
+   steps 4 to 6 only read. Start a fresh agent with the "Acceptance check" prompt from
+   [references/agent-prompts.md](references/agent-prompts.md) (`/openspec-verify-change`, read-only) and the test output of step 3. For every
    reported gap decide by Pareto:
    - fix it now → back to step 2;
    - the implemented behaviour is the right one → record it with `/openspec-update-change` so spec and design
      describe what was built, then re-check;
    - defer → parking lot or a roadmap candidate, with the reason.
    Continue only when every scenario is satisfied with evidence or recorded as a deviation.
-5. **Diff review.** Stage the ticket's changes. Start a fresh agent with the "Diff review" prompt; it sees only
-   the staged diff and the change's artifacts. If the project's workflow includes the long-term check
+5. **Diff review.** If step 4 changed something, stage it and create the review worktree again. Start a fresh agent with
+   the "Diff review" prompt; it reviews only the ticket's diff. If the project's workflow includes the long-term check
    (`openspec/config.yaml` or the agent instructions), start another fresh agent with the "Long-term check" prompt
    as well: does doing the change this way, now and quickly, hurt the structure and maintainability in the long
    run? The diff review looks at the lines; this check looks at the direction the change takes the code.
 6. **Validate the findings.** Start another fresh agent with the "Findings validation" prompt and the raw
    findings. It confirms or rejects each finding and classifies confirmed ones as `pareto` (high value, low
-   effort) or `minor`.
+   effort) or `minor`. Then remove the review worktree.
 7. **Fix the pareto findings.** Route the rest:
    - changes externally visible behaviour → describe the behaviour actually built with `/openspec-update-change`
      and add the improvement as a candidate row to the roadmap;
@@ -157,6 +160,32 @@ of its own: never two in one command, never afterwards.
     the ticket starts on a new branch named after the change and is merged once it is done; with a branch per
     milestone, its tickets are committed to the milestone's branch, merged once the milestone is done; with a branch
     per milestone reviewed on staging, see **Milestone review on staging**.
+
+## The review worktree
+
+The agents of steps 4 to 6 (acceptance check, diff review, long-term check, findings validation) only read. They work in
+a sparse checkout in a git worktree of its own, never in the main checkout and never in a copy of the repository (a copy
+takes ignored build output along, easily tens of GB each time).
+
+- **They do not compile, run or test the project**, and install nothing. You run the affected tests (step 3) and give the
+  acceptance check their output as evidence. What an agent can only settle by a run, it reports as "needs a run: <test>";
+  you run it and decide.
+- **You create the worktree** before step 4, with the ticket's changes staged. The temporary commit holds the staged
+  state and is on no branch:
+
+  ```sh
+  rev=$(git commit-tree "$(git write-tree)" -p HEAD -m "review <change>")
+  git worktree add --detach --no-checkout <dir> "$rev"   # <dir>: <project>.worktrees/review-<change>, next to the project
+  git -C <dir> sparse-checkout set openspec <folders the diff touches> <folders of the architecture docs>
+  git -C <dir> checkout
+  ```
+
+  There, `git diff HEAD^ HEAD` is the ticket's diff. An agent that needs more context adds the folder itself:
+  `git sparse-checkout add <folder>`.
+- **Changed code needs a new one:** when you fix something and have it checked again, remove the worktree, stage and
+  create it again.
+- **Remove it after step 6**, also when the ticket stops early: `git worktree remove --force <dir>`. At the start of a
+  ticket, `git worktree list` shows no `review-*` left over from an earlier one of yours.
 
 ## Which tests to run when
 
@@ -210,6 +239,11 @@ A milestone groups roadmap rows into one deliverable. The OpenSpec dashboard rea
 - **Status:** keep it current. It is `in progress` when the first ticket starts, `in review` when the milestone is
   merged into staging for its review (review strategy only), and `complete` when it is done (with local CI: when it
   is in main).
+- **Disk space at the start:** before the first ticket, record how much the project takes, unless it is recorded already
+  (the dashboard does it, too); the commands are in [references/cleanup.md](references/cleanup.md#the-disk-check).
+- **Disk space at the end:** once the milestone is in main and the cleanup ran, compare. Over the limit (10 GB, or `warnGb`)
+  something leaves far too much behind: the dashboard warns on its overview; without it, tell the user and offer to look
+  for the cause as a bugfix. Never only delete it.
 - **The end of a milestone:** its last row is archived and the full quality gate is green, run once now (with local CI: the targeted
   checks of its tickets; the full gate runs on local-ci, see **Local CI**). Triage the parking lot then:
   FIX-NOW items are done inside the milestone, the rest stay or become roadmap candidates. A closing row
@@ -255,6 +289,7 @@ before it reaches main.
 4. **Approved.** The dashboard merges the reviewed commit of staging into main as a merge commit (with local CI: into
    `local-ci`, and main follows when its full gate is green). The review record goes into `openspec/reviews/<id>.md`
    in that commit. The next session sets the status of the approved milestones to `complete` once they are in main.
+   A staging branch that brings only `.md` files in `openspec/` needs no review: the dashboard approves it by itself.
 
 When several lines of work run in parallel (worktrees), each line has its own staging branch `staging-<name>`. The
 review works the same way per staging branch.

@@ -34,7 +34,31 @@ export function parse(md) {
   return items;
 }
 // still to do for the user: not decided yet, or rejected without a ticket for the own idea
-export const isPending = (x) => x.status === 'open' || (x.status === 'rejected' && !x.followUps.length);
+export const isPending = (x) => !x.elsewhere && (x.status === 'open' || (x.status === 'rejected' && !x.followUps.length));
+// Every checkout of a repository (the main folder, its worktrees) has a copy of the files, and a review stays in the one
+// it was made in until that is merged. files: what readAll says here; others: [{ files, ...where }], the other checkouts.
+// An entry still to do here that is reviewed there gets elsewhere ({ ...where, status }) and is not asked again. Only the
+// same decision: a number alone can be another one's, when two lines each added one
+export function markElsewhere(files, others) {
+  return files.map((f) => {
+    const items = f.items.map((x) => {
+      if (!isPending(x)) return x;
+      for (const { files: theirs, ...where } of others) {
+        const y = theirs.find((o) => o.file === f.file)?.items.find((i) => i.id === x.id && i.title === x.title && i.decided === x.decided);
+        if (y && y.status !== 'open' && (x.status === 'open' || !isPending(y))) return { ...x, elsewhere: { ...where, status: y.status } };
+      }
+      return x;
+    });
+    return { ...f, items, pending: items.filter(isPending).length };
+  });
+}
+
+// the other way round, on a worktree's page: how many of its answers the main folder (theirs) does not have yet
+export const markUnmerged = (files, theirs) => files.map((f) => {
+  const main = theirs.find((o) => o.file === f.file)?.items ?? [];
+  const n = f.items.filter((x) => x.status !== 'open' && !isPending(x) && main.some((y) => y.id === x.id && y.title === x.title && y.decided === x.decided && y.status === 'open')).length;
+  return n ? { ...f, unmerged: n } : f;
+});
 
 // sets fields of one entry (null removes one); everything else in the file stays as it is
 export function update(md, id, fields) {

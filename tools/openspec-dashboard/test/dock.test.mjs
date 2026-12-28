@@ -55,3 +55,7 @@ test('the Chat button keeps its width: always a dot, and the board writes what t
   assert.equal(button([], [{ t: Date.now() }]), '<span class="dot on"></span>Chat');
   assert.match(page, /data-chat-btn aria-controls="agent" aria-expanded="\$\{chatShown\(\)\}">\$\{chatBtnHtml\(\)\}</);
 });
+test('a fix made in the main folder ("Fixed in…") leaves its icon as it is', () => {
+  const view = { gateFixes: [{ milestone: 'M5.2', project: 'app', main: 'app', own: true }], sessions: [{ sessionId: 'main-1' }], elsewhere: [] };
+  assert.deepEqual(sids(docked, 'app', view), ['main:main-1']);
+});
