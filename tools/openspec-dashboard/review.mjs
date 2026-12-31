@@ -133,6 +133,13 @@ export async function status(root, { target = null } = {}) {
 // every approval so far, also of staging branches that are gone (with a finished worktree)
 export const approvals = async (root) => Object.values((await loadState(root)).branches).flatMap((b) => (b.log ?? []).filter((x) => x.decision === 'approve' && x.merge));
 
+// was the work of a worktree (its milestone and head) approved and merged here? What was committed after that was not
+export async function mergedHere(root, w) {
+  if (!w.milestone || !w.head) return false;
+  for (const a of await approvals(root)) if (a.milestones?.includes(w.milestone) && (await ask(root, ['merge-base', '--is-ancestor', w.head, a.head])).code === 0) return true;
+  return false;
+}
+
 // what waits for a decision, for the project's card on the overview (from status()); not what was sent back
 export const reviewsPending = (status) => (status?.branches ?? []).filter((b) => b.state === 'in-review')
   .map((b) => ({ branch: b.name, milestones: b.milestones ?? [], ahead: b.ahead, conflicts: b.conflicts?.length ?? 0 }));

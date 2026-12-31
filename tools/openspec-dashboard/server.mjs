@@ -638,7 +638,7 @@ async function parallelLines(root) {
   return Promise.all(ws.map(async (w) => {
     const merged = await parallel.isDone(root, w, main);
     const st = await gitRead(w.path, ['status', '--porcelain']);
-    return { milestone: w.milestone, dir: w.path, branch: w.branch, merged, clean: !!st && !st.out.trim(), project: projects.find((p) => p.root === w.path || p.root === realOf(w.path))?.id ?? null, level: w.line?.level ?? null, used: merged && (await usedByProcess(w.path)), tidy: AGENT && goesByItself(w, fixes, projects.find((p) => p.root === root)?.state), open: sessionOpenIn(w.path) };
+    return { milestone: w.milestone, dir: w.path, branch: w.branch, merged, clean: !!st && !st.out.trim(), project: projects.find((p) => p.root === w.path || p.root === realOf(w.path))?.id ?? null, level: w.line?.level ?? null, used: merged && (await usedByProcess(w.path)), tidy: AGENT && await goesByItself(root, w, fixes, projects.find((p) => p.root === root)?.state), open: sessionOpenIn(w.path) };
   }));
 }
 // is any Claude Code process open in this folder or below it (idle ones and those the board does not list, too)
@@ -657,8 +657,8 @@ const ciFixes = async (root) => { const st = await ciFor(root).then((c) => c?.st
 // a worktree that 🛠 made, not one that was there before ("Fixed in…")
 const isFix = (w, { made, linked }) => { const ms = [w.milestone, ...(w.line?.earlier ?? [])]; return ms.some((m) => m in made) && !ms.some((m) => linked.includes(m)); };
 // any other one the dashboard made (it has a line): once its milestone is handed over or complete. Its plans alone may be in
-// main long before that
-const goesByItself = (w, fixes, state) => isFix(w, fixes) || (!!w.line && !!state && decisions.isReady(w.milestone, state));
+// main long before that. One made by hand: when the dashboard merged its milestone
+const goesByItself = async (root, w, fixes, state) => isFix(w, fixes) || (!!w.line && !!state && decisions.isReady(w.milestone, state)) || review.mergedHere(root, w).catch(() => false);
 // a finished worktree goes by itself: its work is in main (with local CI: its gate was green), the folder is clean and no
 // session is open in it, and nothing runs from it
 let tidying = null;
@@ -668,7 +668,7 @@ const tidyFixes = () => (tidying ??= (async () => {
     if (!ws.length) continue;
     const fixes = await ciFixes(p.root), main = await parallel.mainBranch(p.root);
     for (const w of ws) {
-      if (!w.milestone || !goesByItself(w, fixes, p.state) || sessionOpenIn(w.path) || !(await parallel.isDone(p.root, w, main)) || (await usedByProcess(w.path))) continue;
+      if (!w.milestone || !(await goesByItself(p.root, w, fixes, p.state)) || sessionOpenIn(w.path) || !(await parallel.isDone(p.root, w, main)) || (await usedByProcess(w.path))) continue;
       try { if ((await gitRead(w.path, ['status', '--porcelain']))?.out.trim() === '') await cleanUp(p.root, w.path, 'worktree'); await parallel.remove(p.root, w.milestone); p.schedule(50); } catch { /* e.g. changes that are not committed: the board says so */ }
     }
   }

@@ -332,8 +332,8 @@ goal is that the two lines never touch the same code, so they merge without conf
    The developer reviews `staging-<id>` against main in the dashboard, which merges it into main once approved. This
    holds without the review strategy too: the review of a parallel line is where it reaches main. A rework after
    requested changes branches from `staging-<id>` in the same worktree and goes back into it.
-4. **Afterwards.** Once the work is in main, the dashboard offers to remove the worktree (that of a gate fix goes by itself
-   once no session is open in it). Removing it also deletes the merged branches `milestone/<id>` and `staging-<id>`.
+4. **Afterwards.** Once the work is in main, the dashboard removes the worktree by itself (one made by hand, too, when its review was approved
+   there), as soon as it is clean, no session is open in it and nothing runs from it; it can be removed there before that. Removing it also deletes the merged branches `milestone/<id>` and `staging-<id>`.
 
 ## Local CI (the full gate on local-ci)
 

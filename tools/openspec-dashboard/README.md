@@ -526,7 +526,7 @@ Rows that are not on main yet block the start.
 - The worktree's ▶ prompt makes the session check for collisions first, ask before it continues when it finds more,
   and hand the line over on `staging-<id>`, where the review merges it into main.
 
-**When the line is done:** its milestone is handed over or complete, its own work is in main, the folder is clean, no
+**When the line is done:** its milestone is handed over or complete (a worktree made by hand: its milestone was approved here), its own work is in main, the folder is clean, no
 session is open in it and no program runs from it. Then the dashboard (with `--agent`), or **Remove the worktree** before that, runs
 `git worktree remove` and deletes `milestone/<id>` and `staging-<id>` if main has them. A worktree folder that is gone
 is no longer followed.

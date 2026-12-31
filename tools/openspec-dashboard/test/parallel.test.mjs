@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as parallel from '../parallel.mjs';
+import * as review from '../review.mjs';
 
 const bases = [];
 after(() => { for (const b of bases) fs.rmSync(b, { recursive: true, force: true }); });
@@ -78,4 +79,20 @@ test('a worktree without a branch (the copy a review reads) is no parallel miles
   git(dir, 'worktree', 'add', '-q', '--detach', path.join(path.dirname(wt), 'review-compare'), 'HEAD');
   git(wt, 'checkout', '-q', '--detach');
   assert.deepEqual((await parallel.worktrees(dir)).map((w) => [w.path, w.milestone]), [[wt, 'M5.1']]);
+});
+test('a worktree made by hand counts as merged here once its milestone was approved, not with work after that', async () => {
+  const { dir } = await setup();
+  const wt = path.join(path.dirname(dir), 'by-hand');
+  git(dir, 'branch', '-f', 'main', 'staging'); // M5 and the plans are there
+  git(dir, 'worktree', 'add', '-q', '-b', 'milestone/m6', wt, 'main');
+  const w = async () => (await parallel.worktrees(dir)).find((x) => x.milestone === 'M6');
+  assert.equal(await review.mergedHere(dir, await w()), false, 'nothing done, nothing approved');
+  put(wt, 'src/copy.rs', 'M6'); git(dir, 'branch', 'staging-m6', 'milestone/m6');
+  assert.equal(await review.mergedHere(dir, await w()), false, 'waits for its review');
+  await review.decide(dir, { branch: 'staging-m6', head: git(dir, 'rev-parse', 'staging-m6'), decision: 'approve', by: 't', milestones: ['M6'] });
+  assert.equal(await review.mergedHere(dir, await w()), true);
+  assert.equal(await parallel.isDone(dir, await w(), 'main'), true);
+  assert.equal(await review.mergedHere(dir, { ...(await w()), milestone: 'M7' }), false, 'another milestone');
+  put(wt, 'src/copy.rs', 'more');
+  assert.equal(await review.mergedHere(dir, await w()), false, 'work after the approval');
 });
