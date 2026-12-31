@@ -465,6 +465,8 @@ span.ch-warn { color: var(--st-progress); }
 .ch-legend i.dot { border-radius: 50%; }
 .ch-legend i.line { height: 0; width: 16px; border-top: 1.5px solid var(--muted); border-radius: 0; }
 .ch-legend i.dash { height: 0; width: 16px; border-top: 2px dashed var(--cf-complete); border-radius: 0; }
+.ch-legend i.t-wait { height: 6px; border-radius: 1px; background: var(--ink); }
+.ch-legend i.t-side { height: 2px; border-radius: 0; background: var(--muted); }
 .ch-legend i.tick { width: 2px; height: 14px; background: var(--ink); border-radius: 0; }
 .ch-scroll { overflow-x: auto; }
 .ch-section { grid-column: 1 / -1; margin: 10px 0 -6px; font-size: 17px; font-weight: 800; letter-spacing: -.01em; }
@@ -3376,8 +3378,19 @@ async function loadCode() {
   cs.at = Date.now(); cs.project = PROJECT; cs.loading = false;
   if (ui.boardView === 'charts' && ui.state) drawCharts(ui.state);
 }
+// when tests ran (/api/tests): read in the background the first time, asked for again until it is there
+const tr = { data: null, at: 0, loading: false, project: null };
+async function loadTests() {
+  if (tr.loading || (tr.data && !tr.data.reading && tr.project === PROJECT && Date.now() - tr.at < 60000)) return;
+  tr.loading = true;
+  if (tr.project !== PROJECT) tr.data = null;
+  try { const r = await fetch(withProject('/api/tests')); if (r.ok) tr.data = await r.json(); } catch { /* the chart goes without */ }
+  tr.at = Date.now(); tr.project = PROJECT; tr.loading = false;
+  if (tr.data?.reading) setTimeout(() => { if (ui.boardView === 'charts') loadTests(); }, 3000);
+  if (ui.boardView === 'charts' && ui.state) drawCharts(ui.state);
+}
 async function loadTimeline() {
-  loadCode();
+  loadCode(); loadTests();
   if (tl.loading) return;
   const s = ui.state;
   if (tl.data && tl.project === PROJECT && tl.rev === s?.rev && Date.now() - tl.at < 60000) return;
@@ -3724,7 +3737,31 @@ function phasesOf(t, now) {
   }).filter(Boolean);
 }
 
-// ---- cycle time per change (a Gantt of the phases)
+// the test time of each change: a piece belongs to the change that was worked on then (else specified), the one that
+// started last if there are several; in a worktree only to a change of its milestone
+function testsByChange(tests, changes, times) {
+  const out = new Map(), wtOf = (id) => String(id ?? '').toLowerCase().replace(/[^a-z0-9]/g, '-');
+  const cs = changes.map((c) => { const t = times.get(c.name) ?? {}; return { n: c.name, wt: wtOf(c.milestone), spec: t.specified ?? null, work: t['in-progress'] ?? t.complete ?? null, end: t.archived ?? Infinity }; });
+  const at = (t, wt) => {
+    const own = wt && cs.some((c) => c.wt === wt) ? cs.filter((c) => c.wt === wt) : cs;
+    const last = (k) => own.filter((c) => c[k] != null && c[k] <= t && t < c.end).sort((a, b) => b[k] - a[k])[0];
+    return (last('work') ?? last('spec'))?.n;
+  };
+  const of = (n) => out.get(n) ?? out.set(n, { parts: [], runs: [], wait: 0, side: 0, untimed: 0 }).get(n);
+  for (const p of tests?.parts ?? []) { const n = at((p.t0 + p.t1) / 2, p.wt); if (n) { const o = of(n); o.parts.push(p); o[p.beside ? 'side' : 'wait'] += p.t1 - p.t0; } }
+  for (const r of tests?.runs ?? []) { const n = at((r.t0 + r.t1) / 2, r.wt); if (n) { const o = of(n); if (r.timed === false) o.untimed++; else o.runs.push(r); } }
+  return out;
+}
+// pieces too close to point at one by one share a tooltip; each is drawn as wide as it is
+function testMarks(parts, x) {
+  const out = [];
+  for (const p of parts) {
+    const a = x(p.t0), b = x(p.t1), l = out.at(-1);
+    if (l && a < l.b + 3 && (b - a < 6 || l.b - l.a < 6)) { l.b = Math.max(l.b, b); l.parts.push(p); } else out.push({ a, b, parts: [p] });
+  }
+  return out;
+}
+// ---- cycle time per change (a Gantt of the phases, with the time tests ran below each bar)
 function ganttChart(s, shownNames, times, W) {
   const now = Date.now();
   const scopeBy = new Map();
@@ -3738,13 +3775,20 @@ function ganttChart(s, shownNames, times, W) {
   const rows = all.filter((r) => !(ui.boardFocus && r.c?.status === 'archived')).slice(-30);
   if (!rows.length) return `<div class="empty">${all.length ? 'Every change here is archived (focus mode hides them).' : 'No change has been specified yet.'}</div>`;
   const t0 = Math.min(...rows.map((r) => r.start)), t1 = now;
-  const LBL = Math.min(230, Math.max(150, W * 0.28)), RT = 120, rowH = 24, T = 6;
-  const H = T + rows.length * rowH + 26;
+  const tests = testsByChange(tr.project === PROJECT ? tr.data : null, s.changes, times), tested = rows.some((r) => tests.has(r.n));
+  // the tests of the full gates of the local CI in this time: a line of their own, they belong to a milestone
+  const gateTests = (tr.project === PROJECT && tr.data?.gates) || {}, gates = (s.ci?.runs ?? []).filter((r) => gateTests[r.id] && r.t1 > t0);
+  const LBL = Math.min(230, Math.max(150, W * 0.28)), RT = tested && W > 700 ? 230 : 120, rowH = 24, T = 6, top = T + (gates.length ? rowH : 0);
+  const H = top + rows.length * rowH + 26;
   const x = (t) => LBL + ((t - t0) / Math.max(1, t1 - t0)) * (W - LBL - RT);
   let g = '';
   for (const k of timeTicks(t0, t1, Math.max(2, Math.floor((W - LBL - RT) / 80)))) g += `<line class="ch-grid" x1="${x(k.t)}" x2="${x(k.t)}" y1="${T}" y2="${H - 22}"/><text class="ch-ax" x="${x(k.t)}" y="${H - 6}" text-anchor="middle">${k.label}</text>`;
+  if (gates.length) {
+    g += `<text class="ch-lbl" x="${LBL - 10}" y="${T + 14}" text-anchor="end">Full gate</text>`;
+    for (const r of gates) for (const [from, to] of gateTests[r.id]) { if (to <= t0) continue; const a = x(Math.max(t0, from)), w = Math.max(2, x(to) - a); g += `<rect x="${a}" y="${T + 7}" width="${w}" height="6" rx="${Math.min(2, w / 2)}" fill="var(--ink)" fill-opacity=".7" ${tipAttr([`Full gate ${(r.milestones ?? []).join(', ')} · #${r.id}`, `${CI_ST[r.state] ?? r.state} ${ciWhere(r)}`.trim(), `tests ${dur(gateTests[r.id].reduce((q, [u, v]) => q + v - u, 0))}, the whole gate ${dur(r.t1 - r.t0)}`, `${whenFmt(r.t0)} → ${whenFmt(r.t1)}`])}/>`; }
+  }
   rows.forEach((r, i) => {
-    const y = T + i * rowH + 6, h = 12;
+    const y = top + i * rowH + (tested ? 3 : 6), h = 12, te = tests.get(r.n);
     const lab = `#${r.c?.inRoadmap ? r.c.order : '–'} ${title(r.n)}`;
     g += `<text class="ch-lbl ch-row" x="${LBL - 10}" y="${y + 10}" text-anchor="end" data-pick="${esc(r.n)}">${esc(lab.length > 34 ? lab.slice(0, 33) + '…' : lab)}<title>${esc(r.n)}</title></text>`;
     let any = false;
@@ -3755,19 +3799,28 @@ function ganttChart(s, shownNames, times, W) {
       any = true;
     }
     if (r.t.archived != null) g += `<circle cx="${x(r.t.archived)}" cy="${y + h / 2}" r="4" fill="${CF_VAR.archived}" stroke="var(--surface)" stroke-width="2" ${tipAttr([r.n, `Archived ${whenFmt(r.t.archived)}`, ...(any ? [] : ['earlier phases not recorded (one commit)'])])}/>`;
+    for (const m of te ? testMarks(te.parts, x) : []) {
+      const sum = (b) => m.parts.filter((p) => p.beside === b).reduce((a, p) => a + p.t1 - p.t0, 0), w = sum(false), side = sum(true), a = m.parts[0].t0, z = m.parts.at(-1).t1;
+      const cmds = [...new Set(te.runs.filter((q) => q.t0 < z && q.t1 > a).map((q) => q.cmd))];
+      const tip = tipAttr([r.n, `Tests: ${cmds.slice(0, 3).join(', ')}${cmds.length > 3 ? ` and ${cmds.length - 3} more` : ''}`, `${whenFmt(a)} → ${whenFmt(z)}`, ...(w ? [`the work waited ${dur(w)}`] : []), ...(side ? [`beside the work ${dur(side)}`] : [])]);
+      for (const p of m.parts) g += `<rect x="${x(p.t0)}" y="${y + h + (p.beside ? 3 : 1)}" width="${Math.max(.3, x(p.t1) - x(p.t0))}" height="${p.beside ? 2 : 6}" fill="var(--${p.beside ? 'muted' : 'ink'})"/>`;
+      g += `<rect x="${m.a - 2}" y="${y + h}" width="${m.b - m.a + 4}" height="9" fill="transparent" ${tip}/>`;
+    }
     const st = r.t.specified ?? r.start;
     const end = r.t.archived ?? r.t.complete;
     const total = end != null ? end - st : now - st;
     const extra = scopeBy.get(r.n);
-    g += `<text class="ch-lbl" x="${W - RT + 10}" y="${y + 10}">${r.t.specified == null ? '<tspan class="muted">—</tspan>' : `${end == null ? '<tspan class="muted">open </tspan>' : ''}${dur(total)}`}${extra ? ` <tspan class="ch-warn">+${extra} task${extra > 1 ? 's' : ''}</tspan>` : ''}</text>`;
+    g += `<text class="ch-lbl" x="${W - RT + 10}" y="${y + 10}">${r.t.specified == null ? '<tspan class="muted">—</tspan>' : `${end == null ? '<tspan class="muted">open </tspan>' : ''}${dur(total)}`}${te && RT > 200 ? `<tspan class="muted"> · tests ${dur(te.wait + te.side)}</tspan>` : ''}${extra ? ` <tspan class="ch-warn">+${extra} task${extra > 1 ? 's' : ''}</tspan>` : ''}</text>`;
   });
   g += `<line class="ch-now" x1="${x(now)}" x2="${x(now)}" y1="${T}" y2="${H - 22}"/>`;
   const med = median(finished.map((f) => f.total));
   const medPh = Object.fromEntries(PHASES.map(([k]) => [k, median(finished.flatMap((f) => f.ph.filter((p) => p.k === k && !p.open).map((p) => p.end - p.start)))]));
+  const inRows = rows.map((r) => tests.get(r.n)).filter(Boolean), waited = inRows.reduce((a, q) => a + q.wait, 0), beside = inRows.reduce((a, q) => a + q.side, 0), untimed = inRows.reduce((a, q) => a + q.untimed, 0);
+  const testsSaid = tr.data?.reading ? ' Reading when tests ran…' : waited + beside ? ` Tests ran ${dur(waited + beside)} in the changes shown; the work waited for ${dur(waited)} of it (${Math.round(100 * waited / (waited + beside))} %).${untimed ? ` ${untimed} more run${untimed === 1 ? '' : 's'} did not say how long the tests took.` : ''}` : '';
   const sub = $('ch-gantt-sub');
-  if (sub && med != null) sub.textContent = `From specified to done. Median ${dur(med)} over ${finished.length} change${finished.length > 1 ? 's' : ''}: specifying ${dur(medPh.specified)}, implementing ${dur(medPh['in-progress'])}, review and archive ${dur(medPh.complete)}.`;
-  const legend = `<div class="ch-legend">${PHASES.map(([k]) => `<span><i style="background:${CF_VAR[k]}"></i>${CF_LABEL[k]}</span>`).join('')}<span><i class="dot" style="background:${CF_VAR.archived}"></i>Archived</span><span class="muted">pale = still in that phase · <span class="ch-warn">+n tasks</span> = added after work started</span></div>`;
-  const table = `<details class="ch-data"><summary>Data</summary><table><thead><tr><th>Change</th><th>Specified</th><th>In progress</th><th>Tasks done</th><th>Archived</th><th>Cycle time</th></tr></thead><tbody>${rows.slice().reverse().map((r) => `<tr><td>${esc(r.n)}</td>${['specified', 'in-progress', 'complete', 'archived'].map((k) => `<td>${r.t[k] != null ? whenFmt(r.t[k]) : '—'}</td>`).join('')}<td>${r.t.specified != null ? dur((r.t.archived ?? r.t.complete ?? now) - r.t.specified) : '—'}</td></tr>`).join('')}</tbody></table></details>`;
+  if (sub && med != null) sub.textContent = `From specified to done. Median ${dur(med)} over ${finished.length} change${finished.length > 1 ? 's' : ''}: specifying ${dur(medPh.specified)}, implementing ${dur(medPh['in-progress'])}, review and archive ${dur(medPh.complete)}.${testsSaid}`;
+  const legend = `<div class="ch-legend">${PHASES.map(([k]) => `<span><i style="background:${CF_VAR[k]}"></i>${CF_LABEL[k]}</span>`).join('')}<span><i class="dot" style="background:${CF_VAR.archived}"></i>Archived</span>${tested ? '<span title="Only the tests themselves, without building. Nothing else happened in the session while they ran"><i class="t-wait"></i>Tests, the work waits</span><span title="The session or its sub-agents worked on meanwhile"><i class="t-side"></i>Tests beside the work</span>' : ''}<span class="muted">pale = still in that phase · <span class="ch-warn">+n tasks</span> = added after work started</span></div>`;
+  const table = `<details class="ch-data"><summary>Data</summary><table><thead><tr><th>Change</th><th>Specified</th><th>In progress</th><th>Tasks done</th><th>Archived</th><th>Cycle time</th>${tested ? '<th>Tests ran</th><th>Work waited</th>' : ''}</tr></thead><tbody>${rows.slice().reverse().map((r) => `<tr><td>${esc(r.n)}</td>${['specified', 'in-progress', 'complete', 'archived'].map((k) => `<td>${r.t[k] != null ? whenFmt(r.t[k]) : '—'}</td>`).join('')}<td>${r.t.specified != null ? dur((r.t.archived ?? r.t.complete ?? now) - r.t.specified) : '—'}</td>${tested ? [(q) => q.wait + q.side, (q) => q.wait].map((v) => `<td>${tests.has(r.n) ? dur(v(tests.get(r.n))) : '—'}</td>`).join('') : ''}</tr>`).join('')}</tbody></table></details>`;
   return `${legend}<svg class="ch-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cycle time per change">${g}</svg>${table}`;
 }
 

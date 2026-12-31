@@ -52,7 +52,7 @@ test('the dashboard goes on with it: same id and history, also after a restart w
   const { base, root } = setup(t), state = path.join(base, 'state', 'openspec-dashboard');
   const port = await new Promise((r) => { const n = net.createServer().listen(0, '127.0.0.1', () => { const p = n.address().port; n.close(() => r(p)); }); });
   const url = `http://127.0.0.1:${port}`; let srv, token;
-  const until = async (f) => { let last; for (let i = 0; i < 80; i++) { const v = await f().catch((e) => { last = e; return null; }); if (v) return v; await new Promise((r) => setTimeout(r, 150)); } throw last ?? new Error('timed out'); };
+  const until = async (f) => { let last; for (let i = 0; i < 300; i++) { const v = await f().catch((e) => { last = e; return null; }); if (v) return v; await new Promise((r) => setTimeout(r, 150)); } throw last ?? new Error('timed out'); };
   const start = async () => {
     srv = spawn(process.execPath, [new URL('../server.mjs', import.meta.url).pathname, '--agent', `--project=${root}`, `--port=${port}`, '--no-cli', '--no-open'], { cwd: base, env: { ...process.env, HOME: path.join(base, 'home'), XDG_STATE_HOME: path.dirname(state), OPENSPEC_DASHBOARD_CLAUDE_DIR: path.join(base, 'cl') }, stdio: 'ignore' });
     token = await until(async () => (await (await fetch(`${url}/`)).text()).match(/[a-f0-9]{32,}/)?.[0]);

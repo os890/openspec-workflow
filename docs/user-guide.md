@@ -221,7 +221,8 @@ form opens in the dashboard's window). If the brainstorming does not lead anywhe
 ![Brainstorming an idea in the chat](images/dashboard-brainstorm.png)
 
 **Charts** shows how the work flows: a cumulative flow diagram, a burn-up of the milestone with a forecast, the
-age of open changes against the typical time, the cycle time of each change split into its phases, the
+age of open changes against the typical time, the cycle time of each change split into its phases (with the
+times the tests themselves ran, without building: thick while the work waited for them, thin while it went on), the
 dependency graph with the critical path, and when tasks get checked off. The milestone picked above filters them.
 They are built from the git history of `openspec/` and from what the dashboard recorded while it ran, so they also
 cover the time before you first started it; hover for values, **Data** shows a table. **○ Focus** shows open work

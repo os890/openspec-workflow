@@ -366,7 +366,11 @@ An idea is an ordinary backlog draft with a marker after its title, so it stays 
 - **Work in progress: age**: how long each open change has been in its status, against the typical (median) time
   of finished changes in that status; much longer than usual is flagged.
 - **Cycle time per change**: each change from specified to archived, split into specifying, implementing and
-  review/archive, with the median per phase. "+n tasks" marks tasks added after work started.
+  review/archive, with the median per phase. "+n tasks" marks tasks added after work started. Below each bar: when tests
+  ran, without building and what else their commands did: from the lines of the proxy that runs the project's
+  test script (`tools/run-tests.sh`; the ticket workflow skill's `references/test-scripts.md`), else as the test runners print it (with `--agent`; `testruns.mjs`, `/api/tests`, read from the session records in a worker thread and kept in the state
+  folder), thick while the session waited for them, thin while it or its sub-agents worked on. The full gates of the local
+  CI have a line of their own.
 - **Dependencies and critical path**: the roadmap as a graph; the longest chain of open changes is highlighted.
   Click a change to open it.
 - **When tasks get checked off**: check-offs per day and hour.

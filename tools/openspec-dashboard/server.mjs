@@ -48,6 +48,7 @@ import * as system from './system.mjs';
 import * as decisions from './decisions.mjs';
 import * as disk from './disk.mjs';
 import * as mover from './move.mjs';
+import * as testruns from './testruns.mjs';
 import { squash, inputBox, hasInputBox, asks, confirmTyped, screenAsk, TYPE_RE } from './screen.mjs';
 import { orderNum, parseNumberList, nextLabel, ROADMAP_ROW, parseDeps, parseRoadmap, milestoneOf, parseTasks, followUpOf, ensureFollowUp, completeFollowUp } from './roadmap.mjs';
 
@@ -1144,6 +1145,12 @@ function createProject(root, id, historyFile, onChange) {
   // unfollowed or archived: no more watching, scanning or validating
   function stop() { project.stopped = true; watcher?.close(); watcher = null; clearTimeout(timer); clearTimeout(cliTimer); }
 
+  // when tests ran in its sessions and those of its worktrees (testruns.mjs), for the chart of the cycle times
+  async function tests() {
+    const main = encDir(root), wts = encDir(`${root}.worktrees/`), dirs = [{ dir: main, wt: '' }];
+    try { for (const n of fs.readdirSync(path.dirname(main))) { const d = path.join(path.dirname(main), n); if (d.startsWith(wts)) dirs.push({ dir: d, wt: d.slice(wts.length) }); } } catch { /* no sessions yet */ }
+    return { gates: testruns.gateTests((await ci.loadState(root).catch(() => null))?.runs), ...testruns.tests(dirs, path.join(STATE_DIR, 'tests', `${createHash('sha256').update(root).digest('hex').slice(0, 16)}.json`)) };
+  }
   async function timeline() {
     const g = await gitTimeline(root);
     const changes = project.state?.changes ?? [], at = new Map(changes.map((c) => [c.name, STATUS_RANK[c.status] ?? -1]));
@@ -1168,7 +1175,7 @@ function createProject(root, id, historyFile, onChange) {
     codeCache = { sig, at: Date.now(), v };
     return v;
   }
-  return Object.assign(project, { stop, timeline, stateAt, atDir, code, recordCoverage, coverageHistory: () => (history.coverage ?? []).slice(-200), gitLog: (q) => gitLog(root, q), gitShow: (h) => gitShow(root, h), publish, schedule, cliDebounced, cliRetry, refreshCli, scanWorkspace, summary, start, openspecDir: OPENSPEC });
+  return Object.assign(project, { stop, timeline, tests, stateAt, atDir, code, recordCoverage, coverageHistory: () => (history.coverage ?? []).slice(-200), gitLog: (q) => gitLog(root, q), gitShow: (h) => gitShow(root, h), publish, schedule, cliDebounced, cliRetry, refreshCli, scanWorkspace, summary, start, openspecDir: OPENSPEC });
 }
 
 // ---------------------------------------------------------------- agent (opt-in with --agent)
@@ -4779,7 +4786,7 @@ const isLoopback = (a) => /^(127\.|::1$|::ffff:127\.)/.test(String(a ?? ''));
 const cookieOf = (req, name) => (String(req.headers.cookie ?? '').split(/;\s*/).find((c) => c.startsWith(name + '=')) ?? '').slice(name.length + 1);
 const sameSecret = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && x.length > 0 && timingSafeEqual(x, y); };
 // what a read-only device may ask for (GET only)
-const LAN_READ = new Set(['/', '/index.html', '/events', '/api/projects', '/api/state', '/api/state-at', '/api/file', '/api/timeline', '/api/code', '/api/git/log', '/api/git/commit', '/api/review', '/api/review/file', '/api/digest', '/manifest.webmanifest', '/logo.svg', '/icon-192.png', '/icon-512.png']);
+const LAN_READ = new Set(['/', '/index.html', '/events', '/api/projects', '/api/state', '/api/state-at', '/api/file', '/api/timeline', '/api/tests', '/api/code', '/api/git/log', '/api/git/commit', '/api/review', '/api/review/file', '/api/digest', '/manifest.webmanifest', '/logo.svg', '/icon-192.png', '/icon-512.png']);
 const lanPage = (title, text) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font:16px/1.5 system-ui,sans-serif;max-width:30em;margin:12vh auto;padding:0 20px;color:#222"><img src="/logo.svg" width="48" height="48" alt=""><h1 style="font-size:22px">${title}</h1><p>${text}</p></body>`;
 // a request from another device: paired? read-only? (null: answered here)
 function lanGate(req, res, url) {
@@ -5027,6 +5034,7 @@ const handle = async (req, res) => {
     }
     if (url.pathname === '/api/code') return json(res, await projectFor(url).code());
     if (url.pathname === '/api/timeline') return json(res, await projectFor(url).timeline());
+    if (url.pathname === '/api/tests') return json(res, AGENT ? await projectFor(url).tests() : { parts: [], runs: [], reading: false });
     if (url.pathname === '/api/git/log') return json(res, await projectFor(url).gitLog({ skip: url.searchParams.get('skip'), only: url.searchParams.get('only') === '1', main: url.searchParams.get('main') === '1', cur: url.searchParams.get('cur') === '1' }));
     if (url.pathname === '/api/git/commit') {
       try { return json(res, await projectFor(url).gitShow(url.searchParams.get('h'))); }
