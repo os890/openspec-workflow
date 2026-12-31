@@ -49,21 +49,25 @@ function git(root, args, { input = null, env = null, timeout = 120000 } = {}) {
     child.stdout.on('data', (d) => out.push(d));
     child.stderr.on('data', (d) => err.push(d));
     child.on('error', (e) => { clearTimeout(timer); resolve({ code: -1, out: '', err: e.message }); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code, out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(err).toString('utf8').trim() }); });
+    child.on('close', (code, signal) => { clearTimeout(timer); resolve({ code: code ?? -1, out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(err).toString('utf8').trim() || (code == null ? `git was stopped (${signal})` : '') }); });
     if (input != null) child.stdin.end(input);
   });
 }
 const httpError = (status, message) => Object.assign(new Error(message), { status });
-const isAncestor = async (root, a, b) => a === b || (await git(root, ['merge-base', '--is-ancestor', a, b])).code === 0;
-const revOf = async (root, ref) => { const r = await git(root, ['rev-parse', '--verify', '-q', `${ref}^{commit}`]); return r.code === 0 ? r.out.trim() : null; };
+// a question to git: one that was stopped (the timeout, a signal) or did not start said nothing, neither yes nor no
+const noAnswer = (err) => Object.assign(httpError(503, `Git did not answer: ${err}`), { noAnswer: true });
+const ask = async (root, args, opts) => { const r = await git(root, args, opts); if (r.code === -1) throw noAnswer(r.err); return r; };
+const isAncestor = async (root, a, b) => a === b || (await ask(root, ['merge-base', '--is-ancestor', a, b])).code === 0;
+const revOf = async (root, ref) => { const r = await ask(root, ['rev-parse', '--verify', '-q', `${ref}^{commit}`]); return r.code === 0 ? r.out.trim() : null; };
 export async function mainBranch(root) {
   for (const b of ['main', 'master']) if (await revOf(root, `refs/heads/${b}`)) return b;
   return null;
 }
 async function commonDir(root) {
-  const r = await git(root, ['rev-parse', '--git-common-dir']);
+  const r = await ask(root, ['rev-parse', '--git-common-dir']), d = r.out.trim();
   if (r.code) throw httpError(409, 'Not a git repository.');
-  return path.resolve(root, r.out.trim());
+  if (!d) throw noAnswer('no output'); // never the project's folder
+  return path.resolve(root, d);
 }
 
 // ---------------------------------------------------------------- the configuration (openspec/config.yaml)
@@ -143,8 +147,10 @@ async function files(root) {
   return { dir: d, state: path.join(d, 'ci.json'), logs: path.join(d, 'ci') };
 }
 export async function loadState(root) {
+  const f = (await files(root)).state; // what cannot be read is no empty state: the next save would write that over it
+  const text = await fsp.readFile(f, 'utf8').catch((e) => { if (e.code !== 'ENOENT') throw e; return ''; });
   try {
-    const s = JSON.parse(await fsp.readFile((await files(root)).state, 'utf8'));
+    const s = JSON.parse(text);
     if (s && Array.isArray(s.runs)) return { remote: false, nextId: 1, fixes: {}, ...s };
   } catch { /* new */ }
   return { remote: false, nextId: 1, runs: [], fixes: {} };
@@ -249,7 +255,8 @@ export async function ensureBranch(root) {
   return { branch: BRANCH, head, main };
 }
 async function checkedOut(root, refName) {
-  const r = await git(root, ['worktree', 'list', '--porcelain']);
+  const r = await ask(root, ['worktree', 'list', '--porcelain']);
+  if (r.code) throw httpError(500, `git worktree list: ${r.err}`);
   let cur = null;
   for (const l of r.out.split('\n')) {
     if (l.startsWith('worktree ')) cur = l.slice(9);
@@ -258,7 +265,7 @@ async function checkedOut(root, refName) {
   return null;
 }
 async function isClean(dir) {
-  const r = await git(dir, ['status', '--porcelain', '--untracked-files=no']);
+  const r = await ask(dir, ['status', '--porcelain', '--untracked-files=no']);
   return r.code === 0 && !r.out.trim();
 }
 
@@ -353,7 +360,7 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
   // the milestones that may be the fix of a red run ("Fixed in…"): their branch contains its revision, and they are not
   // recorded as a fix yet
   async function fixChoices(s, red) {
-    const r = await git(root, ['for-each-ref', '--contains', red.rev, '--format=%(refname:short)', 'refs/heads/milestone/']);
+    const r = await ask(root, ['for-each-ref', '--contains', red.rev, '--format=%(refname:short)', 'refs/heads/milestone/']);
     return r.out.split('\n').map((b) => b.match(/^milestone\/m(\d+[a-z]?(?:\.\d+)?)$/i)).filter(Boolean).map((m) => `M${m[1].toLowerCase()}`)
       .filter((m) => !(m in (s.fixes ?? {})) && !red.milestones.includes(m));
   }
@@ -435,7 +442,9 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     await update((s) => { const r = s.runs.find((x) => x.id === id); if (r) r.log = logFile; });
     const out = fs.createWriteStream(logFile, { flags: 'w' });
     const failures = [];
-    const entry = { lines: failures, stopped: null, stop: () => {}, onPid: (pid) => update((s) => { const r = s.runs.find((x) => x.id === id); if (r) Object.assign(r, { pid, pidStart: procStart(pid) }); }) };
+    // for the board: a run goes on without it
+    const note = (fn) => update((s) => { const r = s.runs.find((x) => x.id === id); if (r) fn(r); }).catch((e) => log(`local CI: ${e.message}`));
+    const entry = { lines: failures, stopped: null, stop: () => {}, onPid: (pid) => note((r) => Object.assign(r, { pid, pidStart: procStart(pid) })) };
     live.set(id, entry);
     if (closed) entry.stopped = { shutdown: true };
     await knownReds(id).catch(() => {});
@@ -446,7 +455,7 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
       const ls = text.split('\n'); partial = ls.pop();
       for (const l of ls) if (isFailLine(l)) { failures.push(l.replace(ANSI, '').slice(0, 400)); if (failures.length <= 300) knownCheck(id, l); }
     };
-    const phase = (name) => update((s) => { const r = s.runs.find((x) => x.id === id); if (r) r.phase = name; });
+    const phase = (name) => note((r) => { r.phase = name; });
     let result;
     try {
       const run = (await loadState(root)).runs.find((x) => x.id === id);
@@ -464,7 +473,7 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
         result = { ...(await runLocal(ctx)), fallback: r.fallback };
       } else result = r ?? await runLocal(ctx);
     } catch (e) {
-      write(`\n# local CI: ${e.message}\n`); result = { code: 1, runner: 'local', error: e.message };
+      write(`\n# local CI: ${e.message}\n`); result = { code: 1, runner: 'local', error: e.message, noAnswer: !!e.noAnswer };
     }
     if (partial && isFailLine(partial)) failures.push(partial.replace(ANSI, '').slice(0, 400));
     // the project's cleanup, while the run still holds its worktree; what it prints is no failure of the gate (a run on a
@@ -477,7 +486,9 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     try { entry.cleanup?.(); } catch { /* gone */ }
     await new Promise((r) => out.end(r));
     live.delete(id); knownOf.delete(id);
-    await finish(id, result, failures, stopped);
+    for (let i = 1; ; i++) { // the result of a long gate is not lost to a git that is stopped once
+      try { await finish(id, result, failures, stopped); break; } catch (e) { if (i === 3) throw e; log(`local CI: ${e.message}`); await new Promise((r) => setTimeout(r, 1000)); }
+    }
     // a red one: the other runs compare with it from now on, the failures they showed already included
     for (const [other, e] of live) knownReds(other).then(() => { for (const l of [...e.lines]) knownCheck(other, l); }).catch(() => {});
     poke();
@@ -545,11 +556,11 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
   // its files count too. No renames: code that became .md counts as code that is gone
   async function onlyDocs(rev) {
     const main = `refs/heads/${await mainBranch(root)}`;
-    const r = await git(root, ['diff', '--name-only', '--no-renames', '-z', `${main}...${rev}`]); // ...: since they parted
+    const r = await ask(root, ['diff', '--name-only', '--no-renames', '-z', `${main}...${rev}`]); // ...: since they parted
     const changed = r.out.split('\0').filter(Boolean);
     if (r.code !== 0 || !changed.length || !changed.every((f) => /\.md$/i.test(f) || /^openspec\/.*\.ya?ml$/i.test(f))) return false;
     if (!changed.includes('openspec/config.yaml')) return true;
-    const gateAt = async (at) => { const c = parseConfig((await git(root, ['show', `${at}:openspec/config.yaml`])).out); return JSON.stringify([c?.gate, c?.precheck]); };
+    const gateAt = async (at) => { const c = parseConfig((await ask(root, ['show', `${at}:openspec/config.yaml`])).out); return JSON.stringify([c?.gate, c?.precheck]); };
     return (await gateAt(main)) === (await gateAt(rev));
   }
 
@@ -564,6 +575,8 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
       if (stopped?.known) { Object.assign(run, { state: 'held', heldBy: stopped.known, stopReason: `stopped early: the known failure of run #${stopped.known}` }); return; }
       if (stopped?.shutdown) { Object.assign(run, { state: 'queued', restarts: (run.restarts ?? 0) + 1 }); return; } // the next dashboard runs it
       if (stopped) { Object.assign(run, { state: 'stopped', stopReason: stopped.reason ?? 'stopped' }); return; }
+      // git did not answer before the gate ran: that says nothing about the revision. It waits for another try, three at most
+      if (result.noAnswer && (run.restarts ?? 0) < 3) { Object.assign(run, { state: 'queued', restarts: (run.restarts ?? 0) + 1 }); return; }
       if (result.code === 0) {
         await passed(s, run);
         return;
@@ -611,8 +624,9 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     return file;
   }
 
-  // green: exactly this revision into main
-  async function promote(s, run) {
+  // green: exactly this revision into main; what fails is tried again in the next round
+  const promote = (s, run) => intoMain(run).catch((e) => { run.mergeWait = e.message; });
+  async function intoMain(run) {
     const main = await mainBranch(root);
     const mainRef = `refs/heads/${main}`;
     const mainHead = await revOf(root, mainRef);
@@ -622,14 +636,15 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     let target = run.rev;
     if (!(await isAncestor(root, mainHead, run.rev))) { // main moved on its own: a merge commit
       const mt = await git(root, ['merge-tree', '--write-tree', '--no-messages', mainHead, run.rev]);
-      if (mt.code !== 0) { run.mergeWait = `${main} and the revision conflict: merge ${main} into ${BRANCH} (a session), the next run brings it`; return; }
+      if (mt.code > 1 || mt.code < 0) { run.mergeWait = `git merge-tree: ${mt.err.split('\n')[0] || 'failed'}`; return; }
+      if (mt.code) { run.mergeWait = `${main} and the revision conflict: merge ${main} into ${BRANCH} (a session), the next run brings it`; return; }
       const tree = mt.out.split('\n')[0].trim();
       const c = await git(root, ['commit-tree', tree, '-p', mainHead, '-p', run.rev, '-F', '-'], { input: `Local CI green: merge ${BRANCH} ${run.rev.slice(0, 12)} into ${main}\n\nRun #${run.id}${run.milestones.length ? ` (${run.milestones.join(', ')})` : ''}\n` });
       if (c.code !== 0) { run.mergeWait = `git commit-tree: ${c.err || 'failed'}`; return; }
       target = c.out.trim();
     }
     const u = await git(root, ['update-ref', '-m', `openspec-dashboard: local CI run #${run.id} green`, mainRef, target, mainHead]);
-    if (u.code !== 0) { run.mergeWait = `${main} moved meanwhile`; return; }
+    if (u.code !== 0) { run.mergeWait = u.code === -1 ? `git update-ref: ${u.err}` : `${main} moved meanwhile`; return; }
     if (wt) {
       const r = await git(wt, ['read-tree', '-u', '-m', mainHead, target]);
       if (r.code !== 0) { await git(root, ['update-ref', '-m', 'openspec-dashboard: undo', mainRef, mainHead, target]); run.mergeWait = `the checkout in ${wt} could not follow: ${r.err}`; return; }
@@ -827,16 +842,18 @@ export const worktreeDir = (root, slot) => path.join(path.dirname(root), `${path
 // a detached worktree at the revision; build output that git ignores (target/, node_modules/) stays between runs
 export async function worktree(root, slot, rev, write = () => {}) {
   const dir = worktreeDir(root, slot);
+  // a git that is stopped leaves its index.lock behind, and the next try would fail on it: only this run works here
+  const own = (at, args) => ask(at, args).catch((e) => { try { fs.rmSync(path.resolve(dir, fs.readFileSync(path.join(dir, '.git'), 'utf8').replace(/^gitdir: /, '').trim(), 'index.lock'), { force: true }); } catch { /* none */ } throw e; });
   if (!fs.existsSync(path.join(dir, '.git'))) {
     await fsp.mkdir(path.dirname(dir), { recursive: true });
     if (fs.existsSync(dir)) throw httpError(409, `${dir} exists but is no worktree.`);
-    const r = await git(root, ['worktree', 'add', '--detach', dir, rev]);
+    const r = await own(root, ['worktree', 'add', '--detach', dir, rev]);
     if (r.code) throw httpError(409, `git worktree add: ${r.err}`);
     write(`# worktree ${dir} (new)\n`);
   } else {
-    const r = await git(dir, ['checkout', '--detach', '--force', rev]);
+    const r = await own(dir, ['checkout', '--detach', '--force', rev]);
     if (r.code) throw httpError(409, `git checkout: ${r.err}`);
-    await git(dir, ['clean', '-fdq']);
+    await own(dir, ['clean', '-fdq']);
     write(`# worktree ${dir}\n`);
   }
   return dir;

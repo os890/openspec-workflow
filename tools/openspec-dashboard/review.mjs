@@ -31,33 +31,39 @@ function git(root, args, { input = null, env = null, max = MAX_OUT } = {}) {
     child.stdout.on('data', (d) => { if (cut) return; size += d.length; if (size > max) { cut = true; child.kill('SIGKILL'); } else out.push(d); });
     child.stderr.on('data', (d) => err.push(d));
     child.on('error', (e) => { clearTimeout(timer); resolve({ code: -1, out: '', err: e.message }); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code: cut ? 0 : code, out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(err).toString('utf8').trim(), cut }); });
+    child.on('close', (code, signal) => { clearTimeout(timer); resolve({ code: cut ? 0 : code ?? -1, out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(err).toString('utf8').trim() || (!cut && code == null ? `git was stopped (${signal})` : ''), cut }); });
     if (input != null) child.stdin.end(input);
   });
 }
 const ok = async (root, args, opts) => { const r = await git(root, args, opts); if (r.code !== 0) throw Object.assign(new Error(`git ${args[0]}: ${r.err || 'failed'}`), { status: 500 }); return r.out; };
 const httpError = (status, message) => Object.assign(new Error(message), { status });
+// a question to git: one that was stopped (the timeout, a signal) or did not start said nothing, neither yes nor no
+const noAnswer = (err) => Object.assign(httpError(503, `Git did not answer: ${err}`), { noAnswer: true });
+const ask = async (root, args, opts) => { const r = await git(root, args, opts); if (r.code === -1) throw noAnswer(r.err); return r; };
 
 // ---------------------------------------------------------------- branches and state
 // the branch a review compares with and an approval merges into: main, or the branch the caller names (local-ci, when
 // the full gate runs there: ci.mjs)
 const TARGET = /^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$/;
 async function mainBranch(root, target = null) {
-  if (target) return TARGET.test(target) && (await git(root, ['rev-parse', '--verify', '-q', `refs/heads/${target}`])).code === 0 ? target : null;
-  for (const b of ['main', 'master']) if ((await git(root, ['rev-parse', '--verify', '-q', `refs/heads/${b}`])).code === 0) return b;
+  if (target) return TARGET.test(target) && (await ask(root, ['rev-parse', '--verify', '-q', `refs/heads/${target}`])).code === 0 ? target : null;
+  for (const b of ['main', 'master']) if ((await ask(root, ['rev-parse', '--verify', '-q', `refs/heads/${b}`])).code === 0) return b;
   return null;
 }
 async function stagingBranches(root) {
-  const r = await git(root, ['for-each-ref', '--format=%(refname:short)%00%(objectname)', 'refs/heads/staging', 'refs/heads/staging-*']);
+  const r = await ask(root, ['for-each-ref', '--format=%(refname:short)%00%(objectname)', 'refs/heads/staging', 'refs/heads/staging-*']);
   return r.code ? [] : r.out.split('\n').filter(Boolean).map((l) => { const [name, head] = l.split('\0'); return { name, head }; }).filter((b) => BRANCH.test(b.name));
 }
 async function commonDir(root) {
   const d = (await ok(root, ['rev-parse', '--git-common-dir'])).trim();
+  if (!d) throw noAnswer('no output'); // never the project's folder
   return path.resolve(root, d);
 }
 async function stateFile(root) { return path.join(await commonDir(root), 'openspec-dashboard', 'review.json'); }
 async function loadState(root) {
-  try { const s = JSON.parse(await fsp.readFile(await stateFile(root), 'utf8')); return s && typeof s === 'object' && s.branches ? s : { branches: {} }; } catch { return { branches: {} }; }
+  const f = await stateFile(root); // what cannot be read is no empty state: the next save would write that over it
+  const text = await fsp.readFile(f, 'utf8').catch((e) => { if (e.code !== 'ENOENT') throw e; return ''; });
+  try { const s = JSON.parse(text); return s && typeof s === 'object' && s.branches ? s : { branches: {} }; } catch { return { branches: {} }; }
 }
 async function saveState(root, s) {
   const f = await stateFile(root);
@@ -75,7 +81,7 @@ function milestoneOfMerge(subject) {
   return m ? 'M' + m[1].slice(1) : null;
 }
 async function stagingMerges(root, main, head) {
-  const r = await git(root, ['log', '--first-parent', '--merges', '--reverse', '--format=%H%x00%P%x00%s', `${main}..${head}`]);
+  const r = await ask(root, ['log', '--first-parent', '--merges', '--reverse', '--format=%H%x00%P%x00%s', `${main}..${head}`]);
   return r.code ? [] : r.out.split('\n').filter(Boolean).map((l) => { const [h, p, s] = l.split('\0'); return { h, parents: p.split(' '), subject: s, milestone: milestoneOfMerge(s) }; });
 }
 
@@ -83,13 +89,14 @@ async function stagingMerges(root, main, head) {
 const sinceApproval = (log) => log.slice(log.findLastIndex((x) => x.decision === 'approve') + 1);
 
 // the files that conflict when a staging branch is merged into main (or local-ci), as an approval would: nothing is
-// written to a branch; remembered per pair of commits
+// written to a branch; remembered per pair of commits. null: git did not say it (it failed, or is too old), asked again
+// next time
 const conflictCache = new Map();
 async function conflictsWith(root, mainHead, head) {
   const key = `${mainHead} ${head}`;
   if (!conflictCache.has(key)) {
     const r = await git(root, ['-c', 'core.quotePath=false', 'merge-tree', '--write-tree', '--no-messages', '--name-only', mainHead, head]);
-    if (r.code !== 0 && r.code !== 1) return []; // not known (e.g. an older git): the approval says it
+    if ((r.code !== 0 && r.code !== 1) || !SHA.test(r.out.split('\n')[0].trim())) return null; // an answer starts with the tree
     if (conflictCache.size > 200) conflictCache.clear();
     conflictCache.set(key, r.code ? [...new Set(r.out.split('\n').slice(1).filter(Boolean))] : []);
   }
@@ -103,10 +110,10 @@ export async function status(root, { target = null } = {}) {
   const main = await mainBranch(root, target);
   if (!main) return null;
   const st = await loadState(root);
-  const mainHead = (await git(root, ['rev-parse', `refs/heads/${main}`])).out.trim();
+  const mainHead = (await ok(root, ['rev-parse', `refs/heads/${main}`])).trim();
   const out = [];
   for (const b of branches) {
-    const ahead = Number((await git(root, ['rev-list', '--count', `${main}..${b.head}`])).out.trim()) || 0;
+    const ahead = Number((await ask(root, ['rev-list', '--count', `${main}..${b.head}`])).out.trim()) || 0;
     const bs = st.branches[b.name] ?? { comments: [], log: [] };
     const last = bs.log.at(-1);
     const merges = ahead ? await stagingMerges(root, main, b.head) : [];
@@ -153,7 +160,7 @@ export async function view(root, branch, { target = null } = {}) {
   const main = await mainBranch(root, target);
   if (!main) throw httpError(409, target ? `There is no branch ${target}.` : 'There is no main (or master) branch.');
   const mainHead = (await ok(root, ['rev-parse', `refs/heads/${main}`])).trim();
-  const base = (await git(root, ['merge-base', mainHead, b.head])).out.trim();
+  const base = (await ask(root, ['merge-base', mainHead, b.head])).out.trim();
   if (!SHA.test(base)) throw httpError(409, `${b.name} and ${main} have no common history.`);
   const merges = await stagingMerges(root, mainHead, b.head);
   // the ticket commits, step by step (merges left out), each with the milestone whose branch brought it
@@ -161,7 +168,7 @@ export async function view(root, branch, { target = null } = {}) {
   const owner = new Map();
   for (const m of merges) {
     if (m.parents.length < 2 || !m.milestone) continue;
-    const r = await git(root, ['rev-list', '--no-merges', `${m.parents[0]}..${m.parents[1]}`]);
+    const r = await ask(root, ['rev-list', '--no-merges', `${m.parents[0]}..${m.parents[1]}`]);
     for (const h of r.out.split('\n').filter(Boolean)) if (!owner.has(h)) owner.set(h, m.milestone);
   }
   const commits = log.split('\n').filter(Boolean).map((l) => { const [h, p, an, ae, at, s] = l.split('\0'); return { h, p: p.split(' ').filter(Boolean), an, ae, t: Number(at) * 1000, s, milestone: owner.get(h) ?? null }; });
@@ -325,10 +332,11 @@ export async function decide(root, { branch, head, decision, reason, by, milesto
   const wt = await worktreeOf(root, mainRef);
   if (wt && !(await isClean(wt))) throw httpError(409, `${v.main} is checked out in ${wt} with uncommitted changes; commit or stash them first, then approve again.`);
   const mt = await git(root, ['merge-tree', '--write-tree', '--no-messages', v.mainHead, head]);
-  if (mt.code !== 0) throw httpError(409, `${branch} does not merge cleanly into ${v.main} (a conflict). Merge ${v.main} into ${branch} first, then review again.`);
+  if (mt.code > 1 || mt.code < 0) throw httpError(500, `git merge-tree: ${mt.err.split('\n')[0] || 'failed'}`);
+  if (mt.code) throw httpError(409, `${branch} does not merge cleanly into ${v.main} (a conflict). Merge ${v.main} into ${branch} first, then review again.`);
   const tree = mt.out.split('\n')[0].trim();
   const recPath = `openspec/reviews/${(ids[0] ?? branch).replace(/[^\w.-]+/g, '-')}.md`;
-  const prev = await git(root, ['show', `${head}:${recPath}`]);
+  const prev = await ask(root, ['show', `${head}:${recPath}`]);
   // the record: what the rework session committed already (the rejections), else the rejections of this round, then the approval
   const content = prev.code === 0 ? `${prev.out.replace(/\s*$/, '')}\n\n${md}` : `# Review of ${title}\n\n${sinceApproval(bs.log).filter((x) => x.md).map((x) => `${x.md}\n`).join('')}${md}`;
   const idx = path.join(os.tmpdir(), `osd-review-${process.pid}-${crypto.randomBytes(4).toString('hex')}.idx`);
@@ -348,10 +356,10 @@ export async function decide(root, { branch, head, decision, reason, by, milesto
   // staging follows when nothing came after the reviewed commit (a fast-forward), so it holds the record too
   const stRef = `refs/heads/${branch}`;
   let stagingMoved = false;
-  const stWt = await worktreeOf(root, stRef);
-  if ((await git(root, ['rev-parse', stRef])).out.trim() === head && (!stWt || (await isClean(stWt)))) {
-    try { await moveBranch(root, stRef, commit, head, stWt, 'fast-forward to the approved merge'); stagingMoved = true; } catch {}
-  }
+  try { // the approval is made: nothing here may keep it from being recorded
+    const stWt = await worktreeOf(root, stRef);
+    if ((await git(root, ['rev-parse', stRef])).out.trim() === head && (!stWt || (await isClean(stWt)))) { await moveBranch(root, stRef, commit, head, stWt, 'fast-forward to the approved merge'); stagingMoved = true; }
+  } catch { /* staging stays */ }
   entry.merge = commit; entry.record = recPath;
   bs.log.push(entry); bs.comments = [];
   await saveState(root, st);
@@ -368,22 +376,22 @@ export async function commitAccepted(root, file, { direct = false } = {}) {
   if (!staged && !direct) return null;
   const rel = `openspec/decisions/${file}.md`, rm = 'openspec/roadmap.md';
   const now = await fsp.readFile(path.join(root, rel), 'utf8');
-  const before = await git(root, ['show', `HEAD:./${rel}`]);
+  const before = await ask(root, ['show', `HEAD:./${rel}`]);
   if (before.code !== 0 || before.out === now) return null;
   const old = new Map(decisions.parse(before.out).map((x) => [x.id, x.status])), items = decisions.parse(now);
   const fresh = items.filter((x) => x.status !== old.get(x.id));
   if (!fresh.length || items.some(decisions.isPending) || fresh.some((x) => x.status !== 'accepted')) return null;
-  const branch = (await git(root, ['symbolic-ref', '-q', '--short', 'HEAD'])).out.trim();
+  const branch = (await ask(root, ['symbolic-ref', '-q', '--short', 'HEAD'])).out.trim();
   const want = staged ? 'staging' : await mainBranch(root);
   if (staged ? !BRANCH.test(branch) : !want || branch !== want) return { left: `${branch || 'no branch'} is checked out, not ${want ?? 'main'}` };
-  if ((await git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])).code === 0) return { left: 'a merge is being made there' };
+  if ((await ask(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])).code === 0) return { left: 'a merge is being made there' };
   if ((await ok(root, ['rev-parse', '--show-prefix'])).trim()) return { left: 'the project is a folder of a larger repository' };
-  if ((await git(root, ['diff', '--cached', '--quiet', 'HEAD', '--', rel, rm])).code !== 0) return { left: 'changes of these files are staged' };
+  if ((await ask(root, ['diff', '--cached', '--quiet', 'HEAD', '--', rel, rm])).code !== 0) return { left: 'changes of these files are staged' };
   const files = [[rel, now]];
   // the roadmap of the last commit with the follow-up milestone completed, as the working tree has it
   const plan = await fsp.readFile(path.join(root, rm), 'utf8').catch(() => ''), m = followUpOf(parseRoadmap(plan).milestones, file);
   if (m?.status === 'complete') {
-    const was = await git(root, ['show', `HEAD:${rm}`]);
+    const was = await ask(root, ['show', `HEAD:${rm}`]);
     const md = was.code === 0 ? completeFollowUp(ensureFollowUp(was.out, file)?.md ?? was.out, file) : null;
     if (md && md !== was.out) files.push([rm, md]);
   }
@@ -417,7 +425,7 @@ export async function commitAccepted(root, file, { direct = false } = {}) {
 export async function acceptedMerge(root, { commit, branch, milestone = null }, { target = null, milestoneTitles = {} } = {}) {
   const main = await mainBranch(root, target);
   if (!main) return { waits: 'there is no main branch' };
-  const more = (await git(root, ['rev-list', '--count', `${main}..${commit}^`])).out.trim();
+  const more = (await ask(root, ['rev-list', '--count', `${main}..${commit}^`])).out.trim();
   if (more !== '0') return { waits: `${branch} has other work to review` };
   const by = (await git(root, ['config', 'user.name'])).out.trim();
   try { return await decide(root, { branch, head: commit, decision: 'approve', reason: 'All decisions were accepted.', by, milestones: milestone ? [milestone] : null, milestoneTitles, target }); }
@@ -428,7 +436,7 @@ export async function acceptedMerge(root, { commit, branch, milestone = null }, 
 // approved like one. b: its entry of status(). Not when the user has comments on it or sent it back, and not with a
 // conflict. No renames: code that became .md counts as code that is gone. null: it waits for its review.
 export async function autoApprove(root, b, { target = null, milestoneTitles = {} } = {}) {
-  if (b.state !== 'in-review' || b.drafts || b.lastReject || b.conflicts.length) return null;
+  if (b.state !== 'in-review' || b.drafts || b.lastReject || !b.conflicts || b.conflicts.length) return null;
   const main = await mainBranch(root, target);
   if (!main) return null;
   const r = await git(root, ['diff', '--name-only', '--no-renames', '-z', `refs/heads/${main}...${b.head}`]), files = r.out.split('\0').filter(Boolean);
@@ -439,7 +447,8 @@ export async function autoApprove(root, b, { target = null, milestoneTitles = {}
 
 // ---------------------------------------------------------------- moving a branch, and its checkout if there is one
 async function worktreeOf(root, refName) {
-  const r = await git(root, ['worktree', 'list', '--porcelain']);
+  const r = await ask(root, ['worktree', 'list', '--porcelain']);
+  if (r.code) throw httpError(500, `git worktree list: ${r.err}`);
   let cur = null;
   for (const l of r.out.split('\n')) {
     if (l.startsWith('worktree ')) cur = l.slice(9);
@@ -448,11 +457,12 @@ async function worktreeOf(root, refName) {
   return null;
 }
 async function isClean(dir) {
-  const r = await git(dir, ['status', '--porcelain', '--untracked-files=no']);
+  const r = await ask(dir, ['status', '--porcelain', '--untracked-files=no']);
   return r.code === 0 && !r.out.trim();
 }
 async function moveBranch(root, refName, to, from, wt, why) {
   const u = await git(root, ['update-ref', '-m', `openspec-dashboard: ${why}`, refName, to, from]);
+  if (u.code === -1) throw noAnswer(u.err);
   if (u.code !== 0) throw httpError(409, `${refName.replace('refs/heads/', '')} moved meanwhile; reload and try again.`);
   if (!wt) return;
   // the checked-out branch moved: bring its index and files along (refuses where a local file is in the way)

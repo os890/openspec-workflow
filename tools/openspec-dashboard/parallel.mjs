@@ -21,20 +21,26 @@ function git(root, args, max = 8 << 20) {
     child.stdout.on('data', (d) => { size += d.length; if (size <= max) out.push(d); });
     child.stderr.on('data', (d) => err.push(d));
     child.on('error', (e) => { clearTimeout(timer); resolve({ code: -1, out: '', err: e.message }); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code, out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(err).toString('utf8').trim() }); });
+    child.on('close', (code, signal) => { clearTimeout(timer); resolve({ code: code ?? -1, out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(err).toString('utf8').trim() || (code == null ? `git was stopped (${signal})` : '') }); });
   });
 }
 const httpError = (status, message) => Object.assign(new Error(message), { status });
+// a question to git: one that was stopped (the timeout, a signal) or did not start said nothing, neither yes nor no
+const noAnswer = (err) => Object.assign(httpError(503, `Git did not answer: ${err}`), { noAnswer: true });
+const ask = async (root, args, opts) => { const r = await git(root, args, opts); if (r.code === -1) throw noAnswer(r.err); return r; };
 const MS_ID = /^M\d+[a-z]?(?:\.\d+)?$/;
 const lower = (id) => id.toLowerCase();
 
 async function commonDir(root) {
-  const r = await git(root, ['rev-parse', '--git-common-dir']);
+  const r = await ask(root, ['rev-parse', '--git-common-dir']), d = r.out.trim();
   if (r.code) throw httpError(409, 'Not a git repository.');
-  return path.resolve(root, r.out.trim());
+  if (!d) throw noAnswer('no output'); // never the project's folder
+  return path.resolve(root, d);
 }
 async function loadLines(root) {
-  try { const j = JSON.parse(await fsp.readFile(path.join(await commonDir(root), 'openspec-dashboard', 'parallel.json'), 'utf8')); return Array.isArray(j.lines) ? j : { lines: [] }; } catch { return { lines: [] }; }
+  const f = path.join(await commonDir(root), 'openspec-dashboard', 'parallel.json'); // what cannot be read is no empty list
+  const text = await fsp.readFile(f, 'utf8').catch((e) => { if (e.code !== 'ENOENT') throw e; return ''; });
+  try { const j = JSON.parse(text); return Array.isArray(j.lines) ? j : { lines: [] }; } catch { return { lines: [] }; }
 }
 async function saveLines(root, s) {
   const f = path.join(await commonDir(root), 'openspec-dashboard', 'parallel.json');
@@ -43,12 +49,12 @@ async function saveLines(root, s) {
   await fsp.rename(`${f}.tmp`, f);
 }
 export async function mainBranch(root) {
-  for (const b of ['main', 'master']) if ((await git(root, ['rev-parse', '--verify', '-q', `refs/heads/${b}`])).code === 0) return b;
+  for (const b of ['main', 'master']) if ((await ask(root, ['rev-parse', '--verify', '-q', `refs/heads/${b}`])).code === 0) return b;
   return null;
 }
 // the worktrees besides the main checkout, with the milestone their branch names (milestone/<id>, staging-<id>)
 export async function worktrees(root) {
-  const r = await git(root, ['worktree', 'list', '--porcelain']);
+  const r = await ask(root, ['worktree', 'list', '--porcelain']);
   if (r.code) return [];
   const out = []; let cur = null;
   for (const l of [...r.out.split('\n'), '']) {
@@ -117,8 +123,9 @@ function filesNamed(text, index) {
   return [...out].filter((f) => !SHARED(f));
 }
 async function fileIndex(root) {
-  const r = await git(root, ['ls-files'], 32 << 20);
-  const files = r.code ? [] : r.out.split('\n').filter(Boolean);
+  const r = await ask(root, ['ls-files'], 32 << 20);
+  if (r.code) throw httpError(500, `git ls-files: ${r.err}`); // no files would mean no collisions
+  const files = r.out.split('\n').filter(Boolean);
   const byName = new Map(), byStem = new Map();
   for (const f of files) {
     const b = path.basename(f), s = b.replace(/\.[^.]+$/, '');
@@ -140,7 +147,7 @@ const inProgress = (changes, id) => { const cs = changes.filter((c) => c.milesto
 // (a worktree whose work is all in `from`, where new work starts, e.g. approved into local-ci, is none any more)
 async function runningLines(root, state, candidate, from) {
   const ms = state.milestones ?? [], changes = state.changes ?? [];
-  const cur = (await git(root, ['rev-parse', '--abbrev-ref', 'HEAD'])).out.trim();
+  const cur = (await ask(root, ['rev-parse', '--abbrev-ref', 'HEAD'])).out.trim();
   const out = [];
   for (const m of ms) {
     if (m.id === candidate || !inProgress(changes, m.id)) continue;
@@ -148,7 +155,7 @@ async function runningLines(root, state, candidate, from) {
   }
   for (const w of await worktrees(root)) {
     if (!w.milestone || w.milestone === candidate || out.some((x) => x.milestone === w.milestone)) continue;
-    if ((await isDone(root, w, from)) && !(await git(w.path, ['status', '--porcelain'])).out.trim()) continue;
+    if ((await isDone(root, w, from)) && !(await ask(w.path, ['status', '--porcelain'])).out.trim()) continue;
     out.push({ milestone: w.milestone, title: ms.find((m) => m.id === w.milestone)?.title ?? '', where: 'worktree', dir: w.path, branch: w.branch });
   }
   return out;
@@ -158,10 +165,10 @@ async function runningLines(root, state, candidate, from) {
 async function changedOn(line, main) {
   const files = new Set();
   if (line.branch && line.branch !== main && line.branch !== 'HEAD') {
-    const r = await git(line.dir, ['diff', '--name-only', `${main}...${line.branch}`]);
+    const r = await ask(line.dir, ['diff', '--name-only', `${main}...${line.branch}`]);
     for (const f of r.out.split('\n').filter(Boolean)) files.add(f);
   }
-  const st = await git(line.dir, ['status', '--porcelain', '--untracked-files=all']);
+  const st = await ask(line.dir, ['status', '--porcelain', '--untracked-files=all']);
   for (const l of st.out.split('\n').filter(Boolean)) files.add(l.slice(3).split(' -> ').pop());
   return files;
 }
@@ -181,7 +188,7 @@ export async function check(root, state, candidate, { from = null } = {}) {
   const causes = [];
   const add = (level, kind, text, items = []) => causes.push({ level, kind, text, items: [...items].slice(0, 30) });
   // a worktree starts from that branch: its rows must be there (in the main checkout, when that is free, they are)
-  const roadmapThere = mainBusy ? (await git(root, ['show', `${from}:openspec/roadmap.md`])).out : '';
+  const roadmapThere = mainBusy ? (await ask(root, ['show', `${from}:openspec/roadmap.md`])).out : '';
   const missing = mainBusy ? mine.filter((c) => !roadmapThere.includes(`\`${c.name}\``)) : [];
   if (missing.length) add('high', 'base', `${missing.length === 1 ? 'A row' : `${missing.length} rows`} of ${candidate} ${missing.length === 1 ? 'is' : 'are'} not on ${from} yet, where the worktree starts: ${from === main ? `commit the planning to ${main}` : `approve the planning into ${from}`} first.`, missing.map((c) => `#${c.order} ${c.name}`));
   const myText = new Map(mine.map((c) => [c, rowTexts(root, c)]));
@@ -236,7 +243,8 @@ export async function create(root, state, { milestone, accepted = null, check: r
   if (have) return { dir: have.path, branch: have.branch, existed: true, line: have.line };
   if (fs.existsSync(dir)) throw httpError(409, `${dir} exists already but is no worktree of this repository.`);
   await fsp.mkdir(path.dirname(dir), { recursive: true });
-  const exists = (await git(root, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`])).code === 0;
+  const exists = (await ask(root, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`])).code === 0;
+  const baseHead = (await ask(root, ['rev-parse', `refs/heads/${main}`])).out.trim(); // before the worktree is there
   const r = await git(root, exists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, main]);
   if (r.code) throw httpError(409, `git worktree add: ${r.err || 'failed'}`);
   // what Claude Code and the dashboard need in the new folder and git does not carry: the local settings (the hook)
@@ -244,7 +252,6 @@ export async function create(root, state, { milestone, accepted = null, check: r
     const from = path.join(root, f), to = path.join(dir, f);
     if (fs.existsSync(from) && !fs.existsSync(to)) { await fsp.mkdir(path.dirname(to), { recursive: true }); await fsp.copyFile(from, to); }
   }
-  const baseHead = (await git(root, ['rev-parse', `refs/heads/${main}`])).out.trim();
   const line = {
     milestone, dir, branch, base: main, baseHead, target, at: Date.now(),
     others: (result?.running ?? []).map((x) => ({ milestone: x.milestone, where: x.where, dir: x.dir, branch: x.branch })),
@@ -261,13 +268,14 @@ export async function next(root, { after, milestone, from }) {
   if (!MS_ID.test(String(milestone))) throw httpError(400, 'Not a milestone id.');
   const w = (await worktrees(root)).find((x) => x.milestone === after);
   if (!w?.line || w.branch !== w.line.branch) return null;
-  const st = await git(w.path, ['status', '--porcelain']);
+  const st = await ask(w.path, ['status', '--porcelain']);
   if (st.code || st.out.trim()) return null;
-  if ((await git(root, ['merge-base', '--is-ancestor', w.head, `refs/heads/${from}`])).code) return null;
+  if ((await ask(root, ['merge-base', '--is-ancestor', w.head, `refs/heads/${from}`])).code) return null;
+  const baseHead = (await ask(root, ['rev-parse', `refs/heads/${from}`])).out.trim();
   const branch = `milestone/${lower(milestone)}`;
-  if ((await git(w.path, ['switch', '-q', '--no-track', '-c', branch, `refs/heads/${from}`])).code) return null;
+  if ((await ask(w.path, ['switch', '-q', '--no-track', '-c', branch, `refs/heads/${from}`])).code) return null;
   const s = await loadLines(root), { milestone: was, earlier = [], ...rec } = w.line;
-  const line = { ...rec, milestone, branch, base: from, baseHead: (await git(w.path, ['rev-parse', 'HEAD'])).out.trim(), target: `staging-${lower(milestone)}`, at: Date.now(), earlier: [...earlier, was] };
+  const line = { ...rec, milestone, branch, base: from, baseHead, target: `staging-${lower(milestone)}`, at: Date.now(), earlier: [...earlier, was] };
   s.lines = s.lines.filter((x) => x.milestone !== was && x.milestone !== milestone).concat(line);
   await saveLines(root, s);
   return { dir: w.path, branch, existed: true, line };
@@ -275,16 +283,16 @@ export async function next(root, { after, milestone, from }) {
 // a line is done when it has work of its own (commits since its start) and that work is in main
 export async function isDone(root, w, main) {
   if (!w.head || !main) return false;
-  const start = w.line?.baseHead ?? (await git(root, ['rev-parse', `refs/heads/${main}`])).out.trim();
+  const start = w.line?.baseHead ?? (await ask(root, ['rev-parse', `refs/heads/${main}`])).out.trim();
   if (w.head === start) return false; // nothing done yet
-  return (await git(root, ['merge-base', '--is-ancestor', w.head, main])).code === 0;
+  return (await ask(root, ['merge-base', '--is-ancestor', w.head, main])).code === 0;
 }
 // remove a worktree whose work is in main: clean, and its branch merged; its branches go too (merged ones only)
 export async function remove(root, milestone) {
   const w = (await worktrees(root)).find((x) => x.milestone === milestone);
   if (!w) throw httpError(404, `No worktree for ${milestone}.`);
   const main = await mainBranch(root);
-  const dirty = (await git(w.path, ['status', '--porcelain'])).out.trim();
+  const dirty = (await ask(w.path, ['status', '--porcelain'])).out.trim();
   if (dirty) throw httpError(409, `The worktree has uncommitted changes:\n${dirty.split('\n').slice(0, 8).join('\n')}`);
   if (!(await isDone(root, w, main))) throw httpError(409, `${w.branch} is not merged into ${main} yet: approve its review first (or remove the worktree with git yourself).`);
   const r = await git(root, ['worktree', 'remove', w.path]);

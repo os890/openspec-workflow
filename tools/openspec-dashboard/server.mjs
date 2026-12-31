@@ -960,8 +960,13 @@ function createProject(root, id, historyFile, onChange) {
     if (!at) recordHistory(changes, totals);
     // the milestone review on staging (branch strategy "reviewed on staging"): what waits for a review, and its decision
     // local CI (localCi in openspec/config.yaml): the full gate on local-ci; an approval merges there instead of into main
-    const ciStatus = at ? null : await ciFor(root).then((c) => c?.status()).catch(() => null);
-    const reviewStatus = at ? null : await review.status(root, { target: ciStatus ? ci.BRANCH : null }).catch(() => null);
+    // git did not answer: what the board showed so far stays for this round
+    let ciStatus = null, reviewStatus = null;
+    if (!at) try {
+      const cx = await ciFor(root);
+      ciStatus = cx ? await cx.status() : null;
+      reviewStatus = await review.status(root, { target: cx ? ci.BRANCH : null });
+    } catch { ciStatus ??= project.state?.ci ?? null; reviewStatus = project.state?.review ?? null; }
     if (AGENT && reviewStatus && !project.worktreeOf && !/\.worktrees[\\/][^\\/]+$/.test(root)) autoApprove(root, reviewStatus, milestones).catch(() => {});
     // where each of them is worked on (a worktree, else the main folder): its sessions resolve a conflict with the target
     if (reviewStatus) {
@@ -984,7 +989,7 @@ function createProject(root, id, historyFile, onChange) {
       milestones,
       review: reviewStatus,
       ci: ciStatus,
-      line, lines, disk: at || line ? null : await diskWarning(root),
+      line, lines, disk: at || line ? null : await diskWarning(root).catch(() => null),
       decisions: (at ? await decisions.readAll(OPENSPEC) : await decisionsOf(root)).map((f) => ({ ...f, followUp: followUpOf(milestones, f.file)?.id ?? null })),
       warnings: [...roadmapWarnings, ...changes.flatMap((c) => (c.tasks?.warnings ?? []).map((w) => ({ ...w, change: c.name })))],
       changes,
@@ -4279,8 +4284,10 @@ async function syncWorktrees() {
 // The main checkout and its worktrees share one: keyed by the git common dir; it runs in the main checkout's name
 // (<project>.worktrees/local-ci). It exists while openspec/config.yaml has a localCi block.
 const ciByRepo = new Map(), ciCommon = new Map();
-const commonOf = (root) => ciCommon.get(root) ?? new Promise((resolve) => execFile('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 10000 }, (e, out) => {
-  const d = e ? null : out.trim(); if (d) ciCommon.set(root, d); resolve(d);
+// null: no git repository. A git that was stopped is an error: without local CI, an approval would go into main
+const commonOf = (root) => ciCommon.get(root) ?? new Promise((resolve, reject) => execFile('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 10000 }, (e, out) => {
+  const d = e ? null : out.trim(); if (d) ciCommon.set(root, d);
+  if (e?.signal || d === '') reject(httpError(503, 'Git did not answer; try again.')); else resolve(d);
 }));
 async function ciFor(root) { // the main checkout's config decides, also for a worktree (its branch may have an older one)
   const common = await commonOf(root);
