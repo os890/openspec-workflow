@@ -936,6 +936,12 @@ can only be put aside once that has ended.
 
 ![A project's Archive and Unfollow links, an archived project and an unfollowed one](images/dashboard-archived.png)
 
+### Move a project to another folder
+
+**Move…** on a card asks for the new folder, shows what will happen, and moves the project there, together with its
+worktrees. The dashboard goes on with it as before. Close sessions and programs that use the folder first. Earlier Claude
+Code sessions and Claude's memory of the project stay with the old path.
+
 To keep large projects cheap, the dashboard looks at a project's files every 10 seconds only while someone has it
 open, and every 2 minutes otherwise (the "files written" figure on a card can be up to 2 minutes old); a project
 that takes long to look at is looked at less often.

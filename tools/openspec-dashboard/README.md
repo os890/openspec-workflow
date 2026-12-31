@@ -153,6 +153,11 @@ are not touched. One project always stays followed, and a project with a running
 put aside. A page of a project that is no longer followed shows the overview. `POST /api/project` with `action`
 `archive`, `unfollow` (and `project`), `reactivate`, `follow` or `forget` (and `root`).
 
+**Move** (with `--agent`, `move.mjs`). **Move…** on a card renames the project's folder, and `<project>.worktrees` with it,
+and follows it there with its history; no onboarding. Git's worktree paths are repaired. Not while a session, a program or a
+full gate uses it, and not to another disk. `projects.json` maps the old folder to the new one for `--project`.
+`POST /api/project` with `action: move`, `project`, `to` (and `check` to only ask what would happen).
+
 ## Onboarding more projects (with `--agent`)
 
 Below the project cards, the overview has **Onboard more projects**: enter a folder (e.g. `~/workspace`) and

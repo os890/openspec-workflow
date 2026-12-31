@@ -8308,6 +8308,23 @@ function parkedHtml(o) {
     ${u.length ? `<div class="ov-unf"><span class="muted">Unfollowed:</span>${u.map((x) => `<span class="ov-unf-i" title="${esc(x.display)}"><b>${labelHtml(x.label ?? x.name)}</b>${AGENT_TOKEN ? back(x, 'follow', 'Follow again') : ''}${AGENT_TOKEN && x.exists ? `<button class="link" type="button" data-proj-act="archive" data-root="${esc(x.root)}" title="Move it to the archived projects">Archive</button>` : ''}${AGENT_TOKEN && x.exists ? `<button class="link" type="button" data-proj-act="forget" data-root="${esc(x.root)}" title="Remove it from this list">✕</button>` : ''}</span>`).join('')}</div>` : ''}
   </details>`;
 }
+// Move…: asks for the new folder, says what will happen (the server checks it first), and moves
+async function moveProj(b) {
+  const { id, name, root } = b.dataset;
+  const post = async (body) => { const r = await fetch('/api/project', { method: 'POST', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: JSON.stringify({ action: 'move', project: id, ...body }) }), d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`); return d; };
+  let to = root;
+  for (;;) {
+    to = prompt(`Move ${name} to which folder?\n\nThe new path of the project, or an existing folder to move it into.`, to)?.trim();
+    if (!to || to === root) return;
+    let c; try { c = await post({ to, check: true }); } catch (err) { alert(err.message); continue; }
+    if (!confirm(`Move ${name}?\n\nFrom: ${c.from}\nTo: ${c.to}\n${c.worktrees ? '\nIts folder with the worktrees (.worktrees) moves along.' : ''}${c.partOf ? `\nIt is a part of the repository ${c.partOf}: its git history stays there.` : ''}\nEarlier Claude Code sessions and Claude's memory of the project stay with the old path.`)) return;
+    b.disabled = true;
+    try { const d = await post({ to }); ui.ovNote = d.problems.length ? `✕ Moved to ${d.to}, but: ${d.problems.join('; ')}` : `Moved to ${d.to}`; } catch (err) { ui.ovNote = `✕ ${err.message}`; }
+    b.disabled = false;
+    if (ui.overview) renderOverview(ui.overview);
+    return;
+  }
+}
 document.addEventListener('toggle', (e) => { if (e.target.matches?.('[data-parked]')) ui.parkedOpen = e.target.open; }, true);
 document.addEventListener('click', async (e) => {
   const b = e.target.closest?.('[data-proj-act]');
@@ -8315,6 +8332,7 @@ document.addEventListener('click', async (e) => {
   e.preventDefault(); e.stopPropagation(); // the buttons sit inside a card that links to the project
   const act = b.dataset.projAct;
   if (act === 'unfollow' && !confirm(`Unfollow ${b.dataset.name}?\n\nThe dashboard stops watching it; its files stay as they are. "Follow again" (below the projects) brings it back.`)) return;
+  if (act === 'move') return moveProj(b);
   b.disabled = true;
   try {
     const r = await fetch('/api/project', { method: 'POST', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: JSON.stringify({ action: act, project: b.dataset.id, root: b.dataset.root }) });
@@ -8376,7 +8394,7 @@ function renderOverview(o) {
       ${ovDiskHtml(p)}
       ${p.worktrees.length ? `<div class="ov-row"><span title="Worked on in worktrees of their own; open the project to get there">⑂ in worktrees: ${esc(p.worktrees.map((x) => x.line ?? x.label ?? x.name).join(', '))}</span></div>` : ''}
       <div class="ov-row"><span>last activity ${ago(ovActive(p))}</span>${p.filesLast15m ? `<span class="num">${p.filesLast15m} files written in 15 min</span>` : ''}${p.invalid ? `<span class="warn">✕ ${p.invalid} failing validation</span>` : ''}${p.agent?.session ? `<span><span class="dot on"></span>session on ${esc(title(p.agent.session))}</span>` : p.agent?.external && !sess ? '<span><span class="dot on"></span>Claude Code active</span>' : ''}${p.agent?.queued ? `<span>${p.agent.queued} message${p.agent.queued > 1 ? 's' : ''} queued</span>` : ''}${p.cli?.error ? '<span class="warn">CLI error</span>' : ''}</div>
-      ${AGENT_TOKEN ? `<div class="ov-acts"><button class="link" type="button" data-proj-act="archive" data-id="${esc(p.id)}" data-name="${esc(p.label ?? p.name)}" title="Stop following it for now; it stays below, folded, with its last status">Archive</button><button class="link" type="button" data-proj-act="unfollow" data-id="${esc(p.id)}" data-name="${esc(p.label ?? p.name)}" title="Stop following it; its files stay as they are">Unfollow</button></div>` : ''}
+      ${AGENT_TOKEN ? `<div class="ov-acts"><button class="link" type="button" data-proj-act="move" data-id="${esc(p.id)}" data-name="${esc(p.label ?? p.name)}" data-root="${esc(p.root)}" title="Move its folder somewhere else; the dashboard follows it there">Move…</button><button class="link" type="button" data-proj-act="archive" data-id="${esc(p.id)}" data-name="${esc(p.label ?? p.name)}" title="Stop following it for now; it stays below, folded, with its last status">Archive</button><button class="link" type="button" data-proj-act="unfollow" data-id="${esc(p.id)}" data-name="${esc(p.label ?? p.name)}" title="Stop following it; its files stay as they are">Unfollow</button></div>` : ''}
       ${need ? '<span class="ov-need"></span>' : ''}
     </a>`;
   };

@@ -47,6 +47,7 @@ import * as ci from './ci.mjs';
 import * as system from './system.mjs';
 import * as decisions from './decisions.mjs';
 import * as disk from './disk.mjs';
+import * as mover from './move.mjs';
 import { squash, inputBox, hasInputBox, asks, confirmTyped, screenAsk, TYPE_RE } from './screen.mjs';
 import { orderNum, parseNumberList, nextLabel, ROADMAP_ROW, parseDeps, parseRoadmap, milestoneOf, parseTasks, followUpOf, ensureFollowUp, completeFollowUp } from './roadmap.mjs';
 
@@ -639,13 +640,14 @@ async function parallelLines(root) {
   }));
 }
 // is any Claude Code process open in this folder or below it (idle ones and those the board does not list, too)
-function sessionOpenIn(dir) {
+const sessionOpenIn = (dir) => openSessions(dir).length > 0 || projects.some((p) => (realOf(p.root) + path.sep).startsWith(realOf(dir) + path.sep) && p.agent?.busy());
+function openSessions(dir) {
   const sessions = path.join(CLAUDE_DIR, 'sessions'), top = realOf(dir) + path.sep;
   const recs = (() => { try { return fs.readdirSync(sessions); } catch { return []; } })().filter((f) => f.endsWith('.json')).map((f) => jsonOf(readSync(path.join(sessions, f)), null))
     .filter((d) => d?.cwd && Number.isInteger(d.pid) && (realOf(d.cwd) + path.sep).startsWith(top))
     .filter((d) => { try { process.kill(d.pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } });
   const starts = procStarts(recs.filter((d) => isPsDate(d.procStart)).map((d) => d.pid));
-  return recs.some((d) => sameProcess(d, starts)) || projects.some((p) => (realOf(p.root) + path.sep).startsWith(top) && p.agent?.busy());
+  return recs.filter((d) => sameProcess(d, starts));
 }
 // a program that runs from a folder (an app built there, a server started there by its path)
 const usedByProcess = (dir) => new Promise((resolve) => execFile('ps', ['-axwwo', 'command='], { maxBuffer: 32e6 }, (e, out) => resolve(!e && out.split('\n').some((l) => l.includes(`${dir}${path.sep}`) || l.includes(`${realOf(dir)}${path.sep}`)))));
@@ -3815,7 +3817,11 @@ const roots = [];
 for (const p of [...positional, ...optList('project')]) roots.push(path.resolve(p));
 for (const d of optList('scan')) roots.push(...(await findProjects(d)).sort());
 if (!roots.length) roots.push(process.cwd());
-const uniqueRoots = [...new Set(roots)].filter((r) => {
+// projects moved from here (the command line may still name their old folder): old folder -> new one
+const PROJ_FILE = path.join(STATE_DIR, 'projects.json');
+const movedTo = new Map(Object.entries((() => { try { return JSON.parse(fs.readFileSync(PROJ_FILE, 'utf8')).moved ?? {}; } catch { return {}; } })()));
+const nowAt = (r) => (!fs.existsSync(path.join(r, 'openspec')) && movedTo.has(r) ? movedTo.get(r) : r);
+const uniqueRoots = [...new Set(roots.map(nowAt))].filter((r) => {
   if (fs.existsSync(path.join(r, 'openspec'))) return true;
   console.warn(`Skipping ${r}: no openspec/ directory.`);
   return false;
@@ -3859,14 +3865,13 @@ function overviewChanged() {
 // Remembered in projects.json (also for projects given with --project): the dashboard does not watch, scan or
 // validate them. An archived project stays on the overview, folded, with the status it had; Reactivate follows it
 // again. An unfollowed one is listed there only by name, with Follow again.
-const PROJ_FILE = path.join(STATE_DIR, 'projects.json');
 const parkedState = { unfollowed: new Map(), archived: new Map() }; // root -> { name, display, at[, summary] }
 try {
   const d = JSON.parse(fs.readFileSync(PROJ_FILE, 'utf8'));
   parkedState.unfollowed = new Map(Object.entries(d.unfollowed ?? {}));
   parkedState.archived = new Map(Object.entries(d.archived ?? {}));
 } catch { /* first use */ }
-const saveParked = () => { try { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.writeFileSync(PROJ_FILE, JSON.stringify({ unfollowed: Object.fromEntries(parkedState.unfollowed), archived: Object.fromEntries(parkedState.archived) }, null, 1)); } catch { /* not essential */ } };
+const saveParked = () => { try { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.writeFileSync(PROJ_FILE, JSON.stringify({ unfollowed: Object.fromEntries(parkedState.unfollowed), archived: Object.fromEntries(parkedState.archived), moved: Object.fromEntries(movedTo) }, null, 1)); } catch { /* not essential */ } };
 // Projects with the same folder name (followed, archived or unfollowed) get the shortest end of their path that tells
 // them apart, e.g. "examples/todo-app" and "work/todo-app"; the others keep their name.
 // worktree projects (parallel milestones): root -> "<project> · <milestone>"
@@ -4223,6 +4228,7 @@ async function writeDigest(days) {
 // ro: a phone or tablet paired read-only gets no chats and no sessions: no onboarding part, nothing of what Claude does
 const overview = (ro = false) => ({ scannedAt: Date.now(), projects: projects.map((p) => (ro ? { ...p.summary(), agent: null } : p.summary())), archived: parkedList(parkedState.archived), unfollowed: parkedList(parkedState.unfollowed), discovery: AGENT && !ro ? discoveryView() : null });
 async function bootProject(p) { await p.scanWorkspace(); await p.publish(); p.start(); p.agent?.startWatching(); p.cliDebounced(); }
+const historyAdded = (r) => (historyArg ? path.join(historyArg.endsWith('.json') ? path.dirname(historyArg) : historyArg, `${path.basename(r)}-${createHash('sha256').update(r).digest('hex').slice(0, 8)}.json`) : historyFor(r));
 // Follow one more project while the dashboard runs (after onboarding, or a folder that has openspec/ already).
 function addProject(dir, id = null) {
   const r = fs.realpathSync(dir);
@@ -4232,7 +4238,7 @@ function addProject(dir, id = null) {
   let pid = base;
   for (let n = 2; usedIds.has(pid); n++) pid = `${base}-${n}`;
   usedIds.add(pid);
-  const p = createProject(r, pid, historyArg ? path.join(historyArg.endsWith('.json') ? path.dirname(historyArg) : historyArg, `${path.basename(r)}-${createHash('sha256').update(r).digest('hex').slice(0, 8)}.json`) : historyFor(r), overviewChanged);
+  const p = createProject(r, pid, historyAdded(r), overviewChanged);
   p.agent = AGENT ? createAgent(p) : null;
   projects.push(p);
   byId.set(p.id, p);
@@ -4247,6 +4253,7 @@ async function syncWorktrees() {
   for (const p of projects.filter((x) => !x.worktreeOf)) {
     let ws = [];
     try { ws = await parallel.worktrees(p.root); } catch { continue; }
+    if (p.stopped) continue; // moved or put aside meanwhile
     for (const w of ws) {
       if (!w.milestone || !fs.existsSync(path.join(w.path, 'openspec'))) continue;
       let real = w.path; try { real = fs.realpathSync(w.path); } catch { continue; }
@@ -4339,6 +4346,7 @@ function adopt(dir) {
 // Unfollow / Archive a followed project, Reactivate an archived one or Follow an unfollowed one again.
 function projectAction(body) {
   const action = String(body.action ?? '');
+  if (action === 'move') return moveProject(body);
   if (action === 'archive' && !body.project && parkedState.unfollowed.has(String(body.root ?? ''))) { // an unfollowed project
     const root = String(body.root);
     parkedState.archived.set(root, { ...parkedState.unfollowed.get(root), at: Date.now(), summary: null });
@@ -4376,6 +4384,72 @@ function projectAction(body) {
     return { ok: true };
   }
   throw httpError(400, 'Unknown action.');
+}
+// Move a project to another folder (move.mjs), with its worktrees, and follow it there. check: only say what would happen
+let movingNow = false;
+async function moveProject({ project, to, check }) {
+  const p = byId.get(String(project ?? ''));
+  if (!p) throw httpError(404, 'No such project.');
+  if (p.worktreeOf) throw httpError(409, 'It is a worktree: move its project.');
+  await tidying?.catch(() => {}); // a short look for finished worktrees
+  if (movingNow || cleaning || tidying) throw httpError(409, 'The dashboard is busy with a cleanup or another move; try again in a moment.');
+  const plan = mover.plan(p.root, to), olds = plan.dirs.map(([a]) => a);
+  const inside = (r) => mover.pathAfter(realOf(r), plan.dirs) !== realOf(r);
+  const open = olds.flatMap((d) => openSessions(d)), kids = open.length ? (await runOut('ps', ['-o', 'pid=,ppid=', '-p', open.map((x) => x.pid).join(',')]) ?? '').trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)) : [];
+  const others = open.filter((x) => !kids.some(([pid, ppid]) => pid === x.pid && ppid === process.pid)); // idle chats of the dashboard end by themselves
+  if (others.length) throw httpError(409, `Close the Claude Code session${others.length > 1 ? 's' : ''} in it first (process ${others.map((x) => x.pid).join(', ')}).`);
+  if (projects.some((x) => inside(x.root) && x.agent?.busy())) throw httpError(409, 'Claude is working in this project (a session or an onboarding); end it first.');
+  const running = await runOut('ps', ['-axwwo', 'pid=,command=']);
+  if (running === null) throw httpError(409, 'Cannot tell whether a program uses the folder (ps failed); not moved.');
+  const uses = running.split('\n').find((l) => olds.some((d) => l.includes(d + path.sep)));
+  if (uses) throw httpError(409, `A program runs from it or works on a file in it; close it first: ${uses.trim().slice(0, 200)}`);
+  const common = plan.partOf ? null : await commonOf(p.root), c = common ? ciByRepo.get(common) : null;
+  if (c && ci.gatesRunning(await c.status()).length) throw httpError(409, 'A full gate is running for it; wait for it or stop it first.');
+  const say = { from: displayPath(plan.from), to: displayPath(plan.to), worktrees: plan.dirs.length > 1, partOf: plan.partOf && displayPath(plan.partOf) };
+  if (check) return say;
+  movingNow = true;
+  try {
+    await c?.close(); // it holds a lock in the git folder
+    // from here on without a pause: no request finds the project gone
+    const along = projects.filter((x) => inside(x.root)), at = new Map(along.map((x) => [x, projects.indexOf(x)])), old = p.root;
+    const files = along.map((x) => ({ x, root: mover.pathAfter(realOf(x.root), plan.dirs), hist: [historyFor(x.root), historyAdded(realOf(x.root))].find((f) => fs.existsSync(f)), inbox: inboxDir(x.root) }));
+    const gone = []; // the history of worktrees that are not there any more still counts (worktreeEvents)
+    const hdir = path.dirname(historyAdded(plan.from));
+    for (const f of fs.existsSync(hdir) ? fs.readdirSync(hdir) : []) {
+      const name = f.match(/^(.+)-[0-9a-f]{8}\.json$/)?.[1], r = name && path.join(`${plan.from}.worktrees`, name);
+      if (r && path.basename(historyAdded(r)) === f && !files.some((y) => y.hist === path.join(hdir, f))) gone.push([path.join(hdir, f), historyAdded(path.join(`${plan.to}.worktrees`, name))]);
+    }
+    let problems;
+    try { problems = mover.run(plan); } finally { ciByRepo.delete(common); } // not moved: local CI starts anew where it is
+    for (const x of along) { x.stop(); x.agent?.stopWatching(); byId.delete(x.id); usedIds.delete(x.id); projects.splice(projects.indexOf(x), 1); }
+    for (const k of [...ciCommon.keys()]) if (inside(k) || mover.pathAfter(k, plan.dirs) !== k) ciCommon.delete(k);
+    ciCommon.delete(old);
+    const put = (a, b) => { try { if (!a || a === b || !fs.existsSync(a)) return; if (fs.existsSync(b)) fs.renameSync(b, `${b}.old-${Date.now()}`); fs.mkdirSync(path.dirname(b), { recursive: true }); fs.renameSync(a, b); } catch (e) { problems.push(`${path.basename(a)}: ${e.message}`); } };
+    for (const y of files) { put(y.hist, historyAdded(y.root)); put(y.inbox, inboxDir(y.root)); }
+    for (const [a, b] of gone) put(a, b);
+    // where the dashboard keeps the folder: the followed projects, those put aside, and the command line's old name for it
+    const after = (r) => mover.pathAfter(r, plan.dirs);
+    disc.added = new Set([...disc.added].map((r) => (r === old ? plan.to : after(r)))); disc.skipped = new Set([...disc.skipped].map(after)); saveDisc();
+    for (const k of ['unfollowed', 'archived']) parkedState[k] = new Map([...parkedState[k]].map(([r, x]) => [after(r), after(r) === r ? x : { ...x, display: displayPath(after(r)) }]));
+    for (const [a, b] of [...movedTo]) movedTo.set(a, after(b));
+    for (const a of new Set([old, plan.from])) movedTo.set(a, plan.to);
+    movedTo.delete(plan.to); saveParked();
+    for (const [r, l] of [...WT_LABEL]) if (after(r) !== r) { WT_LABEL.delete(r); WT_LABEL.set(after(r), l.replace(p.name, path.basename(plan.to))); }
+    // the same id (its links go on) unless the folder has a new name, as after a restart
+    const same = path.basename(old) === path.basename(plan.to), idNow = new Map();
+    for (const y of files.sort((a, b) => !!a.x.worktreeOf - !!b.x.worktreeOf || at.get(a.x) - at.get(b.x))) {
+      const { x } = y, main = idNow.get(x.worktreeOf);
+      const q = addProject(y.root, main ? x.id.replace(x.worktreeOf, main) : same || x !== p ? x.id : null);
+      if (x.worktreeOf) q.worktreeOf = main ?? x.worktreeOf;
+      idNow.set(x.id, q.id);
+      for (const res of x.clients) { if (q.id !== x.id) res.write(`event: gone\ndata: ${JSON.stringify({ action: 'moved' })}\n\n`); res.end(); } // the same id: the page connects again by itself
+      x.clients.clear();
+    }
+    for (const [x, i] of [...at].sort((a, b) => a[1] - b[1])) { const q = byId.get(idNow.get(x.id)); projects.splice(projects.indexOf(q), 1); projects.splice(i, 0, q); } // where they were in the list
+    overviewChanged();
+    console.log(`  > ${p.id.padEnd(22)} moved to ${plan.to}${problems.length ? ` (${problems.join('; ')})` : ''}`);
+    return { ...say, project: idNow.get(p.id), problems };
+  } finally { movingNow = false; }
 }
 const scouts = new Map();
 const newChats = new Map(); // parent folder -> pseudo project for brainstorming a new project there
