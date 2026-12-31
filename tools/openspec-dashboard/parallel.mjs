@@ -64,9 +64,11 @@ export async function worktrees(root) {
     else if (cur && l === '') { out.push(cur); cur = null; }
   }
   const lines = (await loadLines(root)).lines;
-  // the worktrees of the local CI (ci.mjs: detached, local-ci or local-ci-<runner>) are no lines
-  return out.slice(1).filter((w) => w.branch || !/^local-ci(?:-[a-z]+)?$/.test(path.basename(w.path))).map((w) => {
-    const rec = lines.find((x) => path.resolve(x.dir) === path.resolve(w.path));
+  const recOf = (w) => lines.find((x) => path.resolve(x.dir) === path.resolve(w.path));
+  // one without a branch is no line: the local CI's (ci.mjs), or the copy that a ticket's review agents read; unless it is
+  // recorded as one (in the middle of a rebase)
+  return out.slice(1).filter((w) => w.branch || recOf(w)).map((w) => {
+    const rec = recOf(w);
     const m = w.branch?.match(/^(?:milestone\/|staging-)(m\d+[a-z]?(?:\.\d+)?)$/i);
     return { ...w, milestone: rec?.milestone ?? (m ? 'M' + m[1].slice(1) : null), line: rec ?? null };
   });

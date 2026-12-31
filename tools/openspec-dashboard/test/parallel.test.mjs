@@ -72,3 +72,10 @@ test('the fix of a red fix goes on in the same worktree, with a branch and a lin
   await parallel.remove(dir, 'M5.2');
   assert.equal(git(dir, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/milestone/', 'refs/heads/staging-*'), '');
 });
+
+test('a worktree without a branch (the copy a review reads) is no parallel milestone, a recorded one stays', async () => {
+  const { dir, wt } = await setup();
+  git(dir, 'worktree', 'add', '-q', '--detach', path.join(path.dirname(wt), 'review-compare'), 'HEAD');
+  git(wt, 'checkout', '-q', '--detach');
+  assert.deepEqual((await parallel.worktrees(dir)).map((w) => [w.path, w.milestone]), [[wt, 'M5.1']]);
+});
