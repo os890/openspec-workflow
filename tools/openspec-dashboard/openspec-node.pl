@@ -152,7 +152,7 @@ sub gate {
   if ($w[0] !~ /^topic-/) {
     my $serve = "$BASE/bin/offload-remote.sh";
     if (!-f $serve) { print STDERR "paired, but not set up yet\n"; exit 3 }
-    return exec '/bin/bash', $serve, 'serve' if $w[0] =~ /^(?:ping|has|tree|version)$/; # asked all the time, says nothing new
+    return exec '/bin/bash', $serve, 'serve' if $w[0] =~ /^(?:ping|has|tree|version|state)$/; # asked all the time, says nothing new
     my $text = $w[0] eq 'run' ? 'build in ' . clean($w[1], 80) . ': ' . clean((words_of_run(@w))[1], 1000)
       : $w[0] eq 'put' ? 'sends files of ' . clean($w[1], 80) : $w[0] eq 'get' ? 'fetches the results of ' . clean($w[1], 80) : clean($command, 200);
     note("$name: $text");

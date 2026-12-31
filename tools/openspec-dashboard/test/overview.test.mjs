@@ -68,12 +68,14 @@ test('the line on a card: blocked sessions and pending reviews, not finished or 
   assert.equal(needs.ovMarked('app', asks), true);
 });
 test('a running full gate is shown with its progress, not a queued or finished one', () => {
-  const lines = ['gateFar', 'ovGateHtml'].map((n) => html.match(new RegExp(`const ${n} = .*`))[0]).join('\n');
+  const lines = ['gateFar', 'ciWhere', 'ovGateHtml'].map((n) => html.match(new RegExp(`const ${n} = .*`))[0]).join('\n');
   const gate = new Function('dur', 'esc', 'Date', `${lines}; return ovGateHtml;`)((ms) => `${ms} ms`, String, { now: () => 10 });
   const run = { id: 3, state: 'running', phase: 'gate', milestones: ['M6'], t0: 7 }, others = [{ id: 4, state: 'queued' }, { id: 2, state: 'green' }];
   const text = (...runs) => gate(gatesRunning({ runs })).replace(/<[^>]*>/g, '');
   assert.equal(text(others[0], { ...run, progress: 0, lastMs: 9 }, others[1]), 'full gate running for M6 · 0 % · 3 ms (last time 9 ms)');
   assert.equal(text(run), 'full gate running for M6 · 3 ms'); // no green run yet
+  // where: here, on a build Mac, or not yet on one
+  assert.deepEqual([{ runner: 'local' }, { runner: 'remote', host: 'mini' }, { runner: 'remote' }].map((x) => text({ ...run, ...x })), ['here', 'on mini', 'on a build Mac, once one is free'].map((w) => `full gate running ${w} for M6 · 3 ms`));
   assert.deepEqual([text(...others), gate(gatesRunning(null)), gate(undefined)], ['', '', '']);
 });
 test('the progress: the share of the last green output, whatever the order and the numbers', () => {
@@ -100,4 +102,8 @@ test('a read-only device gets neither the chats nor what Claude does', () => {
 test('the project picker leaves out worktrees, but not one whose project is not followed', () => {
   const pickable = new Function(`${html.slice(html.indexOf('const pickable ='), html.indexOf('const ovCards ='))}; return pickable;`)();
   assert.deepEqual(pickable([{ id: 'app' }, { id: 'app--m4', worktreeOf: 'app' }, { id: 'x--m1', worktreeOf: 'x' }]).map((p) => p.id), ['app', 'x--m1']);
+});
+test('the session list says when a session needs an answer', () => {
+  const label = new Function('termMs', 'ago', `${html.match(/const termLabel = .*/)[0]}; return termLabel;`)(() => 'M1', () => 'now');
+  assert.deepEqual([{ asking: true }, { waiting: true }, {}, { asking: true, ended: true }].map((x) => label({ sessionId: '12345678', typeable: true, ...x }).split(' · ').slice(0, 2).join(' ')), ['? M1 needs your answer', 'M1 waiting', '● M1 working', 'M1 ended']);
 });

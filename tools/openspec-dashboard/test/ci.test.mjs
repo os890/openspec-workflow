@@ -182,6 +182,22 @@ test('remote on without a build Mac: the run falls back to this computer and the
   } finally { await c.close(); }
 });
 
+test('a running gate says where it runs: waiting for a build Mac, on it, or here after all', async () => {
+  const { dir } = repo();
+  commit(dir, 'ok', 'start');
+  await ci.ensureBranch(dir);
+  let took, lost;
+  const c = ci.create(dir, { remote: async ({ entry }) => { await new Promise((r) => { took = r; }); entry.onHost('mini'); await new Promise((r) => { lost = r; }); return { fallback: 'lost mini during the run' }; } });
+  try {
+    await c.action({ action: 'remote', on: true });
+    await c.enqueue({ rev: onLocalCi(dir, 'slow-ok', 'M1'), milestones: ['M1'] });
+    const where = (runner, host) => until(c, (x) => ci.gatesRunning(x).some((r) => r.runner === runner && r.host === host));
+    await where('remote', null); await until(c, () => took); took();
+    await where('remote', 'mini'); lost();
+    await where('local', null);
+  } finally { await c.close(); }
+});
+
 test('with local CI, an approval merges the reviewed staging into local-ci and main stays', async () => {
   const { dir } = repo();
   const start = commit(dir, 'ok', 'start');

@@ -54,7 +54,7 @@ const b64 = (s) => Buffer.from(String(s)).toString('base64');
 const say = (s) => process.stderr.write(`⇢ offload: ${s}\n`);
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
-export const config = () => ({ on: false, hosts: [], busyWaitSec: 180, patterns: [], backExclude: [], ...readJson(F.config, {}) });
+export const config = () => ({ on: false, hosts: [], busyWaitSec: 180, buildMemGB: 3, patterns: [], backExclude: [], ...readJson(F.config, {}) });
 const saveConfig = (c) => writeJson(F.config, c);
 
 // ------------------------------------------------------------------------------------------------ what is offloaded
@@ -166,10 +166,17 @@ function local(command, why, meta) { // the command as it was, in this shell's f
   });
 }
 
-async function pickHost(cfg, dir, stopped = () => false) { // → { host, info } | { why }
+// how many full gates (local CI) of this Mac run on a build Mac now
+const gatesOn = (h) => runningJobs().filter((j) => j.kind === 'local-ci' && j.host === hostKey(h)).length;
+// what is free on a build Mac for one more build, in GB: without what its Podman VM may still take
+export const memFree = (i) => (i.memGB ?? 0) - (i.memUsedGB ?? 0) - Math.max(0, (i.vmMemMB ?? 0) / 1024 - (i.vmUsedGB ?? 0));
+// builds run side by side, full gates too, as many as there are slots and memory for: one more beside those there needs
+// cfg.buildMemGB of free memory and no memory warning of macOS
+async function pickHost(cfg, dir, { stopped = () => false } = {}) { // → { host, info } | { why }
+  const short = (i) => i.running > 0 && (i.pressure >= 2 || memFree(i) < cfg.buildMemGB);
   const until = Date.now() + (cfg.busyWaitSec ?? 180) * 1000;
   for (let first = true; ; first = false) {
-    const isFree = (r) => r.ok && (r.info.running ?? 0) < (r.info.slots ?? 1);
+    const isFree = (r) => r.ok && (r.info.running ?? 0) < (r.info.slots ?? 1) && !short(r.info);
     const res = await new Promise((resolve) => { // the first free build Mac that answers wins; an unreachable one is not waited for
       const out = []; let left = cfg.hosts.length;
       cfg.hosts.forEach(async (h, i) => {
@@ -185,6 +192,10 @@ async function pickHost(cfg, dir, stopped = () => false) { // → { host, info }
     if (free) return { host: free.h, info: free.r.info };
     if (!up.length) return { why: cfg.hosts.length === 1 ? `${hostKey(cfg.hosts[0])} is not reachable (${res[0].r.err})` : 'no build Mac is reachable' };
     if (stopped()) return { why: 'stopped' };
+    // a full gate takes long: nothing waits for one
+    if (up.every((x) => gatesOn(x.h) >= (x.r.info.slots ?? 1) || (gatesOn(x.h) && short(x.r.info)))) {
+      return { why: up.map((x) => `${hostKey(x.h)}: a full gate is running there${gatesOn(x.h) < (x.r.info.slots ?? 1) ? ' and the memory is not enough for one more build' : ''}`).join(', ') };
+    }
     if (Date.now() > until) return { why: `${up.map((x) => hostKey(x.h)).join(', ')} still busy after ${cfg.busyWaitSec} s` };
     if (first) say(`${up.map((x) => `${hostKey(x.h)} (${x.r.info.running} of ${x.r.info.slots} builds)`).join(', ')} busy — waiting for a free slot (at most ${cfg.busyWaitSec} s)`);
     await new Promise((r) => setTimeout(r, 10e3));
@@ -324,32 +335,52 @@ async function lacks(h, info, requires) {
 // A command of the local CI (ci.mjs) on a build Mac: the folder (a worktree at the revision) goes there, the command runs
 // with its output streamed to onData, and nothing comes back but the exit code. → { code, host } or, when no build Mac
 // can take it, { fallback: why } (the caller runs it here). requires: tools the command needs; a build Mac that lacks
-// one is not used (one too old to say is used). entry.stopped: stopped by the caller, nothing starts any more.
-export async function runCommand({ root, command, onData = () => {}, entry = {}, requires = [], timeoutMin = 180 }) {
+// one is not used (one too old to say is used). entry.stopped: stopped by the caller, nothing starts any more; with
+// shutdown (the dashboard ends) a run there goes on. A build Mac of version 6 keeps the run under its id, whatever
+// becomes of the connection (this Mac slept, another network, a restart): entry.onJob gets { host, job, t0 }, and with
+// that as resume the result is fetched later, or { gone } when the build Mac does not know it. t1: when it ended there.
+export async function runCommand({ root, command, onData = () => {}, entry = {}, requires = [], timeoutMin = 180, resume = null }) {
   const cfg = config();
   if (!cfg.hosts.length) return { fallback: 'no build Mac is set up' };
   if (!fs.existsSync(F.key)) return { fallback: 'no offload key (node offload.mjs key)' };
   const release = lockRoot(root);
   if (!release) return { fallback: 'this folder is already running on a build Mac' };
-  const dir = dirName(root), job = randomBytes(6).toString('hex');
-  const meta = { cmd: shortCmd(command), root, kind: 'local-ci' };
+  const dir = dirName(root), job = resume?.job ?? randomBytes(6).toString('hex');
+  const meta = { cmd: shortCmd(command), root, kind: 'local-ci' }, rf = path.join(F.running, `${process.pid}-${job}.json`);
+  const ended = (name, t0, r) => { if (!entry.stopped?.shutdown) logJob({ ...meta, mode: 'remote', host: name, t0, t1: r.t1 ?? Date.now(), code: r.code ?? 255, ...(r.code == null ? { lost: true } : {}) }); return r; };
   try {
-    const pick = await pickHost({ ...cfg, busyWaitSec: Math.min(cfg.busyWaitSec ?? 180, 120) }, dir, () => !!entry.stopped);
+    if (resume) {
+      const host = cfg.hosts.find((h) => hostKey(h) === resume.host);
+      if (!host) return { gone: true };
+      entry.onHost?.(resume.host);
+      writeJson(rf, { ...meta, mode: 'remote', host: resume.host, t0: resume.t0, pid: process.pid });
+      const r = await keptRun(host, job, null, { onData, entry });
+      return r.gone ? r : ended(resume.host, resume.t0, r);
+    }
+    const pick = await pickHost({ ...cfg, busyWaitSec: Math.min(cfg.busyWaitSec ?? 180, 120) }, dir, { stopped: () => !!entry.stopped });
     if (entry.stopped) return { code: 130 };
     if (!pick.host) return { fallback: pick.why };
     const host = pick.host, name = hostKey(host);
     const missing = await lacks(host, pick.info, requires);
     if (missing.length) return { fallback: `${name} lacks ${missing.join(', ')} (set it up there over ssh)`, missing, host: name };
     if (entry.stopped) return { code: 130, host: name };
+    entry.onHost?.(name);
     const t0 = Date.now();
+    writeJson(rf, { ...meta, mode: 'remote', host: name, t0, pid: process.pid });
     const exact = pick.info?.v >= 5;
     const up = await upload(host, pick.info, root, dir, { exact });
     if (entry.stopped) return { code: 130, host: name };
     if (up.code !== 0) return { fallback: up.code === 255 ? `${name} went away during the upload` : up.code === 75 ? `${name} became busy` : `upload to ${name} failed (${up.err})` };
     onData(`# remote: ${name}${up.full ? ' (first upload of this project there)' : ''}${up.changed ? `, ${up.changed} file${up.changed === 1 ? '' : 's'} sent` : ''}\n`);
     if (!exact) onData(`# ${name} has an older setup: files that earlier runs changed or left there stay. Run the current setup bundle there.\n`);
+    if (pick.info?.v >= 6) {
+      await entry.onJob?.({ host: name, job, t0 }); // before it starts: a restart of the dashboard asks for it
+      const r = await keptRun(host, job, ['run', dir, '-', '-', b64(command), '-', job, String(Math.ceil(timeoutMin * 60)), 'keep'], { onData, entry });
+      return r.gone ? { fallback: r.busy ? `${name} became busy` : `${name} did not run it${r.err ? ` (${r.err})` : ''}` } : ended(name, t0, r);
+    }
     // the build Mac's own limit is a little later: it only counts when this Mac is gone
     const words = ['run', dir, '-', '-', b64(command), '-', job, String(Math.ceil(timeoutMin * 60) + 60)];
+    onData(`# ${name} has an older setup: without the connection (this Mac sleeps) the run ends there. Send it the current offload commands.\n`);
     let timedOut = false;
     const code = await new Promise((resolve) => {
       const s = spawn(SSH, [...sshArgs(host), words.join(' ')], { stdio: ['pipe', 'pipe', 'pipe'] });
@@ -363,7 +394,57 @@ export async function runCommand({ root, command, onData = () => {}, entry = {},
     logJob({ ...meta, mode: 'remote', host: name, t0, t1: Date.now(), code, ...(code === 255 ? { lost: true } : {}) });
     if (code === 255 && !entry.stopped) return { fallback: `lost ${name} during the run` };
     return { code, host: name };
-  } finally { release(); }
+  } finally { release(); try { fs.unlinkSync(rf); } catch { /* not there */ } }
+}
+
+// A run that the build Mac keeps under its id: start it (words) or go on with it, and read its output until it is over,
+// over as many connections as it takes. → { code, host, t1 }, { gone } when it is not known there, { fallback } when the
+// build Mac stays away. for LOST_MS. Only the time this Mac is awake counts: a try that seems to take longer than AWAKE_MS was a sleep
+const LOST_MS = Number(process.env.OSD_OFFLOAD_LOST_MS) || 5 * 60e3, AWAKE_MS = 15e3, RETRY = Number(process.env.OSD_OFFLOAD_RETRY_MS) || 5000;
+async function keptRun(h, job, words, { onData, entry }) {
+  const name = hostKey(h);
+  let at = 0, lost = 0, since = 0, told = false, child = null, wake = () => {}, lineEnd = true;
+  entry.stop = () => { try { child?.kill('SIGTERM'); } catch { /* gone */ } wake(); if (!entry.stopped?.shutdown) stopThere(h, job); };
+  const say_ = (text) => onData(`${lineEnd ? '' : '\n'}# remote: ${text}\n`);
+  const stream = (w) => new Promise((resolve) => {
+    let err = '';
+    const s = child = spawn(SSH, [...sshArgs(h), w.join(' ')], { stdio: ['pipe', 'pipe', 'pipe'] });
+    s.stdin.on('error', () => {});
+    s.stdout.on('data', (d) => { at += d.length; lineEnd = d.at(-1) === 10; onData(d); });
+    s.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
+    s.on('error', (e) => { err += e.message; });
+    s.on('close', (code) => { child = null; resolve({ code: code ?? 255, err: err.trim().split('\n').at(-1) }); });
+  });
+  for (let last = null; ;) {
+    if (words) last = await stream(words);
+    if (entry.stopped) return { code: 130, host: name };
+    since ||= Date.now();
+    const r = await ssh(h, ['state', job], { timeout: 9000 }), [state, code, bytes, end] = r.out.trim().split(' ');
+    if (entry.stopped) return { code: 130, host: name };
+    if (r.code !== 0 || !/^(running|done|unknown)$/.test(state)) {
+      words = null;
+      if (lost >= LOST_MS) { stopThere(h, job); return { fallback: `lost ${name} during the run` }; } // runs here now
+      if (!told) { told = true; say_(`no connection to ${name}; the tests go on there, the result is fetched later`); }
+      await new Promise((ok) => { wake = ok; setTimeout(ok, RETRY); });
+      lost += Math.min(Date.now() - since, AWAKE_MS); since = 0;
+      if (entry.stopped) return { code: 130, host: name };
+      continue;
+    }
+    if (state === 'unknown') return { gone: true, busy: last?.code === 75, err: last?.err };
+    if (told) { told = false; say_(`connected to ${name} again`); }
+    lost = 0; since = 0;
+    if (state === 'done' && at >= Number(bytes)) {
+      if (code === '124') say_('timed out there');
+      return { code: Number(code), host: name, t1: Number(end) * 1000 || Date.now() };
+    }
+    words = ['follow', job, String(at)];
+  }
+}
+async function stopThere(h, job) { // also when it is not reachable now: tried for an hour, then its own limit ends it
+  for (let i = 0; i < 360; i++) {
+    if ((await ssh(h, ['stop', job], { timeout: 9000 })).code === 0) return;
+    await new Promise((r) => setTimeout(r, 2 * RETRY).unref());
+  }
 }
 
 const asked = new Map(); // for the board, which asks often: a node is asked for the same tools once a minute
@@ -779,7 +860,7 @@ export function recentJobs(n = 20) {
   try { const lines = fs.readFileSync(F.jobs, 'utf8').trim().split('\n'); return lines.slice(-n).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).reverse(); } catch { return []; }
 }
 export function runningJobs() {
-  let names = []; try { names = fs.readdirSync(F.running); } catch { return []; }
+  let names = []; try { names = fs.readdirSync(F.running).filter((n) => n.endsWith('.json')); } catch { return []; } // not one that is being written
   return names.map((n) => { const j = readJson(path.join(F.running, n)); if (j && alive(j.pid)) return j; try { fs.unlinkSync(path.join(F.running, n)); } catch { /* gone */ } return null; }).filter(Boolean);
 }
 let refreshing = null;

@@ -22,6 +22,11 @@
 #   tree <dir>                       the files there: size, time and name (version 5)
 #   put <dir>                        a tar of changed project files on stdin, the full file list inside
 #   run <dir> <cwd> <java> <cmd> <env> <job>   the build, its output streamed, its exit code returned
+#   run … <job> <limit> keep         the same, but it goes on without the connection, and its output and result are kept
+#                                    under the job's id for a week (version 6; the full gates of the local CI)
+#   state <job>                      of such a run: running | done <exit code> <bytes of output> <end time> | unknown
+#   follow <job> <offset>            its output from that byte on, until it ends
+#   stop <job>                       ends it
 #   get <dir> <job> <exclude>        a tar of what the build changed
 #   image <name>                     podman save of an image the build made
 #   clean <dir>                      remove a project folder
@@ -35,7 +40,7 @@ OSO_ROOTFUL=''
 OSO_FROM=''
 # ---- end ----
 
-OSO_VERSION=5
+OSO_VERSION=6
 OSO_NODE=''
 HOME_DIR="${HOME:-$(eval echo "~$(id -un)")}"
 BASE="$HOME_DIR/.openspec-offload"
@@ -150,9 +155,17 @@ serve_tree() { # what is there, for local CI: the main Mac sends again what a ru
   find . -name .git -prune -o \( -type f -o -type l \) -print0 | xargs -0 /usr/bin/stat -f '%z:%m:%N'
 }
 
+dir_in_use() { # a build still runs in this folder (a kept one whose main Mac started anew)
+  local f
+  running_jobs >/dev/null # drops the files of those that are gone
+  for f in "$BASE/jobs"/*; do [ -f "$f" ] && [ "$(sed -n 3p "$f")" = "$1" ] && return 0; done
+  return 1
+}
+
 serve_put() {
   local dir="$1" w old new p
   valid_dir "$dir" || deny "bad folder name"
+  ! dir_in_use "$dir" || { echo "offload: busy (a build still runs in this folder)" >&2; exit 75; }
   [ "$(running_jobs)" -lt "$(slots)" ] || { echo "offload: busy ($(running_jobs) of $(slots) builds running)" >&2; exit 75; }
   w="$BASE/work/$dir"; mkdir -p "$w"
   rm -rf "$w/.offload-ctl"
@@ -179,7 +192,7 @@ serve_put() {
 }
 
 serve_run() {
-  local dir="$1" cwd jm cmd envs job w wd jh line k v pid watch caf code killed="" every t limit="$7"
+  local dir="$1" cwd jm cmd envs job w wd jh line k v pid watch caf code killed="" every t limit="$7" keep="$8"
   case "$limit" in ''|*[!0-9]*|0*|???????*) limit=10800 ;; esac # seconds; 3 hours when the main Mac names none
   valid_dir "$dir" || deny "bad folder name"
   cwd=$(b64d "$2"); jm="$3"; cmd=$(b64d "$4"); envs=$(b64d "$5"); job="$6"
@@ -205,6 +218,19 @@ EOF
     echo "offload: starting the Podman VM on $(scutil --get LocalHostName 2>/dev/null)…" >&2
     podman machine start >/dev/null 2>&1 || echo "offload: the Podman VM did not start" >&2
   fi
+  if [ "$keep" = keep ]; then
+    mkdir -p "$BASE/runs"
+    find "$BASE/runs" -mindepth 1 -maxdepth 1 -type d -mtime +7 -exec rm -rf {} + 2>/dev/null
+    mkdir "$BASE/runs/$job" 2>/dev/null || deny "that job is there already"
+    : > "$BASE/runs/$job/out"
+    # a process group of its own, and nothing of the SSH channel open: neither its end nor that of the node app ends it
+    set -m
+    ( trap '' HUP; keep_run "$dir" "$job" "$cmd" "$limit" ) </dev/null >/dev/null 2>&1 &
+    pid=$!
+    set +m
+    echo "$pid" > "$BASE/runs/$job/keeper"
+    follow_run "$job" 0
+  fi
   touch "$BASE/work/$dir.mark-$job"
   exec 3<&0 # the SSH channel: when it closes (the main Mac gave up or lost the network), the build stops
   set -m
@@ -229,12 +255,68 @@ EOF
   { kill "$watch" "$caf"; wait "$watch" "$caf"; } 2>/dev/null
   rm -f "$BASE/jobs/$job"
   [ -f "$BASE/jobs/.killed-$job" ] && { killed=1; rm -f "$BASE/jobs/.killed-$job"; }
+  after_run
+  [ "$code" -eq 255 ] && code=254 # 255 means "SSH lost" to the main Mac
+  exit "$code"
+}
+after_run() { # with code and killed of the run
   if { [ -n "$killed" ] || [ "$code" -ge 128 ]; } && [ "$(running_jobs)" -eq 0 ] && command -v podman >/dev/null 2>&1; then
     # a stopped test run leaves its Testcontainers behind (Ryuk is often off with Podman): remove them while no build runs
     podman ps -aq --filter label=org.testcontainers=true 2>/dev/null | xargs podman rm -f >/dev/null 2>&1
   fi
-  [ "$code" -eq 255 ] && code=254 # 255 means "SSH lost" to the main Mac
-  exit "$code"
+}
+
+# ---- runs that are kept: runs/<job>/ has out (the output), code ("<exit code> <end time>", once it is over), keeper and
+# pid (its processes), stop (somebody wants it to end)
+keep_run() { # in the background: the command, its limit, its result
+  local dir="$1" job="$2" cmd="$3" limit="$4" r="$BASE/runs/$2" pid caf code killed="" t0 t1=""
+  t0=$(date +%s)
+  set -m
+  /bin/zsh -c "$cmd" </dev/null >"$r/out" 2>&1 &
+  pid=$!
+  set +m
+  echo "$pid" > "$r/pid"
+  printf '%s\n%s\n%s\n%s\n' "$pid" "$t0" "$dir" "$(printf '%s' "$cmd" | head -c 200 | tr '\n' ' ')" > "$BASE/jobs/$job"
+  /usr/bin/caffeinate -i -s -w "$pid" &
+  caf=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ -z "$killed" ]; then
+      if [ -f "$r/stop" ]; then killed=143; elif [ $(( $(date +%s) - t0 )) -ge "$limit" ]; then killed=124; fi
+      if [ -n "$killed" ]; then t1=$(date +%s); kill -TERM -"$pid" 2>/dev/null; fi
+    elif [ $(( $(date +%s) - t1 )) -ge 8 ]; then kill -KILL -"$pid" 2>/dev/null; fi
+    sleep 1
+  done
+  wait "$pid"; code=$?
+  [ -z "$killed" ] || kill -KILL -"$pid" 2>/dev/null # what is left of its process group
+  kill "$caf" 2>/dev/null
+  rm -f "$BASE/jobs/$job"
+  after_run
+  echo "${killed:-$code} $(date +%s)" > "$r/code.new" && mv "$r/code.new" "$r/code"
+}
+run_state() { # running | done <code> <bytes> <end time> | unknown (never there, or this Mac was restarted meanwhile)
+  local r="$BASE/runs/$1" p
+  [ -d "$r" ] || { echo unknown; return; }
+  p=$(cat "$r/keeper" 2>/dev/null)
+  if [ ! -f "$r/code" ] && { [ -z "$p" ] || kill -0 "$p" 2>/dev/null; }; then echo running; return; fi
+  [ -f "$r/code" ] || { echo unknown; return; }
+  set -- $(cat "$r/code")
+  echo "done $1 $(( $(wc -c < "$r/out") )) $2"
+}
+follow_run() { # the output from a byte on, until the run is over, and its exit code (for the node app's log;
+  # the main Mac asks run_state, which cannot be mistaken for the end of the connection)
+  local r="$BASE/runs/$1" at="$2" size over
+  while :; do
+    case "$(run_state "$1")" in running) over= ;; *) over=1 ;; esac # asked first: what comes after it is still read
+    size=$(( $(wc -c < "$r/out") ))
+    if [ "$size" -gt "$at" ]; then
+      tail -c +$((at + 1)) "$r/out" | head -c $((size - at)) || exit 0 # nobody listens any more
+      at=$size
+    elif [ -n "$over" ]; then
+      over=$(cut -d" " -f1 "$r/code" 2>/dev/null)
+      [ "${over:=1}" -ne 255 ] || over=254
+      exit "$over"
+    else sleep 1; fi
+  done
 }
 
 serve_get() {
@@ -272,7 +354,14 @@ serve() {
     has) serve_has "$2" ;;
     tree) serve_tree "$2" ;;
     put) serve_put "$2" ;;
-    run) serve_run "$2" "$3" "$4" "$5" "$6" "$7" "$8" ;;
+    run) serve_run "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" ;;
+    state|follow|stop)
+      valid_dir "$2" || deny "bad job id"
+      case "$1" in
+        state) run_state "$2" ;;
+        stop) [ ! -d "$BASE/runs/$2" ] || touch "$BASE/runs/$2/stop"; echo ok ;;
+        follow) case "$3" in ''|*[!0-9]*) deny "bad offset" ;; esac; [ -d "$BASE/runs/$2" ] || deny "no such run"; follow_run "$2" "$3" ;;
+      esac ;;
     get) serve_get "$2" "$3" "$4" ;;
     image) serve_image "$2" ;;
     clean) valid_dir "$2" || deny "bad folder name"; rm -rf "$BASE/work/$2" "$BASE/work/$2".*; echo ok ;;

@@ -80,7 +80,11 @@ Diagrams: [the overview](../../diagrams/build-macs-overview.svg) (high level, fo
   `LC_ALL`; its output streams live, its exit code is returned. Afterwards every file the build wrote comes back
   (not `node_modules`, `.git`, `.gradle`, `.pnpm-store`, `.cache`, nor your `backExclude`); a file changed here
   meanwhile is kept. One offloaded build per project folder at a time.
-- **Failover**: no build Mac reachable, all busy for longer than `busyWaitSec` (180 s, it waits for a free slot),
+- **Builds at a time**: `SLOTS` in the build Mac's `~/.openspec-offload/config`, from its memory at the setup. Full gates of
+  the local CI run side by side, too. One more beside a running build needs 3 GB of free memory there (`buildMemGB` in
+  `config.json` here; what its Podman VM may still take is not free) and no memory warning of macOS.
+- **Failover**: no build Mac reachable, all busy for longer than `busyWaitSec` (180 s, it waits for a free slot; not at all
+  while only full gates hold them),
   the upload failing or the connection lost during the build (SSH exit 255): the command runs here as it was, after one
   line `⇢ offload: <why> — running it here`. Stopped here (Esc, a timeout): the build Mac stops the build too (its SSH
   channel closes), nothing runs again here.
@@ -470,6 +474,12 @@ run of that revision. One scheduler per repository (git common dir) runs in the 
   after **Run again** it waits for the new run. **Fixed in…** (action `link`) records a milestone that is there already
   as the fix (`linked` in the state): one whose `milestone/<id>` branch contains the red revision. `fix: null` takes
   the link back.
+- **A run on a build Mac goes on without this Mac:** its output and result are kept there under the run's id for a week
+  (`offload-remote.sh` from version 6 on: `run … keep`, `state`, `follow`, `stop`). When this Mac slept, was in another
+  network, or the dashboard was restarted, it asks for them and shows the times of the run itself. A build Mac that does
+  not answer for 5 minutes while this Mac is awake is given up: the run goes here. With an older version there,
+  a lost connection ends the run. The Mac that runs a gate, here or there, stays awake
+  meanwhile (`caffeinate`; not with a closed lid).
 - **Remote:** ☁ Remote uses the offload's build Macs (`offload.runCommand`). No build Mac, a busy one for two minutes,
   one without a tool of `requires`, or one lost during the run: the run goes here, and the board shows ⚠.
   The build Mac's folder is brought to the revision first; only what git ignores stays there. This, `requires` tools

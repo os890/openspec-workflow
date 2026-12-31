@@ -5049,7 +5049,7 @@ function ctxHtml(c, short) {
 }
 // a session a milestone's ▶ started: named after the milestone (its title as the board has it now), not its last prompt
 const termMs = (x) => (x?.side ? `🛠 ${x.side}` : x?.milestone ? `▶ ${x.milestone} ${ui.state?.milestones?.find((m) => m.id === x.milestone && !x.elsewhere)?.title ?? x.milestoneTitle ?? ''}`.trim() : '');
-const termLabel = (x) => `${x.hookless && !x.ended && !x.typeable ? '◌ ' : x.ended ? '' : x.listening || x.listen ? '👂 ' : x.waiting ? '' : '● '}${termMs(x) || (x.prompt ? `“${x.prompt.replace(/\s+/g, ' ').slice(0, 48)}${x.prompt.length > 48 ? '…' : ''}”` : 'session')} · ${x.ended ? 'ended' : x.waiting ? 'waiting' : 'working'} · ${ago(x.t)} · ${x.sessionId.slice(0, 8)}${x.hookless && !x.ended && !x.typeable ? ' · read-only' : ''}`;
+const termLabel = (x) => `${x.hookless && !x.ended && !x.typeable ? '◌ ' : x.ended ? '' : x.listening || x.listen ? '👂 ' : x.asking ? '? ' : x.waiting ? '' : '● '}${termMs(x) || (x.prompt ? `“${x.prompt.replace(/\s+/g, ' ').slice(0, 48)}${x.prompt.length > 48 ? '…' : ''}”` : 'session')} · ${x.ended ? 'ended' : x.asking ? 'needs your answer' : x.waiting ? 'waiting' : 'working'} · ${ago(x.t)} · ${x.sessionId.slice(0, 8)}${x.hookless && !x.ended && !x.typeable ? ' · read-only' : ''}`;
 // a side question (/btw) asked from here: Claude Code answers it in an overlay of its terminal and keeps neither, so
 // the server reads the answer from the screen and closes the overlay; a card of its own, not part of the conversation
 // a /btw overlay open in its terminal (asked there, or one the page could not close): its answer, and Close, which
@@ -5495,7 +5495,7 @@ const ovNeeds = (sessions, reviews) => [
 const ovSeen = new Map(); // project id -> its needs when its card was clicked
 const ovMarked = (id, needs) => needs.some((k) => !ovSeen.get(id)?.includes(k));
 const ovReviewHtml = (reviews) => (reviews ?? []).map((r) => `<span class="ov-sess review" title="${esc(`${r.branch} waits for your review: approve it or request changes on the project's board`)}"><span class="dot"></span>review pending: ${r.milestones.length ? esc(r.milestones.join(', ')) : `${r.ahead} commit${r.ahead === 1 ? '' : 's'}`}${r.conflicts ? ' (has conflicts)' : ''}</span>`).join('');
-const ovGateHtml = (gates) => (gates ?? []).map((r) => `<span class="ov-sess gate" title="${esc(`Local CI run #${r.id}${r.phase ? `: ${r.phase}` : ''}${r.host ? ` on ${r.host}` : ''}${r.progress != null ? ' · %: how much of the last green run’s output it has printed so far' : ''}`)}"><span class="dot"></span>full gate running${r.milestones.length ? ` for ${esc(r.milestones.join(', '))}` : ''}${gateFar(r)}</span>`).join('');
+const ovGateHtml = (gates) => (gates ?? []).map((r) => `<span class="ov-sess gate" title="${esc(`Local CI run #${r.id}${r.phase ? `: ${r.phase}` : ''}${r.host ? `, on the build Mac ${r.host}` : r.runner === 'local' ? ', on this computer' : ''}${r.progress != null ? ' · %: how much of the last green run’s output it has printed so far' : ''}`)}"><span class="dot"></span>full gate running${ciWhere(r) && ` ${ciWhere(r)}`}${r.milestones.length ? ` for ${esc(r.milestones.join(', '))}` : ''}${gateFar(r)}</span>`).join('');
 async function openTermOverview() {
   if (sc.open) closeScout();
   await ovTermFetch();

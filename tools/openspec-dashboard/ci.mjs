@@ -478,7 +478,7 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     const failures = [];
     // for the board: a run goes on without it
     const note = (fn) => update((s) => { const r = s.runs.find((x) => x.id === id); if (r) fn(r); }).catch((e) => log(`local CI: ${e.message}`));
-    const entry = { lines: failures, stopped: null, stop: () => {}, onPid: (pid) => note((r) => Object.assign(r, { pid, pidStart: procStart(pid) })) };
+    const entry = { lines: failures, stopped: null, stop: () => {}, onPid: (pid) => note((r) => Object.assign(r, { pid, pidStart: procStart(pid) })), onHost: (host) => note((r) => { r.host = host; }), onJob: (job) => note((r) => { r.resume = job; }) };
     live.set(id, entry);
     if (closed) entry.stopped = { shutdown: true };
     await knownReds(id).catch(() => {});
@@ -497,13 +497,16 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
       const ctx = { root, run, cfg, write, note: (d) => out.write(d), phase, entry, remoteOn };
       // one run per runner: with two at once (parallel), the second one runs here
       const useRemote = remote && remoteOn && ![...live.entries()].some(([k, e]) => k !== id && e.runner === 'remote');
-      entry.runner = useRemote ? 'remote' : 'local';
+      // where it runs, for the board and the overview (host: once a build Mac has taken it)
+      const where = (runner) => { entry.runner = runner; return note((r) => Object.assign(r, { runner, host: null })); };
+      await where(useRemote ? 'remote' : 'local');
+      if (useRemote && run.resume) await note((r) => { r.t0 = run.resume.t0; }); // it goes on, or is over already
       const r = useRemote ? await remote(ctx) : null;
       if (r && r.code == null) { // no build Mac to run it: here, so nothing waits for a machine
         write(`\n# remote: ${r.fallback} — running it here\n`);
         failures.length = 0; // what a lost build Mac showed says nothing about the run here
         if ([...live.entries()].some(([k, e]) => k !== id && e.runner === 'local')) await waitLocal(id);
-        entry.runner = 'local';
+        await where('local');
         result = { ...(await runLocal(ctx)), fallback: r.fallback };
       } else result = r ?? await runLocal(ctx);
     } catch (e) {
@@ -532,7 +535,11 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
   async function waitLocal(id) {
     while (!closed && [...live.entries()].some(([k, e]) => k !== id && e.runner === 'local')) await new Promise((r) => setTimeout(r, 2000));
   }
-  async function runLocal({ run, cfg, write, phase, entry }) {
+  async function runLocal(ctx) { // the computer does not fall asleep by itself meanwhile (a closed lid still does it)
+    const awake = process.platform === 'darwin' ? spawn('/usr/bin/caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' }).on('error', () => {}) : null;
+    try { return await runHere(ctx); } finally { awake?.kill(); }
+  }
+  async function runHere({ run, cfg, write, phase, entry }) {
     const dir = await worktree(root, 'local', run.rev, write);
     // a temp folder of its own (TMPDIR), gone after the run
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `osd-ci-${run.id}-`));
@@ -602,7 +609,10 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     await update(async (s) => {
       const run = s.runs.find((x) => x.id === id);
       if (!run) return;
-      Object.assign(run, { t1: Date.now(), code: result.code, runner: result.runner, host: result.host ?? null, fallback: result.fallback ?? null, phase: null, pid: null, pidStart: null, stopRequested: null, failedPhase: result.failedPhase ?? null });
+      // a run on a build Mac may have ended long ago: this Mac slept, or the dashboard was not running
+      const t1 = result.t1 > run.t0 ? Math.min(result.t1, Date.now()) : Date.now();
+      if (!stopped?.shutdown) run.resume = null;
+      Object.assign(run, { t1, code: result.code, runner: result.runner, host: result.host ?? null, fallback: result.fallback ?? null, phase: null, pid: null, pidStart: null, stopRequested: null, failedPhase: result.failedPhase ?? null });
       // remote on, and no build Mac took it: the board shows a warning until one runs there again
       if (result.fallback) s.remoteWarn = { at: Date.now(), why: result.fallback };
       else if (result.host) s.remoteWarn = null;
@@ -851,7 +861,6 @@ export function stepScript(cfg, env = {}, clean = null) {
 const CLEANUP_MARK = '# ── cleanup (local-ci): ';
 // note: writes to the log only; what the cleanup prints is no failure of the gate
 export const offloadRunner = (offload) => async ({ root, run, cfg, write, note = write, phase, entry }) => {
-  const dir = await worktree(root, 'remote', run.rev, write);
   const clean = cleanupConfig(root);
   let failed = null, rest = '', cleaning = false;
   const line = (l) => { // whole lines, with their line break: a marker may come in two parts
@@ -863,6 +872,17 @@ export const offloadRunner = (offload) => async ({ root, run, cfg, write, note =
   };
   const utf8 = new StringDecoder('utf8');
   const onData = (d) => { const ls = (rest + (typeof d === 'string' ? d : utf8.write(d))).split('\n'); rest = ls.pop(); for (const l of ls) line(`${l}\n`); };
+  const result = (r) => ({ code: r.code, runner: 'remote', host: r.host, t1: r.t1, ...(r.code ? { failedPhase: failed } : {}) });
+  // started there before the dashboard was restarted: its output from the start, and its result
+  if (run.resume) {
+    await phase('gate');
+    const r = await offload.runCommand({ root: worktreeDir(root, 'remote'), command: cfg.gate, onData, entry, resume: run.resume });
+    if (rest) { line(rest); rest = ''; }
+    if (r.fallback) return { fallback: r.fallback };
+    if (!r.gone) return result(r);
+    write(`# remote: ${run.resume.host} does not know this run any more\n`);
+  }
+  const dir = await worktree(root, 'remote', run.rev, write);
   await phase('upload');
   if (entry.stopped) return { code: 130, runner: 'remote' };
   // timeoutMin counts per step, as here
@@ -870,7 +890,7 @@ export const offloadRunner = (offload) => async ({ root, run, cfg, write, note =
   const r = await offload.runCommand({ timeoutMin, root: dir, command: stepScript(cfg, runEnv(run, 'remote'), clean), onData, entry, requires: cfg.requires });
   if (rest) line(rest);
   if (r.fallback) return { fallback: r.fallback };
-  return { code: r.code, runner: 'remote', host: r.host, ...(r.code ? { failedPhase: failed } : {}) };
+  return result(r);
 };
 
 // ---------------------------------------------------------------- helpers: the worktree and the shell
