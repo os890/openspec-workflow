@@ -7705,6 +7705,7 @@ function rvFoot() {
   el.innerHTML = `${rounds.length ? `<details class="rv-rounds"><summary>${rounds.length === 1 ? 'An earlier round' : `${rounds.length} earlier rounds`} requested changes</summary>${rounds.map((x) => `<div class="rv-round"><b>${esc(x.by || 'A reviewer')}</b> <span class="muted">${esc(ghFull(x.at))} · ${x.comments.length} comment${x.comments.length === 1 ? '' : 's'}</span><div>${esc(x.reason)}</div></div>`).join('')}</details>` : ''}
     ${cs.length ? `<div class="rv-clist"><span class="muted">Comments</span>${cs.map((c, i) => `<button type="button" class="rv-cref" data-rv-goto="${c.id}" title="${esc(c.text)}">[${i + 1}] ${esc(where(c))}</button>`).join('')}</div>` : ''}
     ${!res && v.conflicts?.length ? `<div class="rv-res"><span class="rv-conf">⚠ ${esc(v.branch)} conflicts with ${esc(v.main)} in ${esc(rvFilesText(v.conflicts))}: it can be approved once that is resolved.</span>${AGENT_TOKEN ? ` <button class="btn primary" type="button" data-rv-resolve="${esc(v.branch)}">⤵ Resolve conflict…</button>` : ''}</div>` : !res && v.conflicts === null ? `<div class="rv-res">Git did not say whether ${esc(v.branch)} conflicts with ${esc(v.main)}; the approval checks it.</div>` : ''}
+    ${!res && v.gateScript?.unproven ? `<div class="rv-res"><span class="ci-warn">⚠ This changes <code>${esc(v.gateScript.file)}</code>, the script of the full gate, and that version never ran green: the gate may fail because of the script itself. Have the session run it completely once before you approve.</span></div>` : ''}${!res && v.gateScript?.outdated ? '<div class="rv-res muted">Its copy of <code>run-tests.sh</code> is older than the one of the ticket workflow skill.</div>' : ''}
     ${res ? `<div class="rv-res">${res}</div>` : AGENT_TOKEN ? `<div class="rv-decide">
       <input class="rv-by" data-rv-by placeholder="Your name" value="${esc(rvBy() || v.me || '')}" aria-label="Your name (in the review record)">
       <textarea data-rv-reason rows="2" placeholder="${cs.length ? `The reason, or a note for the approval; the comments [1]–[${cs.length}] go with it` : 'The reason (needed to request changes), or a note for the approval'}">${esc(rv.reason ?? '')}</textarea>
@@ -7963,8 +7964,8 @@ const ciMs = (r, runs = []) => {
 };
 const ciTook = (r) => (r.t0 ? dur((r.t1 ?? Date.now()) - r.t0) : '');
 // how far a running full gate is: its output so far against that of the last green one, and how long that one took
-const gateFar = (r) => `${r.progress != null ? ` · ${r.progress} %` : ''}${r.t0 ? ` · ${dur(Date.now() - r.t0)}` : ''}${r.lastMs ? ` (last time ${dur(r.lastMs)})` : ''}`;
-const ciWhere = (r) => (r.host ? `on ${esc(r.host)}` : r.runner === 'local' || r.state === 'running' ? 'here' : '');
+const gateFar = (r) => `${r.progress != null ? ` · ${r.progress} %` : ''}${r.t0 ? ` · ${dur(Date.now() - r.t0)}` : ''}${r.lastMs ? ` (last time ${dur(r.lastMs)})` : ''}${r.quiet ? ` · no output for ${dur(r.quiet * 1000)}, still running` : ''}`;
+const ciWhere = (r) => (r.host ? `on ${esc(r.host)}` : r.runner === 'local' ? 'here' : r.runner === 'remote' && !r.t1 ? 'on a build Mac, once one is free' : '');
 // the session that works on a gate fix, or did since the run was red (t): then the board offers nothing more to do about
 // that run. One that only sits in the fix's folder, from the fix before, does not count
 function ciFixSession(view, here, milestone, t) {

@@ -451,6 +451,8 @@ With a `localCi:` block in `openspec/config.yaml` (`gate`, optional `precheck`, 
 see the skill's config snippet), an approval merges staging into `local-ci` instead of main, and `ci.mjs` queues a
 run of that revision. One scheduler per repository (git common dir) runs in the main checkout's project:
 
+- **The script:** the gate goes through the proxy `tools/run-tests.sh` (ticket workflow skill, `references/test-scripts.md`).
+  The review warns when a milestone changes the script behind it and that version never ran green.
 - **A run:** the precheck, then the gate, in the detached worktree `<project>.worktrees/local-ci` (ignored build
   caches stay), with its own `TMPDIR`, `OPENSPEC_LOCAL_CI=1`, `OPENSPEC_CI_RUN`, `OPENSPEC_CI_SLOT`, `OPENSPEC_CI_REV`,
   in a process group of its own that is killed when it ends. One run at a time; with `parallel: true` and ☁ Remote on,

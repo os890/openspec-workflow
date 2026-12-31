@@ -225,7 +225,7 @@ export const fixOver = (status, milestone) => !!status?.runs?.some((r) => r.stat
 
 // the full gates running right now, for the project's card on the overview (from status())
 export const gatesRunning = (status) => (status?.runs ?? []).filter((r) => r.state === 'running')
-  .map((r) => ({ id: r.id, milestones: r.milestones ?? [], phase: r.phase ?? null, t0: r.t0 ?? null, host: r.host ?? null, progress: r.progress ?? null, lastMs: r.lastMs ?? null }));
+  .map((r) => ({ id: r.id, milestones: r.milestones ?? [], phase: r.phase ?? null, t0: r.t0 ?? null, runner: r.runner ?? null, host: r.host ?? null, progress: r.progress ?? null, quiet: r.quiet ?? 0, lastMs: r.lastMs ?? null }));
 
 // how far a running gate is (0-99 %): how much of the last green run's output it has printed already. Works for any
 // command; the order does not matter (parallel steps), nor do numbers (test counters, times, ports)
@@ -234,6 +234,40 @@ export function progressOf(text, reference) {
   const now = lineCounts(text); let seen = 0, all = 0;
   for (const [l, n] of lineCounts(reference)) { all += n; seen += Math.min(n, now.get(l) ?? 0); }
   return all ? Math.min(99, Math.floor((seen / all) * 100)) : null;
+}
+
+// ---------------------------------------------------------------- the test proxy
+// tools/run-tests.sh in a project (the ticket workflow skill's references/run-tests.sh): its lines "## tests …" are all
+// the dashboard has to know of the project's test script
+// how long a running gate has printed nothing, in seconds (0: less than a minute): as the proxy says in its last line,
+// else since the log was written last
+export function quietOf(text, mtimeMs, now = Date.now()) {
+  const last = text.trimEnd().split('\n').at(-1).match(/^## tests quiet (\d+)s$/);
+  const s = (last ? Number(last[1]) : 0) + Math.max(0, (now - mtimeMs) / 1000);
+  return s >= 60 ? Math.round(s) : 0;
+}
+export const proxied = (gate) => { const m = String(gate ?? '').match(/(\S*run-tests\.sh)\b[^\n]*?\s--\s+(\S[^\n]*)/); return m ? { proxy: m[1].replace(/^\.\//, ''), command: m[2].trim() } : null; };
+const versionOf = (text) => Number(String(text).match(/^# run-tests (\d+)\b/m)?.[1]) || null;
+let shipped;
+const shippedVersion = () => { if (shipped === undefined) try { shipped = versionOf(fs.readFileSync(new URL('../../skills/openspec-ticket-workflow/references/run-tests.sh', import.meta.url), 'utf8')); } catch { shipped = null; } return shipped; };
+// for the review of a revision whose gate runs through the proxy: { file, unproven, outdated }. unproven: it brings
+// another version of the gate's script than main has, and none like it ever ran green, in a gate or in a session
+// (test-runs.tsv, written by the proxy)
+export async function gateScript(root, rev) {
+  const gate = parseConfig((await ask(root, ['show', `${rev}:openspec/config.yaml`])).out)?.gate, p = proxied(gate);
+  if (!p) return null;
+  const file = p.command.split(/\s+/)[0].replace(/^\.\//, '');
+  const blob = async (at) => { const r = await ask(root, ['rev-parse', '--verify', '-q', `${at}:${file}`]); return r.code === 0 ? r.out.trim() : null; };
+  const v = versionOf((await ask(root, ['show', `${rev}:${p.proxy}`])).out), outdated = !!v && v < (shippedVersion() ?? 0);
+  const now = await blob(rev);
+  if (!now) return { file, unproven: false, outdated }; // a program, no script of the project
+  let proven = now === await blob(`refs/heads/${await mainBranch(root)}`);
+  if (!proven) {
+    const f = await files(root);
+    try { proven = fs.readFileSync(path.join(f.dir, 'test-runs.tsv'), 'utf8').split('\n').some((l) => { const [, code, b, cmd] = l.split('\t'); return code === '0' && b === now && cmd === p.command; }); } catch { /* none yet */ }
+    for (const r of proven ? [] : (await loadState(root)).runs.filter((x) => x.state === 'green' && !x.skipped).slice(-20)) if (await blob(r.rev) === now) { proven = true; break; }
+  }
+  return { file, unproven: !proven, outdated };
 }
 
 // ---------------------------------------------------------------- the branch
@@ -274,7 +308,7 @@ const ANSI = /\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g;
 // lines that say what failed (cargo, rustc, Jest/Vitest/Karma, Playwright, JUnit/Maven, pytest, generic shells)
 const FAIL_LINE = /^\s*(?:FAIL(?:ED)?\b|✘|✗|×\s|\[FAIL\]|ERROR\b|error(?:\[[A-Z]?\d+\])?:)|\bFAILED\b|\bpanicked at\b|^\s*(?:AssertionError|Error):|^\s*\d+\)\s.*›|Tests? run:.*Failures: [1-9]|\btest result: FAILED|^\s*\d+ failed\b|\bnpm ERR!|ELIFECYCLE|exited with code [1-9]/;
 // lines that say only that something failed, not what: shown, but not used to tell two failures apart
-const GENERIC = /^(?:test result: FAILED.*|FAILED|failures:|error: (?:test failed|could not compile .*|recipe for target .* failed|process didn't exit successfully.*)|\d+ failed.*|ELIFECYCLE.*|npm ERR!.*|.*exited with code \d+.*|ERROR)$/i;
+const GENERIC = /^(?:test result: FAILED.*|FAILED|failures:|error: (?:test failed|could not compile .*|recipe for target .* failed|process didn't exit successfully.*)|\d+ failed.*|ELIFECYCLE.*|npm ERR!.*|.*exited with code \d+.*|ERROR|(?:[A-Z]+ )*TESTS? FAILED)$/i;
 export function normalise(line) {
   return String(line).replace(ANSI, '').replace(/\r/g, '')
     .replace(/\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d)?(\.\d+)?Z?\b/g, 'T')
@@ -717,10 +751,12 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
   let ref = null;
   async function progress(run, all) {
     const last = all.findLast((x) => x.state === 'green' && x.log && x.t0 && x.t1);
-    if (!last || !run.log) return {};
-    if (ref?.log !== last.log) ref = { log: last.log, text: await fsp.readFile(last.log, 'utf8').catch(() => '') };
+    if (!run.log) return {};
     const text = await fsp.readFile(run.log, 'utf8').catch(() => '');
-    return { progress: progressOf(text, ref.text), lastMs: last.t1 - last.t0 };
+    const quiet = text ? quietOf(text, (await fsp.stat(run.log).catch(() => null))?.mtimeMs ?? Date.now()) : 0;
+    if (!last) return { quiet };
+    if (ref?.log !== last.log) ref = { log: last.log, text: await fsp.readFile(last.log, 'utf8').catch(() => '') };
+    return { quiet, progress: progressOf(text, ref.text), lastMs: last.t1 - last.t0 };
   }
   async function status() {
     const cfg = config(root);
@@ -763,7 +799,7 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     poke(0);
     try { // the board follows a running gate's progress
       const s = await loadState(root), now = [];
-      for (const r of s.runs) if (r.state === 'running') now.push(`${r.id}:${(await progress(r, s.runs)).progress}`);
+      for (const r of s.runs) if (r.state === 'running') { const p = await progress(r, s.runs); now.push(`${r.id}:${p.progress}:${Math.floor(p.quiet / 60)}`); };
       if (now.join() !== shown) { shown = now.join(); if (!closed) onChange(); }
     } catch { /* the next round */ }
   }, pollMs);

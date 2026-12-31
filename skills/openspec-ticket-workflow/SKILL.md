@@ -34,6 +34,10 @@ If the project does not have these yet, run **Setup** first.
    one OpenSpec change = one ticket = one commit."
 5. Set up the cleanup of build output: read [references/cleanup.md](references/cleanup.md), look at what this project's
    builds and tests leave behind and how it grows, and propose a cleanup script to the user.
+6. Let the tests run through the proxy `tools/run-tests.sh`, and check the project's test script against the rules there:
+   [references/test-scripts.md](references/test-scripts.md).
+
+A project that was set up earlier may lack steps 5 and 6: offer them to the user.
 
 ## Picking the next ticket
 
@@ -345,6 +349,8 @@ localCi:
 
 - **Before the review:** a milestone runs the targeted checks of its tickets, not the full gate. Hand it over once its
   last row is archived and they are green. Never run the full gate yourself to be sure: it runs on local-ci.
+  One exception: a milestone that changes the gate's script runs it completely once before the handover
+  ([references/test-scripts.md](references/test-scripts.md)).
 - **After the approval:** the dashboard merges the reviewed staging into `local-ci` and queues a run of that revision:
   in a worktree of its own (`<project>.worktrees/local-ci`), one run after the other, the precheck first. Green:
   exactly that revision goes into main. Every approved revision gets its own run, except one
@@ -365,6 +371,7 @@ localCi:
   board warns). When the board says a build Mac lacks a tool of `requires`, set it up on that machine over ssh with
   the user's own login, after asking the user what to install (the offload key cannot install anything). On a Mac paired
   through the node app use `offload.mjs topic <name> '<title>' -- '<commands>'` instead: its user accepts it there.
+- **The gate goes through the proxy** `tools/run-tests.sh` ([references/test-scripts.md](references/test-scripts.md)).
 - **The gate must stand two runs at once** (two runs, or a run next to a session's checks): no fixed image or
   container names, volumes, networks, ports or paths outside the checkout; derive them from the checkout folder or
   from `OPENSPEC_CI_SLOT`. Every run has `OPENSPEC_LOCAL_CI=1`, `OPENSPEC_CI_RUN`, `OPENSPEC_CI_SLOT` (`local` or

@@ -73,6 +73,12 @@ The formats of the ticket workflow (`openspec-ticket-workflow` skill, `reference
 check boxes and `verify:` criteria, `openspec/roadmap.md` with ordered rows and milestones, drafts in
 `openspec/backlog/`, an optional parking-lot change. Without a roadmap it still shows the changes and their tasks.
 
+The project's tests run through a proxy, `tools/run-tests.sh`, the only script the dashboard has to know: it prints when
+the tests start and end (chart "Cycle time per change"), when they print nothing for minutes, and the result. The
+`openspec-ticket-workflow` skill has it, with the rules for test scripts (`references/test-scripts.md`). Offer it when you
+onboard or set up a project, or when its test times are missing. Without it only the times that known test runners print
+are found.
+
 ## Where its state lives
 
 Outside the projects, in `$XDG_STATE_HOME/openspec-dashboard/` (default `~/.local/state/openspec-dashboard/`): the

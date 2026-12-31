@@ -4990,7 +4990,10 @@ const handle = async (req, res) => {
       try {
         const cx = await ciFor(p.root), target = cx ? ci.BRANCH : null;
         if (cx) await ci.ensureBranch(cx.root);
-        if (req.method === 'GET' && url.pathname === '/api/review') return json(res, await review.view(p.root, q.get('branch'), { target }));
+        if (req.method === 'GET' && url.pathname === '/api/review') {
+          const v = await review.view(p.root, q.get('branch'), { target });
+          return json(res, cx && v?.head ? { ...v, gateScript: await ci.gateScript(cx.root, v.head).catch(() => null) } : v);
+        }
         if (req.method === 'GET' && url.pathname === '/api/review/file') return json(res, await review.file(p.root, { base: q.get('base'), head: q.get('head'), path: q.get('path'), from: q.get('from') }));
         if (req.method !== 'POST' || !['/api/review/comment', '/api/review/decide'].includes(url.pathname)) { res.writeHead(404); return res.end('not found'); }
         const origin = req.headers.origin;
