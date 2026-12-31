@@ -182,6 +182,24 @@ test('remote on without a build Mac: the run falls back to this computer and the
   } finally { await c.close(); }
 });
 
+test('a run uses the gate of its revision, not the one the main folder has just then', async () => {
+  const { dir } = repo();
+  commit(dir, 'ok', 'start');
+  await ci.ensureBranch(dir);
+  const f = path.join(dir, 'openspec', 'config.yaml'), was = fs.readFileSync(f, 'utf8');
+  git(dir, 'checkout', '-q', 'local-ci');
+  fs.writeFileSync(f, was.replace('gate: sh gate.sh', 'gate: echo of-the-revision'));
+  const rev = commit(dir, 'fail a::b', 'M1 with another gate');
+  git(dir, 'checkout', '-q', 'main');
+  assert.equal(fs.readFileSync(f, 'utf8'), was);
+  const c = ci.create(dir, { pollMs: 200 });
+  try {
+    await c.enqueue({ rev, milestones: ['M1'] });
+    const r = runOf(await until(c, (x) => ['green', 'red'].includes(runOf(x, 1)?.state)), 1);
+    assert.equal(r.state, 'green');
+    assert.match(fs.readFileSync(r.log, 'utf8'), /^of-the-revision$/m);
+  } finally { await c.close(); }
+});
 test('a running gate says where it runs: waiting for a build Mac, on it, or here after all', async () => {
   const { dir } = repo();
   commit(dir, 'ok', 'start');

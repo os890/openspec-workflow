@@ -460,8 +460,10 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
       Object.assign(run, { state: 'running', phase: 'prepare', t0: Date.now(), heldBy: null });
       await save();
       const job = { id: run.id };
+      // its own gate: the main folder may have another one (an older branch, changes that are not committed)
+      const own = parseConfig((await ask(root, ['show', `${run.rev}:openspec/config.yaml`])).out) ?? cfg;
       started.add(job);
-      job.done = new Promise((r) => setImmediate(r)).then(() => start(run.id, cfg, s.remote))
+      job.done = new Promise((r) => setImmediate(r)).then(() => start(run.id, own, s.remote))
         .catch((e) => { live.delete(run.id); log(`local CI: ${e.message}`); }).finally(() => started.delete(job));
       if (s.runs.filter((x) => x.state === 'running').length >= max) break;
     }
