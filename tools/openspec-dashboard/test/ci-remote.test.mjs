@@ -46,6 +46,12 @@ describe('local CI on a build Mac', { concurrency: 3, skip: process.platform !==
     assert.ok(!fs.existsSync(tmp));
   });
 
+  test('a run there has the usual permissions, enough open files and a temp path without a double slash', async () => {
+    const r = await go({ command: `ulimit -Sn 256; export TMPDIR='${base}/'; ` + stepScript({ gate: 'echo "$(umask) $(ulimit -n) $TMPDIR"' }) });
+    assert.equal(r.code, 0, r.fallback ?? r.out);
+    assert.match(r.out, new RegExp(`^0?22 65536 ${base}/osd-ci-0-\\w+$`, 'm'));
+  });
+
   test('timeoutMin ends a run there: red, not "lost"', async () => {
     const mark = path.join(base, 'went-on');
     const r = await go({ command: `echo up; sleep 8; touch '${mark}'`, timeoutMin: 0.05 });
@@ -73,6 +79,52 @@ describe('local CI on a build Mac', { concurrency: 3, skip: process.platform !==
     assert.equal(r.code, 0, r.fallback ?? r.out);
     assert.match(r.out, /^abc$/m);
     assert.deepEqual(r.out.split('\n').filter((l) => l.startsWith('./')).map((l) => l.normalize()), ['./.gitignore', './a.txt', './src/ü b.txt', './target/cache']);
+  });
+
+  test("the project's cleanup runs there after a green and a red gate, and changes neither the result nor the failures", async () => {
+    const root = project();
+    fs.mkdirSync(path.join(root, 'openspec'));
+    fs.writeFileSync(path.join(root, '.gitignore'), 'target/\n');
+    fs.writeFileSync(path.join(root, 'openspec', 'config.yaml'), "cleanup:\n  run: 'rm -rf target; echo \"FAIL no, it is the cleanup in $OPENSPEC_CLEANUP $OPENSPEC_CI_SLOT\"; exit 4'\n");
+    execFileSync('git', ['-C', root, 'add', '.']);
+    execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'x']);
+    const rev = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    for (const [gate, code] of [['mkdir -p target; echo ok', 0], ['mkdir -p target; echo bad; exit 3', 3]]) {
+      let gateLog = '', note = ''; const phases = [];
+      const r = await offloadRunner(offload)({ root, run: { id: 9, rev }, cfg: { gate, timeoutMin: 5, requires: [] }, write: (d) => { gateLog += d; }, note: (d) => { note += d; }, phase: (p) => phases.push(p), entry: {} });
+      assert.deepEqual([r.code, r.failedPhase], [code, code ? 'gate' : undefined], r.fallback ?? gateLog + note);
+      assert.deepEqual(phases, ['upload', 'gate', 'cleanup']);
+      assert.match(gateLog, new RegExp(`gate exit ${code}`));
+      assert.doesNotMatch(gateLog, /cleanup/);
+      assert.match(note, /FAIL no, it is the cleanup in local-ci remote\n# ── cleanup exit 4 · -?\d+ GB freed/);
+      const work = path.join(home, '.openspec-offload', 'work');
+      const [dir] = fs.readdirSync(work).filter((d) => fs.existsSync(path.join(work, d, 'openspec', 'config.yaml')));
+      assert.ok(dir && !fs.existsSync(path.join(work, dir, 'target')), 'the build output is gone there');
+    }
+  });
+
+  test('images that lost their tag in the run go, those from before stay, and the VM is trimmed', () => {
+    const run = (podman) => {
+      const h = fs.mkdtempSync(path.join(base, 'img-')), log = path.join(h, 'log');
+      fs.writeFileSync(path.join(h, 'untagged'), 'other\n'); fs.writeFileSync(log, '');
+      exe(path.join(h, 'podman'), `#!/bin/sh\n${podman}\ncase "$1" in images) cat '${h}/untagged' ;; *) echo "$*" >> '${log}' ;; esac\n`);
+      const cmd = stepScript({ gate: `printf 'new2\\nother\\nnew1\\n' > '${h}/untagged'` }, {}, { run: `echo "limit $LIMIT_GB" >> '${log}'`, timeoutMin: 1 });
+      execFileSync('/bin/zsh', ['-c', cmd], { env: { HOME: h, PATH: `${h}:/usr/bin:/bin`, TMPDIR: h }, stdio: 'pipe' });
+      return fs.readFileSync(log, 'utf8').trim().split('\n');
+    };
+    assert.deepEqual(run(''), ['limit 1', 'rmi new1 new2', 'machine ssh sudo fstrim -av']);
+    assert.deepEqual(run(`[ -f "$0.up" ] || { touch "$0.up"; exit 1; }`), ['limit 1'], 'not known what was there before: nothing is removed');
+  });
+
+  test('a cleanup that hangs is ended, a stopped run does none', async () => {
+    const hang = await go({ command: stepScript({ gate: 'true' }, {}, { run: 'sleep 60; echo late', timeoutMin: 0.03 }) });
+    assert.equal(hang.code, 0, hang.fallback ?? hang.out);
+    assert.match(hang.out, /cleanup exit 142/);
+    const mark = path.join(base, 'cleaned');
+    const r = await go({ command: stepScript({ gate: 'echo up; sleep 20' }, {}, { run: `touch '${mark}'`, timeoutMin: 1 }), timeoutMin: 0.05 });
+    assert.equal(r.code, 124);
+    await new Promise((x) => setTimeout(x, 3000));
+    assert.ok(!fs.existsSync(mark));
   });
 
   test('stopped before the command starts: it never starts', async () => {

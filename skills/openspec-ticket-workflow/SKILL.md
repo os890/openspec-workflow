@@ -363,7 +363,8 @@ localCi:
 - **Never** merge into `local-ci` or main yourself.
 - **Remote:** with ☁ Remote on, runs go to a build Mac (the dashboard's offload), and run here when none answers (the
   board warns). When the board says a build Mac lacks a tool of `requires`, set it up on that machine over ssh with
-  the user's own login, after asking the user what to install (the offload key cannot install anything).
+  the user's own login, after asking the user what to install (the offload key cannot install anything). On a Mac paired
+  through the node app use `offload.mjs topic <name> '<title>' -- '<commands>'` instead: its user accepts it there.
 - **The gate must stand two runs at once** (two runs, or a run next to a session's checks): no fixed image or
   container names, volumes, networks, ports or paths outside the checkout; derive them from the checkout folder or
   from `OPENSPEC_CI_SLOT`. Every run has `OPENSPEC_LOCAL_CI=1`, `OPENSPEC_CI_RUN`, `OPENSPEC_CI_SLOT` (`local` or

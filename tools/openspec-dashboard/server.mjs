@@ -4682,7 +4682,42 @@ const json = (res, body) => { res.writeHead(200, { 'content-type': 'application/
 // (no DNS rebinding), and only requests from such a page (same Origin, token header) may start anything.
 const OWN_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, `[::1]:${PORT}`]);
 // ---------------------------------------------------------------- build Macs (offload.mjs; with --agent, macOS)
+const nodeWork = { pairing: null, tasks: [] }; // Macs with openspec-node.pl: the pairing that waits, and what is being set up there
+const nodeView = () => ({ pairing: nodeWork.pairing && (({ address, host, user, code, state, why }) => ({ address, host, user, code, state, why }))(nodeWork.pairing), tasks: nodeWork.tasks });
+function nodeTask(name, title, work) {
+  if (nodeWork.tasks.some((t) => t.host === name && !t.t1)) throw httpError(409, `${name} is still busy with the last topic.`);
+  const t = { host: name, title, state: 'asked', out: '', t0: Date.now(), t1: null, code: null, why: null };
+  nodeWork.tasks = [t, ...nodeWork.tasks.filter((x) => x.host !== name)];
+  work({ onState: (s) => { t.state = s; }, onData: (d) => { t.out = (t.out + d).slice(-12000); } })
+    .then((r) => { t.code = r?.code ?? r; t.state = t.code === 0 ? 'done' : 'failed'; if (t.code) t.why = `exit code ${t.code}`; }, (e) => { t.state = 'failed'; t.why = e.message; })
+    .finally(() => { t.t1 = Date.now(); });
+  return nodeView();
+}
 async function offloadAction(b) {
+  const name = String(b.name ?? '');
+  if (b.action === 'node-app') { const r = offload.nodeApp(); execFile('open', ['-R', r.dir], () => {}); return r; }
+  if (b.action === 'pair') {
+    const address = String(b.address ?? ''), port = Number(b.port) || 80, w = nodeWork.pairing;
+    if (w && (w.state === 'waiting' || w.state === 'accepted') && w.address === address && w.port === port) return nodeView(); // clicked twice: the one that waits
+    w?.cancel();
+    const p = await offload.askPairing(address, port);
+    const mine = nodeWork.pairing = { ...p, state: 'waiting', why: null };
+    p.done.then((r) => { mine.state = r.ok ? 'accepted' : 'failed'; mine.why = r.why ?? null; });
+    return nodeView();
+  }
+  if (b.action === 'pair-cancel') { nodeWork.pairing?.cancel(); nodeWork.pairing = null; return nodeView(); }
+  if (b.action === 'pair-confirm') {
+    const p = nodeWork.pairing;
+    if (p?.state !== 'accepted' || b.code !== p.code) throw httpError(409, 'No pairing that was accepted there.');
+    nodeWork.pairing = null;
+    return offload.addPaired(p);
+  }
+  if (b.action === 'node-setup') return nodeTask(name, 'Set up as a build Mac', (o) => offload.setupNode(name, o));
+  if (b.action === 'node-topic') {
+    const title = String(b.title ?? '').trim(), script = String(b.script ?? '');
+    if (!title || !script.trim()) throw httpError(400, 'A topic needs a title and its commands.');
+    return nodeTask(name, title, (o) => offload.topic(name, { title, script, ...o }));
+  }
   if (b.action === 'on' || b.action === 'off') return offload.setOn(b.action === 'on');
   if (b.action === 'probe') return offload.probe(String(b.address ?? ''), Number(b.port) || 22);
   if (b.action === 'add') return offload.addHost({ address: String(b.address ?? ''), user: b.user ? String(b.user) : undefined, port: Number(b.port) || 22, fingerprint: String(b.fingerprint ?? '') || undefined });
@@ -4916,7 +4951,7 @@ const handle = async (req, res) => {
         const c = await ciFor(p.root);
         if (req.method === 'GET' && url.pathname === '/api/ci') {
           const out = c ? await c.status() : null;
-          if (out && out.remote && AGENT) { try { const v = await offload.view({}); out.hosts = (v.hosts ?? []).map((h) => ({ name: h.name ?? h.address, ok: !!h.health?.ok, err: h.health?.err ?? null, missing: offload.missingTools(h.health?.info, out.requires) })); } catch { /* no build Macs */ } }
+          if (out && out.remote && AGENT) { try { const v = await offload.view({}); out.hosts = await Promise.all((v.hosts ?? []).map(async (h) => ({ name: h.name ?? h.address, ok: !!h.health?.ok, err: h.health?.err ?? null, node: !!h.node, tool: path.join(HERE, 'offload.mjs'), missing: await offload.lacksNow(h, h.health, out.requires) }))); } catch { /* no build Macs */ } }
           return json(res, out);
         }
         if (!c) throw Object.assign(new Error('Local CI is off: openspec/config.yaml has no localCi block.'), { status: 404 });
@@ -4962,7 +4997,7 @@ const handle = async (req, res) => {
     }
     if (url.pathname === '/api/offload') { // build Macs: builds and tests elsewhere in the LAN, here when none answers (offload.mjs)
       if (!AGENT || req.headers['x-osd-token'] !== TOKEN || process.platform !== 'darwin') { res.writeHead(403); return res.end('forbidden'); }
-      try { return json(res, req.method === 'POST' ? await offloadAction(await readBody(req)) : { ...(await offload.view({ fresh: url.searchParams.has('fresh'), wait: url.searchParams.has('fresh') })), ...(url.searchParams.has('discover') ? { found: await offload.discover() } : {}) }); }
+      try { return json(res, req.method === 'POST' ? await offloadAction(await readBody(req)) : { ...(await offload.view({ fresh: url.searchParams.has('fresh'), wait: url.searchParams.has('fresh') })), ...nodeView(), ...(url.searchParams.has('discover') ? { found: await offload.discover() } : {}) }); }
       catch (e) { res.writeHead(e.status ?? 400, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: e.message })); }
     }
     if (url.pathname === '/api/usage') {

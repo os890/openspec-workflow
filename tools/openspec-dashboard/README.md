@@ -105,8 +105,19 @@ Diagrams: [the overview](../../diagrams/build-macs-overview.svg) (high level, fo
   it; application firewall and stealth mode on. A build can still run any code there (that is what a build does), so
   only this Mac's key is allowed. `bash offload-remote.sh uninstall` on the build Mac removes the key, the SSH and packet
   filter rules and the Bonjour entry.
+- **An optional build Mac** (`openspec-node.pl`; `node-app`, `pair`, `pair-confirm`, `pair-cancel`, `node-setup`, `node-topic` as
+  `action`): an app that is started by hand there, Perl and macOS's own `sshd` only, port 80 without administrator rights.
+  - **Pairing**: this Mac sends its public key, the app its host key; both show a code of 100 bits of the two keys, and both
+    users confirm it. One request at a time, only from private addresses.
+  - **Tunnel**: `SSH-…` on the port goes to an `sshd -i` of the app's own (host key, rules and paired keys in
+    `~/.openspec-offload/node`; keys only, no pty, no forwarding), so builds use it like any build Mac.
+  - **Topics**: `topic-open` waits for the yes at the app's terminal; then `topic-put` (a file) and `topic-run` (a script) work as
+    that user until `topic-close`, `e` there, or two hours. The yes covers whatever the topic runs, not only what its text
+    says; everything is shown and logged. `sudo` asks at the app (`SUDO_ASKPASS`).
+  - **Without a topic** only the offload commands work. A build can still run any code there, as on every build Mac.
 - **CLI**: `node offload.mjs on | off | status | doctor | discover | key | bundle [dir] | setup-script [file] | add <host> [--user u]
-  [--name n] [--yes] | remove <name> | run -- '<command>'`.
+  [--name n] [--yes] | node-app [dir] | pair <host> [--port 80] | setup <name> | has <name> '<tools>' | topic <name> '<title>' [--file f] -- '<commands>' |
+  topic-open, topic-put, topic-run, topic-close | remove <name> | run -- '<command>'`.
 
 **Load of the computer** (header, next to the project list): CPU, memory and network over the last 2 minutes
 (`GET /api/system`, `system.mjs`; macOS and Linux), sampled every 2 seconds while a page shows it; the pulse icon hides and shows it (kept in the browser).
@@ -460,7 +471,10 @@ run of that revision. One scheduler per repository (git common dir) runs in the 
 - **Cleanup:** the project's `cleanup:` (`run`, `timeoutMin`, default 10) in `openspec/config.yaml`, also without local CI:
   a script for what builds leave behind. `OPENSPEC_CLEANUP` says where it runs: `local-ci` (in that worktree after a run
   here; its output is in the run's log), `project` (after an approval, in the main folder and the worktrees, once no
-  session works there), `worktree` (before a finished one is removed). Its exit code changes no result. Not on build Macs.
+  session works there), `worktree` (before a finished one is removed). Its exit code changes no result. After a run on a build Mac it runs there, in that
+  run's folder (`local-ci`, `OPENSPEC_CI_SLOT=remote`), green or red, with `LIMIT_GB=1` for a script
+  that has a size limit; then the images that lost their tag during the run are removed (no others) and the Podman VM's free
+  space goes back to macOS. A stopped run ends without it.
 - **Disk check** (`disk.mjs`, with `--agent`, also without local CI): the size of the project's folder with its worktrees is
   recorded when a milestone starts (`<git common dir>/openspec-dashboard/disk/<id>`, in KB) and compared once it is in main
   and the cleanup ran. More than `warnGb` (in `cleanup:`, default 10) shows a warning on the project's card and board

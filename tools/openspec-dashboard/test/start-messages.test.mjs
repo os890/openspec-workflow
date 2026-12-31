@@ -10,7 +10,7 @@ const from = src.indexOf('const MS_RULES = '), to = src.indexOf('\nconst msFill'
 const { MS_GO, MS_RULES, MS_ASK, MS_TESTS } = new Function(`${src.slice(from, to)}\nreturn { MS_GO, MS_RULES, MS_ASK, MS_TESTS };`)();
 
 test('every message that starts work ends with the rules', () => {
-  const work = MS_GO.filter((a) => a[2].startsWith('/goal '));
+  const work = MS_GO.filter((a) => a[2].startsWith('/goal ') && a[1] !== 'Set up the build Mac'); // that one changes no project
   assert.deepEqual(work.map((a) => a[1]), ['Start / continue', 'Start in parallel', 'Gate fix', 'Rework']);
   for (const a of work) assert.ok(a[2].endsWith(MS_RULES + MS_ASK + MS_TESTS), a[1]);
   for (const f of ['CLAUDE.md', 'AGENTS.md', 'openspec/config.yaml', 'openspec-ticket-workflow']) assert.ok(MS_RULES.includes(f), f);
@@ -30,6 +30,15 @@ test('the workflow for new projects asks for affected tests per ticket, not for 
   assert.match(snippet, /\(3\) the ticket's affected tests green;/);
   assert.match(read('../../../skills/openspec-ticket-workflow/SKILL.md'), /^## Which tests to run when$/m);
   assert.match(read('../../../skills/openspec-ticket-workflow/SKILL.md'), /^## Questions first$/m);
+});
+
+test('a build Mac that lacks tools: one topic, accepted there, and nothing changed here', () => {
+  const nodeHow = new Function(`${src.match(/^const nodeHow = .*$/m)[0]}\nreturn nodeHow;`)();
+  const tpl = MS_GO.find((a) => a[1] === 'Set up the build Mac')[2], h = { name: 'mini', node: true, tool: '/a b/offload.mjs' };
+  const text = msFill(tpl, { id: '', title: '' }, { host: h.name, missing: 'cargo, pnpm', tool: h.tool, how: nodeHow(h) });
+  assert.match(text, /^\/goal set up the build Mac mini .*lacks at least: cargo, pnpm\..*exactly one topic: node "\/a b\/offload\.mjs" topic mini /);
+  assert.doesNotMatch(text, /[\n{}]/); // typed into a terminal as one line
+  assert.match(nodeHow({ ...h, node: false }), /over ssh with my own login/);
 });
 
 const fillFrom = src.indexOf('const msVals = '), fillTo = src.indexOf('const msMemKey = ');

@@ -31,6 +31,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 
 export const BRANCH = 'local-ci';
 const GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', '-c', 'core.quotePath=false', '--no-pager'];
@@ -82,7 +83,8 @@ export function warnGb(root) {
   try { return Number(parseBlock(fs.readFileSync(path.join(root, 'openspec', 'config.yaml'), 'utf8'), 'cleanup')?.warnGb) || 10; } catch { return 10; }
 }
 // runs it in dir, a checkout nothing works in now. where (OPENSPEC_CLEANUP): local-ci (after a run, in its worktree),
-// project (after an approval), worktree (before a finished one is removed). It never changes a result: → its exit code
+// project (after an approval), worktree (before a finished one is removed). It never changes a result: → its exit code.
+// On a build Mac it is part of the run's script there (stepScript), also as local-ci
 export async function cleanup(root, dir, where, write = () => {}, entry = {}, env = {}) {
   const cfg = cleanupConfig(root);
   if (!cfg) return null;
@@ -449,7 +451,7 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
     try {
       const run = (await loadState(root)).runs.find((x) => x.id === id);
       write(`# local CI run #${id}: ${run.rev.slice(0, 12)} ${run.subject}\n# milestones: ${run.milestones.join(', ') || '—'}\n`);
-      const ctx = { root, run, cfg, write, phase, entry, remoteOn };
+      const ctx = { root, run, cfg, write, note: (d) => out.write(d), phase, entry, remoteOn };
       // one run per runner: with two at once (parallel), the second one runs here
       const useRemote = remote && remoteOn && ![...live.entries()].some(([k, e]) => k !== id && e.runner === 'remote');
       entry.runner = useRemote ? 'remote' : 'local';
@@ -465,7 +467,8 @@ export function create(root, { onChange = () => {}, log = () => {}, remote = nul
       write(`\n# local CI: ${e.message}\n`); result = { code: 1, runner: 'local', error: e.message };
     }
     if (partial && isFailLine(partial)) failures.push(partial.replace(ANSI, '').slice(0, 400));
-    // the project's cleanup, while the run still holds its worktree; what it prints is no failure of the gate
+    // the project's cleanup, while the run still holds its worktree; what it prints is no failure of the gate (a run on a
+    // build Mac did it there)
     const stopped = entry.stopped;
     if (result.runner === 'local' && !stopped && !closed && fs.existsSync(worktreeDir(root, 'local'))) {
       await phase('cleanup');
@@ -761,27 +764,60 @@ export const runEnv = (run, slot) => ({ OPENSPEC_LOCAL_CI: '1', OPENSPEC_CI_RUN:
 // ---------------------------------------------------------------- the remote runner (a build Mac of offload.mjs)
 // the steps as one shell script with markers ("# ── gate: …", "# ── gate exit 1"): the board follows the step, and the
 // failed one is known. → the result, or { fallback } when no build Mac takes it (the run goes on here).
-export function stepScript(cfg, env = {}) {
+// clean ({ run, timeoutMin }, the project's cleanup) runs there after the steps, green or red, and changes no exit code; a
+// stopped run ends without it, and the next run's cleanup takes what it left.
+// A build Mac keeps only what makes the next run quick: LIMIT_GB=1 for a cleanup with a size limit, then the images that
+// lost their tag during this run go (never the ones that were untagged before: other projects') and the VM's free space
+// goes back to macOS. Not while another build runs there.
+const LIMITED = `$t = shift; $p = fork // die; if (!$p) { setpgrp 0, 0; exec @ARGV; exit 127 }
+sub over { kill "TERM", -$p; sleep 1; kill "KILL", -$p; exit $_[0] }
+$SIG{ALRM} = sub { over(142) }; $SIG{TERM} = $SIG{INT} = $SIG{HUP} = sub { over(143) };
+alarm $t; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)`; // macOS has no timeout command
+const UNTAGGED = 'podman images -q --no-trunc --filter dangling=true';
+const IMAGES_BEFORE = `${UNTAGGED} > "$osd_tmp/untagged" 2>/dev/null || rm -f "$osd_tmp/untagged"; `;
+const IMAGES_AFTER = `if [ -f "$TMPDIR/untagged" ] && [ "$(ls "$HOME/.openspec-offload/jobs" 2>/dev/null | wc -l)" -le 1 ] && ${UNTAGGED} > "$TMPDIR/untagged-now"; then
+  sort -u "$TMPDIR/untagged" > "$TMPDIR/before"; sort -u "$TMPDIR/untagged-now" | comm -13 "$TMPDIR/before" - > "$TMPDIR/new"
+  echo "cleanup: $(wc -l < "$TMPDIR/new" | tr -d ' ') image(s) lost their tag in this run"
+  xargs podman rmi < "$TMPDIR/new" >/dev/null
+  podman machine ssh sudo fstrim -av
+fi`;
+export function stepScript(cfg, env = {}, clean = null) {
   const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
   const steps = [cfg.precheck && ['precheck', cfg.precheck], ['gate', cfg.gate]].filter(Boolean);
   // a temp folder of its own there too, gone after the run (also when it is stopped)
   const run = String(env.OPENSPEC_CI_RUN ?? '').replace(/\D/g, '') || '0';
-  const tmp = `osd_tmp=$(mktemp -d "\${TMPDIR:-/tmp}/osd-ci-${run}-XXXXXX") || exit 1; export TMPDIR="$osd_tmp"; trap 'rm -rf "$osd_tmp"' EXIT; trap 'exit 143' TERM INT HUP; `;
+  // like a run here: the usual permissions and enough open files (the build Mac's own files are private, and macOS starts
+  // programs with 256); macOS's TMPDIR ends with a slash, and a path with two of them is another one for some tests
+  const tmp = `umask 022; ulimit -n 65536 2>/dev/null; osd_tmp=\${TMPDIR:-/tmp}; osd_tmp=$(mktemp -d "\${osd_tmp%/}/osd-ci-${run}-XXXXXX") || exit 1; export TMPDIR="$osd_tmp"; trap 'rm -rf "$osd_tmp"' EXIT; trap 'exit 143' TERM INT HUP; `;
   const exp = Object.entries(env).filter(([k]) => k !== 'TMPDIR').map(([k, v]) => `export ${k}=${q(v)}; `).join('');
-  return tmp + exp + steps.map(([name, cmd]) => `echo ${q(`# ── ${name}: ${cmd}`)}; ( ${cmd}\n); c=$?; echo "# ── ${name} exit $c"; [ $c -eq 0 ] || exit $c`).join('; ') + '; exit 0';
+  const all = steps.map(([name, cmd]) => `echo ${q(`# ── ${name}: ${cmd}`)}; ( ${cmd}\n); c=$?; echo "# ── ${name} exit $c"; [ $c -eq 0 ] || exit $c`).join('; ') + '; exit 0';
+  if (!clean) return tmp + exp + all;
+  const run1 = `OPENSPEC_CLEANUP=local-ci LIMIT_GB=1 perl -e ${q(LIMITED)} ${Math.ceil(clean.timeoutMin * 60)} /bin/zsh -c ${q(`( ${clean.run}\n); c=$?\n${IMAGES_AFTER}\nexit $c`)}`;
+  const free = `$(df -k . | awk 'NR==2{print $4}')`;
+  return `${tmp}${exp}${IMAGES_BEFORE}( ${all} ); osd_code=$?; echo; echo ${q(`${CLEANUP_MARK}${clean.run}`)}; osd_free=${free}; ${run1}; c=$?; `
+    + `echo "# ── cleanup exit $c · $(( (${free} - osd_free) / 1000000 )) GB freed"; exit $osd_code`;
 }
-export const offloadRunner = (offload) => async ({ root, run, cfg, write, phase, entry }) => {
+const CLEANUP_MARK = '# ── cleanup (local-ci): ';
+// note: writes to the log only; what the cleanup prints is no failure of the gate
+export const offloadRunner = (offload) => async ({ root, run, cfg, write, note = write, phase, entry }) => {
   const dir = await worktree(root, 'remote', run.rev, write);
-  let failed = null;
-  const onData = (d) => {
-    write(d);
-    for (const m of String(d).matchAll(/^# ── (\w+)(?:: | exit (\d+))/gm)) { if (m[2] == null) phase(m[1]); else if (m[2] !== '0') failed = m[1]; }
+  const clean = cleanupConfig(root);
+  let failed = null, rest = '', cleaning = false;
+  const line = (l) => { // whole lines, with their line break: a marker may come in two parts
+    if (clean && !cleaning && l.startsWith(CLEANUP_MARK)) { cleaning = true; phase('cleanup'); }
+    if (cleaning) return note(l);
+    write(l);
+    const m = l.match(/^# ── (\w+)(?:: | exit (\d+))/);
+    if (m) { if (m[2] == null) phase(m[1]); else if (m[2] !== '0') failed = m[1]; }
   };
+  const utf8 = new StringDecoder('utf8');
+  const onData = (d) => { const ls = (rest + (typeof d === 'string' ? d : utf8.write(d))).split('\n'); rest = ls.pop(); for (const l of ls) line(`${l}\n`); };
   await phase('upload');
   if (entry.stopped) return { code: 130, runner: 'remote' };
   // timeoutMin counts per step, as here
-  const timeoutMin = cfg.timeoutMin * (cfg.precheck ? 2 : 1);
-  const r = await offload.runCommand({ timeoutMin, root: dir, command: stepScript(cfg, runEnv(run, 'remote')), onData, entry, requires: cfg.requires });
+  const timeoutMin = cfg.timeoutMin * (cfg.precheck ? 2 : 1) + (clean?.timeoutMin ?? 0);
+  const r = await offload.runCommand({ timeoutMin, root: dir, command: stepScript(cfg, runEnv(run, 'remote'), clean), onData, entry, requires: cfg.requires });
+  if (rest) line(rest);
   if (r.fallback) return { fallback: r.fallback };
   return { code: r.code, runner: 'remote', host: r.host, ...(r.code ? { failedPhase: failed } : {}) };
 };

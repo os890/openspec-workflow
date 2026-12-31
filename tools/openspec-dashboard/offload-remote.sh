@@ -7,6 +7,8 @@
 #   ./offload-remote.sh [setup]    check, install and harden what is missing, check again (the default in Terminal)
 #   ./offload-remote.sh uninstall  remove the SSH key, the SSH and firewall rules and the Bonjour entry (keeps Homebrew,
 #                                  Podman, the JDKs and the build folders)
+#   setup-node                     run by the main Mac through openspec-node.pl, after a yes there: the tools and the offload
+#                                  commands only; SSH, the firewall and Bonjour stay as they are
 #   serve                          run by sshd as the forced command of the main Mac's key; never by hand
 #
 # The main Mac creates a filled-in copy (its public key, the LAN, its JDKs and images):
@@ -34,6 +36,7 @@ OSO_FROM=''
 # ---- end ----
 
 OSO_VERSION=5
+OSO_NODE=''
 HOME_DIR="${HOME:-$(eval echo "~$(id -un)")}"
 BASE="$HOME_DIR/.openspec-offload"
 BIN="$BASE/bin/offload-remote.sh"
@@ -287,6 +290,7 @@ bad() { printf '  %s✗%s %s\n' "$R" "$N" "$*"; FAILS=$((FAILS + 1)); }
 say() { printf '\n%s%s%s\n' "$B" "$*" "$N"; }
 ask_yes() { # ask_yes "question" [default y|n]
   local a d="${2:-y}"
+  [ -n "$OSO_NODE" ] && return 0 # the topic was accepted at the node, and nobody is at this end to answer
   printf '%s%s%s [%s] ' "$B" "$1" "$N" "$( [ "$d" = y ] && echo Y/n || echo y/N )"
   read -r a </dev/tty || a=""
   [ -z "$a" ] && a="$d"
@@ -341,6 +345,7 @@ check() { # $1 = "before" | "after" | "" ; read-only
   else bad "Podman is missing"; fi
   /usr/bin/tar --version 2>/dev/null | grep -q bsdtar && ok "bsdtar" || bad "tar is not bsdtar"
 
+  if [ -z "$OSO_NODE" ]; then
   say "Access (only the main Mac, only from the LAN)"
   remote_login_on && ok "Remote Login (SSH) is on" || bad "Remote Login (SSH) is off"
   key_installed && ok "the main Mac's key is allowed, restricted to the offload commands" || bad "the main Mac's key is not installed"
@@ -351,6 +356,7 @@ check() { # $1 = "before" | "after" | "" ; read-only
   s=$(/usr/libexec/ApplicationFirewall/socketfilterfw --getstealthmode 2>/dev/null)
   case "$s" in *enabled*|*on*) ok "stealth mode on" ;; *) warn "stealth mode off" ;; esac
   [ -f "$MDNS_DAEMON" ] && ok "visible to the dashboard on the LAN (Bonjour)" || warn "not announced on the LAN (Bonjour)"
+  fi
   [ -x "$BIN" ] && ok "offload $("$BIN" version 2>/dev/null || echo ?) in $BASE ($(slots) build(s) at a time)" || bad "the offload commands are not installed"
 
   if [ "$1" = after ] && [ -x "$BIN" ]; then
@@ -399,41 +405,7 @@ setup() {
   sudo -v || die "No administrator rights."
   ( while kill -0 $$ 2>/dev/null; do sudo -n -v 2>/dev/null; sleep 50; done ) &
 
-  say "Homebrew"
-  if [ -x "$BREW" ]; then ok "there"
-  else
-    ask_yes "Homebrew is missing. Install it with its official installer (from github.com/Homebrew)?" y || die "Homebrew is needed for Podman and the JDKs."
-    NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || die "Homebrew did not install."
-    ok "installed"
-  fi
-
-  say "JDKs and Podman"
-  local f want="${OSO_JDKS:-openjdk}"
-  for f in $want podman; do
-    if $BREW list --formula "$f" >/dev/null 2>&1; then ok "$f $($BREW list --versions "$f" | awk '{print $2}')"
-    else printf '  installing %s…\n' "$f"; $BREW install --quiet "$f" >/dev/null && ok "$f installed" || bad "$f did not install"; fi
-  done
-
-  say "Podman VM"
-  if [ "$(podman_state)" = none ]; then
-    printf '  creating it: %s CPUs, %s GB, 100 GB disk%s…\n' "$(vm_cpus)" "$(( $(vm_mem_mb) / 1024 ))" "$( [ "$OSO_ROOTFUL" = true ] && echo ', rootful')"
-    podman machine init --cpus "$(vm_cpus)" --memory "$(vm_mem_mb)" --disk-size 100 $( [ "$OSO_ROOTFUL" = true ] && echo --rootful ) >/dev/null && ok "created" || bad "podman machine init failed"
-  else ok "there"; fi
-  [ "$(podman_state)" = running ] || { podman machine start >/dev/null 2>&1 && ok "started" || bad "did not start"; }
-  if [ -n "$OSO_IMAGES" ] && [ "$(podman_state)" = running ]; then
-    for t in $OSO_IMAGES; do
-      podman image exists "$t" 2>/dev/null && { ok "$t"; continue; }
-      printf '  pulling %s…\n' "$t"; podman pull -q "$t" >/dev/null 2>&1 && ok "$t" || warn "$t did not pull (pulled by the first build that needs it)"
-    done
-  fi
-
-  say "Offload commands"
-  mkdir -p "$BASE/bin" "$BASE/work" "$BASE/jobs" "$BASE/log"; chmod 700 "$BASE"
-  if [ "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" != "$BIN" ]; then cp "$0" "$BIN"; fi
-  chmod 700 "$BIN"
-  [ -f "$BASE/config" ] || printf 'SLOTS=%s\nLAN=%s\n' "$(default_slots)" "$lan" > "$BASE/config"
-  sed -i '' "s|^LAN=.*|LAN=$lan|" "$BASE/config"
-  ok "$BIN ($(slots) build(s) at a time; change SLOTS in $BASE/config)"
+  setup_tools "$lan"
 
   say "SSH access"
   printf 'From now on this Mac accepts SSH only\n  · with a key (no passwords),\n  · for the account %s,\n  · from %s.\n' "$me" "$lan"
@@ -533,6 +505,55 @@ EOF
   return "$r"
 }
 
+setup_tools() { # Homebrew, the JDKs, Podman with its VM and images, the offload commands; $1 = the LAN
+  say "Homebrew"
+  if [ -x "$BREW" ]; then ok "there"
+  else
+    ask_yes "Homebrew is missing. Install it with its official installer (from github.com/Homebrew)?" y || die "Homebrew is needed for Podman and the JDKs."
+    NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || die "Homebrew did not install."
+    ok "installed"
+  fi
+
+  say "JDKs and Podman"
+  local f want="${OSO_JDKS:-openjdk}"
+  for f in $want podman; do
+    if $BREW list --formula "$f" >/dev/null 2>&1; then ok "$f $($BREW list --versions "$f" | awk '{print $2}')"
+    else printf '  installing %s…\n' "$f"; $BREW install --quiet "$f" >/dev/null && ok "$f installed" || bad "$f did not install"; fi
+  done
+
+  say "Podman VM"
+  if [ "$(podman_state)" = none ]; then
+    printf '  creating it: %s CPUs, %s GB, 100 GB disk%s…\n' "$(vm_cpus)" "$(( $(vm_mem_mb) / 1024 ))" "$( [ "$OSO_ROOTFUL" = true ] && echo ', rootful')"
+    podman machine init --cpus "$(vm_cpus)" --memory "$(vm_mem_mb)" --disk-size 100 $( [ "$OSO_ROOTFUL" = true ] && echo --rootful ) >/dev/null && ok "created" || bad "podman machine init failed"
+  else ok "there"; fi
+  [ "$(podman_state)" = running ] || { podman machine start >/dev/null 2>&1 && ok "started" || bad "did not start"; }
+  if [ -n "$OSO_IMAGES" ] && [ "$(podman_state)" = running ]; then
+    for t in $OSO_IMAGES; do
+      podman image exists "$t" 2>/dev/null && { ok "$t"; continue; }
+      printf '  pulling %s…\n' "$t"; podman pull -q "$t" >/dev/null 2>&1 && ok "$t" || warn "$t did not pull (pulled by the first build that needs it)"
+    done
+  fi
+
+  say "Offload commands"
+  mkdir -p "$BASE/bin" "$BASE/work" "$BASE/jobs" "$BASE/log"; chmod 700 "$BASE"
+  if [ "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" != "$BIN" ]; then cp "$0" "$BIN"; fi
+  chmod 700 "$BIN"
+  [ -f "$BASE/config" ] || printf 'SLOTS=%s\nLAN=%s\n' "$(default_slots)" "$1" > "$BASE/config"
+  sed -i '' "s|^LAN=.*|LAN=$1|" "$BASE/config"
+  ok "$BIN ($(slots) build(s) at a time; change SLOTS in $BASE/config)"
+}
+
+setup_node() { # through openspec-node.pl: no terminal; sudo asks at the node
+  OSO_NODE=1
+  local lan
+  [ "$(uname -m)" = arm64 ] || die "Apple silicon only."
+  id -Gn | tr ' ' '\n' | grep -qx admin || die "The app has to run in an administrator account (the one the builds should run in)."
+  lan=$(lan_cidr) || die "No network with a default route."
+  setup_tools "$lan"
+  say "Check after"
+  check after
+}
+
 uninstall() {
   sudo -v || die "No administrator rights."
   [ -f "$HOME_DIR/.ssh/authorized_keys" ] && { t=$(mktemp); grep -v "$KEY_TAG" "$HOME_DIR/.ssh/authorized_keys" > "$t"; cat "$t" > "$HOME_DIR/.ssh/authorized_keys"; rm -f "$t"; }
@@ -546,8 +567,9 @@ case "${1:-}" in
   serve) serve ;;
   check) check ;;
   setup) setup ;;
+  setup-node) setup_node ;;
   uninstall) uninstall ;;
   version) echo "$OSO_VERSION" ;;
-  '') if [ -n "$SSH_ORIGINAL_COMMAND" ]; then serve; elif [ -t 0 ]; then setup; else sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; exit 1; fi ;; # by hand without a word: the setup
-  *) sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  '') if [ -n "$SSH_ORIGINAL_COMMAND" ]; then serve; elif [ -t 0 ]; then setup; else sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'; exit 1; fi ;; # by hand without a word: the setup
+  *) sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

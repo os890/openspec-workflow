@@ -9,6 +9,13 @@
 //   node offload.mjs bundle [dir]        openspec-build-mac/ (and its zip) in dir, for a new build Mac: the filled-in setup script and a README
 //   node offload.mjs setup-script [file]  only the self-contained setup script (filled in: key, LAN, JDKs, images)
 //   node offload.mjs add <host> [--user u] [--name n] [--yes]   trust a build Mac (shows its key fingerprint first)
+//   node offload.mjs node-app [dir]      openspec-node/ in dir: the app that makes a Mac an optional build Mac while it runs
+//   node offload.mjs pair <host> [--port 80] [--name n]   pair with a Mac on which that app runs
+//   node offload.mjs setup <name>        set it up as a build Mac, through the app, after a yes there
+//   node offload.mjs topic <name> '<title>' [--file f]… -- '<commands>'   set something else up there (one yes for all of it)
+//   node offload.mjs topic-open <name> '<title>' '<what it does>' | topic-put <name> <topic> <file> |
+//                    topic-run <name> <topic> -- '<commands>' | topic-close <name> <topic>   the same in steps
+//   node offload.mjs has <name> '<tools>'   which of these tools are there
 //   node offload.mjs remove <name>
 //   node offload.mjs status | doctor | discover | key
 //   node offload.mjs run -- '<command>'   what the hook turns a build command into (works by hand too)
@@ -18,6 +25,7 @@
 // project whose build reads .git. When no build Mac answers (or all are busy), the command runs here: transparently, with
 // one line saying so, and the dashboard shows it (amber icon).
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -358,6 +366,16 @@ export async function runCommand({ root, command, onData = () => {}, entry = {},
   } finally { release(); }
 }
 
+const asked = new Map(); // for the board, which asks often: a node is asked for the same tools once a minute
+export async function lacksNow(h, health, requires) {
+  if (!health?.ok || !requires?.length) return [];
+  const k = `${hostKey(h)} ${requires.join(' ')}`, was = asked.get(k);
+  if (was && Date.now() - was.t < HEALTH_TTL && was.tools === String(health.info?.tools)) return was.missing;
+  const missing = await lacks(h, health.info, requires);
+  asked.set(k, { t: Date.now(), tools: String(health.info?.tools), missing });
+  return missing;
+}
+
 async function copyImages(h, cmd) { // podman build -t x: the image lands here too
   const tags = [...cmd.matchAll(/(?:^|\s)(?:-t|--tag)(?:\s+|=)('[^']+'|"[^"]+"|\S+)/g)].map((m) => unquote(m[1]));
   const engine = /(^|\s)docker\s/.test(cmd) ? 'docker' : 'podman';
@@ -566,6 +584,134 @@ is building, **amber = a build runs on ${r.OSO_FROM} as the failover**, grey = n
   const z = spawnSync('ditto', ['-c', '-k', '--norsrc', '--noextattr', '--keepParent', dir, zip]);
   return { dir, zip: z.status === 0 ? zip : null, file: r.file, lan: r.OSO_LAN, jdks: r.OSO_JDKS, images: images.length, fingerprint: fp, from: r.OSO_FROM };
 }
+// ------------------------------------------------------------------------------------------------ nodes: build Macs with the app
+// openspec-node.pl runs there while its user wants it, on port 80. It pairs by key, passes SSH on to an sshd of its own, and
+// lets this Mac set something up only after a yes at its terminal ("topic"). Not running: builds run here, as always.
+const CODE = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export function pairCode(mine, theirs) { // 100 bits of both keys, the same here and there when nobody sits in between
+  const bits = [...createHash('sha256').update(`openspec-pair\0${mine}\0${theirs}`).digest()].map((b) => b.toString(2).padStart(8, '0')).join('');
+  return Array.from({ length: 20 }, (_, i) => CODE[parseInt(bits.slice(i * 5, i * 5 + 5), 2)]).join('').match(/.{4}/g).join('-');
+}
+export function nodeApp(into = path.join(os.homedir(), 'Downloads')) { // what to take to the other Mac; holds no key and nothing of this Mac
+  const dir = path.join(path.resolve(into), 'openspec-node');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(path.join(HERE, 'openspec-node.pl'), path.join(dir, 'openspec-node.pl'));
+  fs.writeFileSync(path.join(dir, 'README.md'), `# OpenSpec node
+
+Makes this Mac an optional build Mac while the app runs. In the (administrator) account that the builds should use:
+
+\`\`\`sh
+perl ~/Downloads/openspec-node/openspec-node.pl
+\`\`\`
+
+It needs nothing else installed and listens on port 80 (\`--port 8080\` for another one). Then choose **Pair** in the
+dashboard on the other Mac, compare the code that both show, and answer here. Ctrl-C ends it.
+
+\`perl openspec-node.pl paired\` lists the pairings, \`forget <id>\` takes one back. Logs: \`~/.openspec-offload/node/log/\`.
+`);
+  return { dir };
+}
+
+// → { code, user, host, done: Promise<{ ok, why }>, cancel() }; the answer comes from the user of the other Mac
+export async function askPairing(address, port = 80) {
+  for (let i = 0; ; i++) { // a request that was just withdrawn takes the node a moment to clear
+    try { return await askOnce(address, port); } catch (e) { if (i >= 4 || !/^Another pairing request/.test(e.message)) throw e; }
+    await new Promise((r) => setTimeout(r, 700));
+  }
+}
+function askOnce(address, port) {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(address)) throw new Error('Not a host name or IPv4 address.');
+  const mine = ensureKey().split(/\s+/)[1];
+  return new Promise((resolve, reject) => {
+    let got = '', asked = null, finish, connected = false;
+    const s = net.connect({ host: address, port, family: 4 });
+    const fail = (why) => { clearTimeout(t); s.destroy(); if (asked) finish({ ok: false, why }); else reject(new Error(why)); };
+    let t = setTimeout(() => fail(`${address} did not answer on port ${port}. Does openspec-node.pl run there?`), 10e3);
+    s.setEncoding('utf8');
+    s.on('connect', () => { connected = true; s.write(`OPENSPEC-PAIR 1 ${mine} ${b64(localName())}\n`); });
+    s.on('data', (d) => {
+      got += d;
+      if (got.length > 4000) return fail('The answer was not understood.');
+      for (let i; (i = got.indexOf('\n')) >= 0;) {
+        const line = got.slice(0, i); got = got.slice(i + 1);
+        const w = line.match(/^WAIT ([A-Za-z0-9+/]{60,80}={0,2}) ([a-z_][a-z0-9_.-]{0,60}) ([A-Za-z0-9._-]{1,80})$/i);
+        if (w && !asked) {
+          clearTimeout(t); t = setTimeout(() => fail('Nobody answered there.'), 310e3);
+          asked = { address, port, key: w[1], user: w[2], host: w[3], code: pairCode(mine, w[1]), done: new Promise((r) => { finish = r; }), cancel: () => fail('cancelled') };
+          resolve(asked);
+        } else if (line === 'OK' && asked) { clearTimeout(t); s.destroy(); finish({ ok: true }); } else fail(line.startsWith('NO ') ? line.slice(3, 200) : 'The answer was not understood.');
+      }
+    });
+    s.on('error', (e) => fail(connected ? e.message : `${address} is not reachable on port ${port} (${e.code ?? e.message}). Does openspec-node.pl run there?`));
+    s.on('close', () => fail(asked ? 'The connection ended before there was an answer.' : 'The other side closed the connection.'));
+  });
+}
+export async function addPaired(p, name) { // after both said yes and the codes were compared
+  const h = { name: name || p.host, address: p.address, user: p.user, port: p.port, node: true };
+  trust(p.address, p.port, [`x ssh-ed25519 ${p.key}`]);
+  const c = config(); c.hosts = [...c.hosts.filter((x) => hostKey(x) !== hostKey(h)), h]; saveConfig(c);
+  return { host: h, ping: await ping(h) };
+}
+
+const nodeNamed = (name) => { const h = config().hosts.find((x) => hostKey(x) === name && x.node); if (!h) throw new Error(`No paired Mac ${name}.`); return h; };
+function nodeSsh(h, words, { input = null, onData = () => {}, limit } = {}) { // stdin stays open: its end tells the node that this side is gone
+  return new Promise((resolve) => {
+    const p = spawn(SSH, [...sshArgs(h), words.join(' ')], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let err = '';
+    const t = limit ? setTimeout(() => p.kill(), limit) : null;
+    p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
+    p.stdout.on('data', onData); p.stderr.on('data', (d) => { err += d; });
+    p.stdin.on('error', () => {});
+    p.on('error', (e) => { err += e.message; });
+    p.on('close', (code) => { clearTimeout(t); resolve({ code: code ?? 255, err: err.trim() }); });
+    if (typeof input === 'string') p.stdin.write(input);
+    else if (input) input.on('error', (e) => { err += e.message; p.kill(); }).pipe(p.stdin, { end: false });
+  });
+}
+const nodeError = (h, r) => new Error(r.code === 255 ? `${hostKey(h)} is not reachable (${r.err.split('\n').pop() || 'connection lost'}). Does openspec-node.pl run there?` : `${hostKey(h)}: ${r.err.split('\n').pop() || `exit ${r.code}`}`);
+export async function topicOpen(name, title, details) { // waits for the yes at the node
+  const h = nodeNamed(name), id = randomBytes(8).toString('hex');
+  if (!title?.trim() || !details?.trim()) throw new Error('A topic needs a title and what it does.');
+  const r = await nodeSsh(h, ['topic-open', id, b64(title.trim()), b64(details)], { limit: 31 * 60e3 });
+  if (r.code !== 0) throw nodeError(h, r);
+  return id;
+}
+export async function topicPut(name, id, file, as = path.basename(file)) {
+  const h = nodeNamed(name);
+  const r = await nodeSsh(h, ['topic-put', id, b64(as), String(fs.statSync(file).size)], { input: fs.createReadStream(file) });
+  if (r.code !== 0) throw nodeError(h, r);
+}
+export async function topicRun(name, id, script, onData) { // → its exit code; the files that were sent are in its folder
+  const h = nodeNamed(name), text = script.endsWith('\n') ? script : `${script}\n`;
+  const r = await nodeSsh(h, ['topic-run', id, String(Buffer.byteLength(text))], { input: text, onData });
+  if (r.code === 255 || (r.err && (r.code === 2 || r.code === 3))) throw nodeError(h, r); // the node's own words; what the commands say comes on stdout
+  return r.code;
+}
+export async function topicClose(name, id) { await nodeSsh(nodeNamed(name), ['topic-close', id], { limit: 15e3 }); }
+export async function topic(name, { title, script, details = script, files = [], onData = () => {}, onState = () => {} }) {
+  for (const f of files) if (!/^[A-Za-z0-9_][A-Za-z0-9._+-]{0,120}$/.test(path.basename(f)) || !fs.statSync(f).isFile()) throw new Error(`${f}: only plain files whose names have no spaces or special characters.`);
+  onState('asked');
+  const what = files.length ? `${details}\n\nFiles it sends: ${files.map((f) => `${path.basename(f)} (${fs.statSync(f).size} bytes)`).join(', ')}` : details;
+  const id = await topicOpen(name, title, what);
+  onState('running');
+  try { for (const f of files) await topicPut(name, id, f); return await topicRun(name, id, script, onData); } finally { await topicClose(name, id); }
+}
+export async function setupNode(name, { onData, onState } = {}) {
+  nodeNamed(name);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'osd-node-'));
+  try {
+    const s = setupScript(path.join(dir, 'offload-setup.sh'));
+    const images = s.OSO_IMAGES ? s.OSO_IMAGES.split(' ') : [];
+    const code = await topic(name, { title: 'Set up as a build Mac', files: [s.file], script: 'bash ./offload-setup.sh setup-node', onData, onState, details: [
+      'Installs what is missing and skips what is there:',
+      '- Homebrew (its official installer; needs the administrator password)', `- with Homebrew: ${s.OSO_JDKS}, podman`,
+      `- the Podman VM (half the memory, at most 12 GB; 100 GB disk at most)${s.OSO_ROOTFUL ? ', rootful' : ''}`,
+      ...(images.length ? [`- ${images.length} container image(s): ${images.join(', ')}`] : []),
+      '- the offload commands in ~/.openspec-offload', 'SSH, Remote Login and the firewall stay as they are.'].join('\n') });
+    return { code, ping: await ping(nodeNamed(name)) };
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
 export async function probe(address, port = 22) { // the build Mac's host key, to compare with what its setup printed
   if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(address)) throw new Error('Not a host name or IPv4 address.');
   const r = spawnSync(KEYSCAN, ['-4', '-T', '5', '-t', 'ed25519', '-p', String(port), address], { timeout: 12000 });
@@ -574,14 +720,18 @@ export async function probe(address, port = 22) { // the build Mac's host key, t
   const fp = spawnSync('ssh-keygen', ['-l', '-f', '-'], { input: lines[0] + '\n' }).stdout?.toString().split(/\s+/)[1];
   return { address, port, fingerprint: fp, lines };
 }
+function trust(address, port, lines) { // the host key of a build Mac, instead of an earlier one
+  const at = port === 22 ? address : `[${address}]:${port}`;
+  const known = (fs.existsSync(F.known) ? fs.readFileSync(F.known, 'utf8') : '').split('\n').filter((l) => l && !l.startsWith(`${at} `));
+  fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(F.known, [...known, ...lines.map((l) => l.replace(/^\S+/, at))].join('\n') + '\n', { mode: 0o600 });
+}
 export async function addHost({ address, user = os.userInfo().username, name, port = 22, fingerprint }) {
   const pr = await probe(address, port);
   if (fingerprint && fingerprint !== pr.fingerprint) throw new Error(`The key of ${address} changed (${pr.fingerprint}); not added.`);
   if (!/^[a-z_][a-z0-9_.-]*$/i.test(user)) throw new Error('Not a user name.');
   ensureKey();
-  const known = (fs.existsSync(F.known) ? fs.readFileSync(F.known, 'utf8') : '').split('\n').filter((l) => l && !l.startsWith(`${port === 22 ? address : `[${address}]:${port}`} `));
-  fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(F.known, [...known, ...pr.lines.map((l) => (port === 22 ? l : l.replace(/^\S+/, `[${address}]:${port}`)))].join('\n') + '\n', { mode: 0o600 });
+  trust(address, port, pr.lines);
   const h = { name: name || address.replace(/\.local$/, ''), address, user, port };
   const c = config(); c.hosts = [...c.hosts.filter((x) => hostKey(x) !== hostKey(h)), h]; saveConfig(c);
   const r = await ping(h);
@@ -608,7 +758,7 @@ export const resolveSvc = (name, type, ms = 1500) => new Promise((resolve) => {
   const p = spawn('dns-sd', ['-L', name, type, 'local.'], { stdio: ['ignore', 'pipe', 'ignore'] });
   let out = ''; p.stdout.setEncoding('utf8'); p.stdout.on('data', (d) => { out += d; });
   p.on('error', () => resolve(null));
-  setTimeout(() => { p.kill(); const m = out.match(/can be reached at (\S+?)\.?:(\d+)/); const txt = Object.fromEntries([...out.matchAll(/\b(user|v|rpMd)=([^\s"]+)/g)].map((x) => [x[1], x[2]]));
+  setTimeout(() => { p.kill(); const m = out.match(/can be reached at (\S+?)\.?:(\d+)/); const txt = Object.fromEntries([...out.matchAll(/\b(user|v|rpMd|pair)=([^\s"]+)/g)].map((x) => [x[1], x[2]]));
     resolve(m ? { host: m[1].replace(/\.$/, ''), port: Number(m[2]), ...txt } : null); }, ms);
 });
 export async function discover() {
@@ -675,6 +825,42 @@ async function main(argv) {
       if (!config().on) console.log('Turn offloading on with: node offload.mjs on');
       process.exit(0);
     }
+    case 'has': { // which of these tools a build Mac has
+      const h = config().hosts.find((x) => hostKey(x) === rest[0]), tools = rest.slice(1).join(' ').split(/[\s,]+/).filter(Boolean);
+      if (!h || !tools.length) throw new Error("has <name> '<tools>'");
+      const r = await ssh(h, ['has', b64(tools.join(' '))]);
+      if (r.code !== 0) throw nodeError(h, r);
+      const there = r.out.split(/\s+/).filter(Boolean);
+      console.log(`there: ${there.join(' ') || '-'}\nmissing: ${tools.filter((t) => !there.includes(t)).join(' ') || '-'}`);
+      return;
+    }
+    case 'node-app': console.log(`Wrote ${nodeApp(rest[0]).dir}/\nTake it to the other Mac and run there: perl openspec-node.pl`); return;
+    case 'pair': {
+      const address = rest.find((x, i) => !x.startsWith('--') && !String(rest[i - 1] ?? '').startsWith('--'));
+      if (!address) throw new Error('pair <host> [--port 80] [--name n]');
+      const p = await askPairing(address, Number(flag('port') ?? 80));
+      console.log(`${p.host} (account ${p.user}) shows a code. It has to be this one:\n\n  ${p.code}\n\nWaiting for the answer there…`);
+      const a = await p.done;
+      if (!a.ok) throw new Error(a.why);
+      process.stdout.write('Accepted there. Did that Mac show the same code? [y/N] ');
+      if (!/^[yj]/i.test(await new Promise((r) => process.stdin.once('data', (d) => r(String(d).trim()))))) { console.log(`Not added. Take the pairing back there too: perl openspec-node.pl paired, then forget <id>`); process.exit(1); }
+      const r = await addPaired(p, flag('name'));
+      console.log(`Paired with ${r.host.name}. ${r.ping.ok ? 'It is ready.' : `Next: node offload.mjs setup ${r.host.name}`}`);
+      process.exit(0);
+    }
+    case 'setup': case 'topic': case 'topic-open': case 'topic-put': case 'topic-run': case 'topic-close': {
+      const i = rest.indexOf('--'), args = i >= 0 ? rest.slice(0, i) : rest, script = i >= 0 ? rest.slice(i + 1).join(' ') : '';
+      const files = args.flatMap((x, n) => (args[n - 1] === '--file' ? [x] : [])), [name, a, b] = args.filter((x, n) => x !== '--file' && args[n - 1] !== '--file');
+      const onData = (d) => process.stdout.write(d), onState = (s) => { if (s === 'asked') say(`waiting for the yes at ${name}…`); };
+      if (/^topic/.test(cmd) && /run|^topic$/.test(cmd) && !script.trim()) throw new Error("no commands: … -- '<commands>'");
+      if (cmd === 'setup') { const r = await setupNode(name, { onData, onState }); say(r.ping.ok ? `${name} is ready` : `${name}: ${r.ping.err}`); process.exitCode = r.code || (r.ping.ok ? 0 : 1); }
+      else if (cmd === 'topic') process.exitCode = await topic(name, { title: a, script, files, onData, onState });
+      else if (cmd === 'topic-open') { onState('asked'); console.log(await topicOpen(name, a, b)); }
+      else if (cmd === 'topic-put') await topicPut(name, a, b);
+      else if (cmd === 'topic-run') process.exitCode = await topicRun(name, a, script, onData);
+      else await topicClose(name, a);
+      return;
+    }
     case 'remove': console.log(removeHost(rest[0]).removed, 'removed'); return;
     case 'discover': for (const d of await discover()) console.log(`${d.kind === 'build' ? 'build Mac' : 'SSH     '}  ${d.name}  ${d.host}${d.user ? `  user=${d.user}` : ''}`); return;
     case 'status': console.log(JSON.stringify(await view({ fresh: true, wait: true }), null, 2)); return;
@@ -689,7 +875,7 @@ async function main(argv) {
       if (!v.hosts.length) console.log('No build Mac yet: node offload.mjs setup-script, then add <host>.');
       return;
     }
-    default: console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(2, 20).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exitCode = cmd ? 1 : 0;
+    default: console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(2, 26).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exitCode = cmd ? 1 : 0;
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {

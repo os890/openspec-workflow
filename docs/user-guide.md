@@ -750,7 +750,8 @@ runs later, while the next milestone goes on:
   milestones whose branch contains the red revision.
 - **The same failure** in another run gets no second fix: that run is linked to the first, or stopped early.
 - **☁ Remote** runs the gates on a build Mac of the offload (☰ › offload). When none answers, the run goes here and
-  ⚠ says why; nothing waits for the build Mac.
+  ⚠ says why; nothing waits for the build Mac. When one lacks tools of the gate, **Set up …** starts a session that finds
+  out what is missing and sends it as one request, which you accept on that Mac.
 - **Run again** repeats a red or a stopped run; what waited for it goes on waiting until the new run is green.
 - **Last runs** lists the recent runs with their logs.
 - **Cleanup:** builds leave a lot behind. A project can name a script for that (`cleanup:` in `openspec/config.yaml`, also
@@ -902,6 +903,23 @@ session sees the same output and exit code either way.
 3. Back here, **Look for Macs in the LAN** lists it (or type its name, e.g. `m4.local`): **Add**, compare the
    fingerprint, **Trust and add**. Then tick **builds and tests of every project run on a build Mac** (sessions
    started from then on).
+
+#### An optional build Mac, set up from here
+
+A Mac that should help only now and then runs a small app instead. While the app runs, builds can go there; when it does
+not, they run here.
+
+1. **☰ › Builds on other Macs › Create the node app…** writes the folder `openspec-node` to Downloads. Copy it to the
+   other Mac and run `perl ~/Downloads/openspec-node/openspec-node.pl` in Terminal there, in an administrator account.
+   It needs nothing else installed and listens on port 80 (`--port 8080` for another one).
+2. Here, type its address and choose **Pair…** (or **Look for Macs in the LAN**, then **Pair**). Both Macs show a code:
+   when it is the same, answer `y` there and choose **Same code: add it** here.
+3. **Set up as a build Mac…** installs Homebrew, the JDKs, Podman and the images there, after a yes on that Mac.
+4. **Set up something else…** does the same for anything a project needs later: one title and its commands, for one or
+   several apps, and one yes there for all of it.
+
+The app shows every request, command and build, and keeps a log. The administrator password is typed on that Mac only.
+Ctrl-C ends the app and what runs through it; `e` ends only what is being set up.
 
 The icon with the arrow in the header shows where builds run: green = a build Mac is ready, blue = it is building,
 **amber = the local failover**: a build runs here because no build Mac answered (or did in the last 30 minutes),

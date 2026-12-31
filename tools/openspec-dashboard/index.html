@@ -1929,6 +1929,9 @@ body.remote #folder-btn, body.remote #hm-install { display: none !important; }
 .ol-pop code { font-size: 12px; }
 .ol-pop .ol-fp { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed var(--line); border-radius: 10px; }
 .ol-pop .ol-fp input { font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); min-width: 0; }
+.ol-pop .ol-fp textarea { font: 12px ui-monospace, Menlo, monospace; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); resize: vertical; }
+.ol-pop .ol-code { font-size: 16px; letter-spacing: .04em; }
+.ol-pop .ol-out { margin: 2px 0; padding: 6px 8px; max-height: 160px; overflow: auto; font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 8px; }
 .ol-pop .ol-addrow { display: flex; gap: 6px; } .ol-pop .ol-addrow input { flex: 1; }
 .ol-pop .ol-meters { display: grid; grid-template-columns: auto 72px 1fr; gap: 3px 8px; align-items: center; font-size: 12.5px; margin-top: 3px; }
 .ol-pop .ol-k { color: var(--muted); } .ol-pop .ol-wide { grid-column: 2 / -1; }
@@ -4327,7 +4330,11 @@ const MS_GO = [
   ['⚖', 'Finish the review', 'I reviewed decisions of {file} in this folder, and my answers in openspec/decisions/{file}.md are not in the main folder yet. Bring them there. Look at git status and at the commits this branch has and {into} does not have first. Commit the review on the branch that is checked out here: openspec/decisions/{file}.md, the drafts in openspec/backlog/ of the follow-up tickets it names, and their rows in openspec/roadmap.md. Leave out uncommitted changes that do not belong to it and tell me about them. Do not change any answer. Then merge this branch into {into} with git merge --no-ff, in the folder that has {into} checked out, and only if that folder has no uncommitted changes to tracked files (otherwise stop and tell me). If the branch brings more than the review, tell me what before the merge and ask me with AskUserQuestion whether it may go along. If a conflict is not clear, ask me too. Do not approve anything and do not merge into local-ci or main: the dashboard does that', true],
   // not a shortcut of its own: the warning that a milestone left much on the disk ({main}: the project's folder)
   ['💾', 'Find large leftovers', 'The folder of this project ({main}, with its worktrees in {main}.worktrees) grew by {gb} GB during milestone {id} "{title}", also after the cleanup. Find out what takes the space and why, as a bugfix. Measure first (du, git status --ignored, the largest folders, how many files of which kind and from which days), and look for a cause that makes it grow with every build or test run, e.g. old build output that is never replaced, instead of only deleting it. Prove the cause with a small example. Then tell me what you found and ask me with AskUserQuestion before you delete anything: what may go, how much that frees, and what has to be built again. Fix the cause, and the cleanup script of the project (cleanup: in openspec/config.yaml; the skill openspec-ticket-workflow has references/cleanup.md), as a ticket with the ticket workflow of the project. Look also at containers, images and volumes this project made, but only report those', true],
+  // not a shortcut of its own: a build Mac lacks tools of the full gate ({how}: the way in; {tool}: offload.mjs)
+  ['🖥', 'Set up the build Mac', '/goal set up the build Mac {host} so that the full gate of this project can run there. It lacks at least: {missing}. First only read, here and there: localCi in openspec/config.yaml (gate, precheck, requires), the scripts they call with what those need themselves, how each tool is installed on this Mac and in which version (e.g. brew list --versions), and what {host} has (node "{tool}" status; node "{tool}" has {host} "<tools>"). Look also for what requires does not name but the gate needs, and for versions that are too old there. {how} Use the same package manager and versions as here where possible, only official sources, and install nothing that this project does not need. Afterwards check with has that everything is there, and tell me what was installed and what may still differ. Change nothing in this project and do not start the full gate: if requires should name more tools, only propose it', true],
 ];
+// a Mac with the node app is set up by one topic, which its user accepts there; another one over ssh
+const nodeHow = (h) => (h.node ? `Then set up everything that is missing or too old with exactly one topic: node "${h.tool}" topic ${h.name} '<title>' -- '<all commands, joined with &&>'. It waits up to 30 minutes for my yes on ${h.name}, so tell me first what it will install and that I have to accept it there, and run it in the background. My yes there is my OK for these installations. The administrator password is typed there only, never ask me for it. If the topic fails or I refuse it, stop and tell me why; send another one only after I agreed.` : `This Mac was set up without the node app, and the offload key cannot install anything: show me the commands in one block and ask me with AskUserQuestion whether you may run them over ssh with my own login, or whether I run them there myself.`);
 const msVals = (m, extra = {}) => ({ ...extra, id: m.id, title: m.title });
 const msFill = (tpl, m, extra) => { const v = msVals(m, extra); return tpl.replace(/\{(\w+)\}/g, (x, k) => (Object.hasOwn(v, k) && v[k] != null ? v[k] : x)); };
 // the edited prompt as a template again, for the other milestones: compared word by word with the template it was
@@ -4402,7 +4409,7 @@ function plExtra(line) {
 async function msGo(id, k, extra = {}) {
   if (ttBlocked()) return;
   let m = ui.state?.milestones.find((x) => x.id === id), act = MS_GO[k];
-  const once = ['Resolve conflict', 'Finish the review', 'Find large leftovers'].includes(act?.[1]); // its prompt and session are not remembered; a branch may bring no milestone
+  const once = ['Resolve conflict', 'Finish the review', 'Find large leftovers', 'Set up the build Mac'].includes(act?.[1]); // its prompt and session are not remembered; a branch may bring no milestone
   if (once) m ??= { id: '', title: '' };
   if (!m || !act || !AGENT_TOKEN) return;
   // a follow-up milestone starts with the review of its decisions; its tickets come out of that
@@ -4429,7 +4436,7 @@ async function msGo(id, k, extra = {}) {
   const mem = once ? {} : msMem(k), ss = termSessions().filter((x) => !x.ended);
   // the remembered choice while it can still get it; else the latest idle session; else a new one
   // (a gate fix: also when the last one started a new session; one in its worktree knows the earlier fix)
-  const sel = act[1] === 'Find large leftovers' ? 'new' : mem.session === 'new' && act[1] !== 'Gate fix' ? 'new' : ss.find((x) => x.sessionId === mem.session && !msWhyNot(x))?.sessionId ?? ss.find(termIdle)?.sessionId ?? (once ? ss.find((x) => !msWhyNot(x))?.sessionId : null) ?? 'new'; // a conflict: also a working one, it takes the prompt after its turn
+  const sel = ['Find large leftovers', 'Set up the build Mac'].includes(act[1]) ? 'new' : mem.session === 'new' && act[1] !== 'Gate fix' ? 'new' : ss.find((x) => x.sessionId === mem.session && !msWhyNot(x))?.sessionId ?? ss.find(termIdle)?.sessionId ?? (once ? ss.find((x) => !msWhyNot(x))?.sessionId : null) ?? 'new'; // a conflict: also a working one, it takes the prompt after its turn
   ag.msPick = { k, m, extra, once, tpl: mem.prompt ?? act[2], text: msFill(mem.prompt ?? act[2], m, extra), sel, back: { term: ag.term, termWrite: ag.termWrite } };
   Object.assign(ag, { term: sel === 'new' ? ag.term : sel, termWrite: false, termDetails: false, note: '', stick: true });
   openChat('terminal'); termPoll(true);
@@ -4467,7 +4474,7 @@ function msPickHtml() {
     <div class="ag-note">${p.sel === 'new' ? 'Claude Code starts in a new Terminal window; the prompt is typed there once it runs.' : why ? `✕ This session cannot get it: ${esc(why)}.` : x && !termIdle(x) ? 'It is working: Claude Code takes the prompt after its current turn. Its thread is below, in read mode.' : 'Idle, waiting at its prompt. Its thread is below, in read mode.'}</div>
     <label class="ms-pick-l">Prompt ${changed ? '<button class="link" type="button" data-msp-default title="Back to the default prompt">Default</button>' : ''}
       <textarea data-msp-text data-keep-children rows="4">${esc(p.text)}</textarea></label>
-    <div class="ag-row"><span class="ag-note">${p.once ? act[1] === 'Find large leftovers' ? 'It asks you before it deletes anything.' : act[1] === 'Finish the review' ? 'With only .md files in openspec/ it is then approved by itself; else approve it on the main folder\'s board.' : 'Afterwards, review the branch again and approve it.' : `Remembered for ${esc(act[0])} in this project (the milestone's id and title are filled in).`}</span>
+    <div class="ag-row"><span class="ag-note">${p.once ? act[1] === 'Find large leftovers' ? 'It asks you before it deletes anything.' : act[1] === 'Set up the build Mac' ? 'Nothing is installed there before your yes on that Mac.' : act[1] === 'Finish the review' ? 'With only .md files in openspec/ it is then approved by itself; else approve it on the main folder\'s board.' : 'Afterwards, review the branch again and approve it.' : `Remembered for ${esc(act[0])} in this project (the milestone's id and title are filled in).`}</span>
       <button class="btn primary" type="button" data-msp-send ${why || !p.text.trim() ? 'disabled' : ''} style="margin-left:auto">${p.sel === 'new' ? 'Start and send' : 'Send'}</button><button class="btn" type="button" data-msp-cancel>Cancel</button></div></div>`;
 }
 document.addEventListener('click', (e) => {
@@ -4699,7 +4706,7 @@ setTimeout(() => { if (AGENT_TOKEN && !REMOTE) { awakeFetch(); setInterval(() =>
 // ---- build Macs (offload.mjs): builds and tests of every project run on a build Mac in the LAN while one answers,
 // here otherwise (the local failover). The icon: green = ready, blue = building there, amber = a build runs (or ran in
 // the last 30 minutes) here as the failover, grey = no build Mac reachable (or off).
-const ol = { view: null, open: false, busy: false, err: '', note: '', found: null, finding: false, probe: null, addr: '' };
+const ol = { view: null, open: false, busy: false, err: '', note: '', found: null, finding: false, probe: null, addr: '', topic: null };
 const secs = (ms) => (ms < 90e3 ? `${Math.max(1, Math.round(ms / 1000))} s` : dur(ms));
 const olProj = (root) => String(root ?? '').split('/').filter(Boolean).pop() ?? '';
 async function olFetch(body, query = '') {
@@ -4744,7 +4751,22 @@ function olHost(h) {
   const x = h.health, i = x?.info;
   const dot = !x ? 'idle' : x.ok ? (i.running ? 'on' : 'ok') : 'off';
   const body = x?.ok ? olUsage(i) : `<div class="ol-sub">${x ? `not reachable${x.lastOk ? ` (last seen ${hhmm(x.lastOk)})` : ''}: ${esc(x.err ?? '')}` : 'not checked yet'}</div>`;
-  return `<li><div class="ol-l1"><span><span class="dot ${dot}"></span><b>${esc(h.name)}</b> <span class="ol-sub">${esc(h.user)}@${esc(h.address)}${x?.ok ? ` · ${x.ms} ms · ${hhmm(x.t)}` : ''}</span></span><button class="link" type="button" data-ol-remove="${esc(h.name)}" title="This Mac no longer sends builds there (the build Mac keeps its setup; there: offload-remote.sh uninstall)">Remove</button></div>${body}</li>`;
+  return `<li><div class="ol-l1"><span><span class="dot ${dot}"></span><b>${esc(h.name)}</b> <span class="ol-sub">${esc(h.user)}@${esc(h.address)}${x?.ok ? ` · ${x.ms} ms · ${hhmm(x.t)}` : ''}</span></span><button class="link" type="button" data-ol-remove="${esc(h.name)}" title="This Mac no longer sends builds there (the build Mac keeps its setup; there: ${h.node ? 'openspec-node.pl forget' : 'offload-remote.sh uninstall'})">Remove</button></div>${body}${h.node ? olNode(h) : ''}</li>`;
+}
+const OL_TASK = { asked: 'waiting for the yes there', running: 'running there', done: '✓ done', failed: '✗' };
+function olNode(h) { // a Mac with openspec-node.pl: set it up, or something else on it, after a yes there
+  const t = (ol.view?.tasks ?? []).find((x) => x.host === h.name), f = ol.topic?.host === h.name ? ol.topic : null, busy = (t && !t.t1) || ol.busy ? 'disabled' : '';
+  return `${t ? `<div class="ol-sub">${t.t1 ? '' : '<span class="ag-spin"></span>'}${esc(t.title)}: ${OL_TASK[t.state]}${t.why ? ` ${esc(t.why)}` : ''}</div>${t.out ? `<pre class="ol-out" data-ol-out="${esc(h.name)}" tabindex="0" aria-label="Output, the latest line first">${esc(t.out.split(/\r\n|\n|\r/).filter((l) => l.trim()).reverse().join('\n'))}</pre>` : ''}` : ''}
+    ${f ? `<div class="ol-fp"><input type="text" data-ol-title maxlength="120" placeholder="What for, e.g. Rust and pnpm" value="${esc(f.title)}" aria-label="Title of the topic">
+      <textarea data-ol-cmds rows="4" spellcheck="false" placeholder="brew install rustup pnpm" aria-label="Commands">${esc(f.script)}</textarea>
+      <div class="ag-note">That Mac shows the title and the commands and asks its user once for all of them.</div>
+      <div class="ag-row"><button class="btn primary" type="button" data-ol-topic-go="${esc(h.name)}" ${busy}>Ask there</button><button class="link" type="button" data-ol-topic-no>Cancel</button></div></div>`
+    : `<div class="ag-row"><button class="link" type="button" data-ol-setup="${esc(h.name)}" ${busy}>${h.health?.ok ? 'Set up again' : 'Set up as a build Mac…'}</button><button class="link" type="button" data-ol-topic="${esc(h.name)}" ${busy}>Set up something else…</button></div>`}`;
+}
+function olPairing(p) {
+  return `<div class="ol-fp"><div>Pairing with <b>${esc(p.host)}</b> <span class="ol-sub">${esc(p.user)}@${esc(p.address)}</span></div><code class="ol-code">${esc(p.code)}</code>
+    <div class="ag-note${p.state === 'failed' ? ' warn' : ''}">${p.state === 'waiting' ? '<span class="ag-spin"></span>Accept it there, if that Mac shows the same code.' : p.state === 'accepted' ? 'Accepted there. Continue only if that Mac showed the same code.' : `✕ ${esc(p.why ?? '')}`}</div>
+    <div class="ag-row">${p.state === 'accepted' ? `<button class="btn primary" type="button" data-ol-paired="${esc(p.code)}" ${ol.busy ? 'disabled' : ''}>Same code: add it</button>` : ''}<button class="link" type="button" data-ol-unpair>${p.state === 'failed' ? 'Close' : 'Cancel'}</button></div></div>`;
 }
 function olJob(j, now) {
   const where = j.mode === 'remote' ? `🖥&nbsp;${esc(j.host)}` : j.mode === 'failover' ? '⚠&nbsp;here' : 'here';
@@ -4758,6 +4780,7 @@ function olRender() {
   const recent = (v?.recent ?? []).filter((j) => j.mode !== 'local').slice(0, 8);
   const st = v?.state ?? 'none';
   const pr = ol.probe;
+  const read = new Map([...pop.querySelectorAll('[data-ol-out]')].filter((o) => o.scrollTop > 0).map((o) => [o.dataset.olOut, o.scrollHeight - o.scrollTop])); // scrolled down to older lines
   pop.innerHTML = `<div class="bg-head"><b>⇄ Build Macs</b><button class="link" type="button" data-ol-close>Close ✕</button></div>
     <div class="aw-state"><span class="dot ${st === 'ok' ? 'ok' : st === 'busy' ? 'on' : st === 'failover' ? 'warn' : 'idle'}"></span>${esc(OL_TEXT[st] ?? st)}${v?.checking ? ' <span class="ag-spin"></span>' : ''}</div>
     <label class="aw-opt ${hosts.length ? '' : 'off'}"><input type="checkbox" data-ol-on ${v?.on ? 'checked' : ''} ${hosts.length && !ol.busy ? '' : 'disabled'}> builds and tests of every project run on a build Mac while one answers</label>
@@ -4768,18 +4791,23 @@ function olRender() {
     ${recent.length ? `<div class="aw-h">Recent</div><ul class="ol-list ol-jobs">${recent.map((j) => olJob(j, false)).join('')}</ul>` : ''}
     <div class="aw-h">In the LAN${v?.lan ? ` · ${esc(v.lan)}` : ''}</div>
     ${ol.finding ? '<div class="aw-state"><span class="ag-spin"></span>Looking for Macs (Bonjour)…</div>'
-      : ol.found ? (ol.found.length ? `<ul class="ol-list">${ol.found.map((f) => `<li><div class="ol-l1"><span><span class="dot ${f.kind === 'build' ? '' : 'idle'}"></span><b>${esc(f.name)}</b> <span class="ol-sub">${esc(f.host)}</span></span>${known.has(f.host.toLowerCase()) ? '<span class="ol-sub">✓ added</span>' : f.kind === 'mac' ? '' : `<button class="link" type="button" data-ol-probe="${esc(f.host)}" data-user="${esc(f.user ?? '')}">${f.kind === 'build' ? 'Add' : 'Check'}</button>`}</div><div class="ol-sub">${f.kind === 'build' ? `build Mac${f.user ? ` · account ${esc(f.user)}` : ''}` : f.kind === 'ssh' ? 'Remote Login is on; not set up as a build Mac' : `${f.rpMd ? esc(f.rpMd) + ' · ' : ''}Remote Login is off; not set up as a build Mac`}</div></li>`).join('')}</ul>` : '<div class="ag-note">No other Mac answered.</div>')
+      : ol.found ? (ol.found.length ? `<ul class="ol-list">${ol.found.map((f) => `<li><div class="ol-l1"><span><span class="dot ${f.kind === 'build' ? '' : 'idle'}"></span><b>${esc(f.name)}</b> <span class="ol-sub">${esc(f.host)}</span></span>${known.has(f.host.toLowerCase()) ? '<span class="ol-sub">✓ added</span>' : f.kind === 'mac' ? '' : `<button class="link" type="button" data-ol-probe="${esc(f.host)}" data-user="${esc(f.user ?? '')}" data-pair="${f.pair ? f.port : ''}">${f.pair ? 'Pair' : f.kind === 'build' ? 'Add' : 'Check'}</button>`}</div><div class="ol-sub">${f.pair ? `OpenSpec node is running there${f.user ? ` · account ${esc(f.user)}` : ''}` : f.kind === 'build' ? `build Mac${f.user ? ` · account ${esc(f.user)}` : ''}` : f.kind === 'ssh' ? 'Remote Login is on; not set up as a build Mac' : `${f.rpMd ? esc(f.rpMd) + ' · ' : ''}Remote Login is off; not set up as a build Mac`}</div></li>`).join('')}</ul>` : '<div class="ag-note">No other Mac answered.</div>')
       : ''}
     <div class="ag-row"><button class="btn" type="button" data-ol-find ${ol.finding ? 'disabled' : ''}>${ol.found ? 'Look again' : 'Look for Macs in the LAN'}</button></div>
+    ${v?.pairing ? olPairing(v.pairing) : ''}
     ${pr ? `<div class="ol-fp"><div>Host key of <b>${esc(pr.address)}</b>:<br><code>${esc(pr.fingerprint)}</code></div>
       <div class="ag-note">Trust it only if it is the fingerprint the setup script printed at its end on that Mac.</div>
       <label class="ol-addrow">Account there <input type="text" data-ol-user value="${esc(pr.user ?? '')}" autocomplete="off" spellcheck="false"></label>
       <div class="ag-row"><button class="btn primary" type="button" data-ol-add ${ol.busy ? 'disabled' : ''}>Trust and add</button><button class="link" type="button" data-ol-cancel>Cancel</button></div></div>`
-    : `<div class="ol-addrow"><input type="text" data-ol-addr placeholder="other-mac.local or 192.168.…" value="${esc(ol.addr)}" autocomplete="off" spellcheck="false" aria-label="Host name or address"><button class="btn" type="button" data-ol-probe-input ${ol.busy ? 'disabled' : ''}>Add…</button></div>`}
-    <div class="aw-h">New build Mac</div>
+    : `<div class="ol-addrow"><input type="text" data-ol-addr placeholder="other-mac.local or 192.168.…" value="${esc(ol.addr)}" autocomplete="off" spellcheck="false" aria-label="Host name or address"><button class="btn" type="button" data-ol-pair-input ${ol.busy ? 'disabled' : ''} title="A Mac on which openspec-node.pl runs">Pair…</button><button class="btn" type="button" data-ol-probe-input ${ol.busy ? 'disabled' : ''} title="A Mac that was set up with the setup bundle">Add…</button></div>`}
+    <div class="aw-h">New build Mac, set up from here</div>
+    <div class="ag-row"><button class="btn" type="button" data-ol-app ${ol.busy ? 'disabled' : ''}>Create the node app…</button></div>
+    <p class="ag-note">Creates <code>openspec-node</code> in Downloads. Take it to the other Mac and run <code>perl openspec-node.pl</code> in Terminal there; then <b>Pair</b> here. It is a build Mac only while the app runs, and asks there before anything is set up.</p>
+    <div class="aw-h">New build Mac, always on</div>
     <div class="ag-row"><button class="btn" type="button" data-ol-script ${ol.busy ? 'disabled' : ''}>Create the setup bundle…</button></div>
     <p class="ag-note">Creates <code>openspec-build-mac</code> (folder and zip) in Downloads: the setup script with this Mac's key, LAN, JDKs and images, and a README with the steps. Take it to the other Mac and run <code>bash offload-setup.command</code> in Terminal there: it checks the Mac, installs what is missing (Homebrew, JDK, Podman), allows only this Mac's key from the LAN, and checks again.</p>
     ${ol.note ? `<div class="ag-note">${ol.note}</div>` : ''}${ol.err ? `<div class="ag-note warn">✕ ${esc(ol.err)}</div>` : ''}`;
+  for (const o of pop.querySelectorAll('[data-ol-out]')) if (read.has(o.dataset.olOut)) o.scrollTop = o.scrollHeight - read.get(o.dataset.olOut); // the same lines stay in view
 }
 async function olAct(body, done) { try { const r = await olFetch(body); ol.note = done ? done(r) : ''; } catch { return; /* ol.err is shown; looking again would clear it */ } await olFetch(undefined, '?fresh'); }
 $('offload-btn').addEventListener('click', (e) => { e.stopPropagation(); ol.open = !ol.open; $('offload-btn').setAttribute('aria-expanded', String(ol.open)); olRender(); if (ol.open) olFetch(undefined, '?fresh'); });
@@ -4790,6 +4818,21 @@ document.addEventListener('click', async (e) => {
   if (!t.closest?.('#offload-pop')) { if (!t.closest?.('#offload-btn') && !t.closest?.('#offload-menu-btn')) { ol.open = false; olRender(); } return; }
   if (t.closest('[data-ol-close]')) { ol.open = false; return olRender(); }
   if (t.closest('[data-ol-find]')) { ol.finding = true; olRender(); await olFetch(undefined, '?discover'); ol.finding = false; return olRender(); }
+  const pairWith = (address, port) => olAct({ action: 'pair', address, port });
+  const pa = t.closest('[data-pair]');
+  if (pa?.dataset.pair) return pairWith(pa.dataset.olProbe, Number(pa.dataset.pair));
+  if (t.closest('[data-ol-pair-input]')) { const m = ol.addr.trim().match(/^([^:\s]+)(?::(\d+))?$/); return m ? pairWith(m[1], Number(m[2] ?? 80)) : undefined; }
+  if (t.closest('[data-ol-unpair]')) return olAct({ action: 'pair-cancel' });
+  const pd = t.closest('[data-ol-paired]');
+  if (pd) return olAct({ action: 'pair-confirm', code: pd.dataset.olPaired }, (r) => { ol.addr = ''; return `✓ Paired with ${esc(r.host.name)}${r.ping?.ok ? '' : ': set it up next'}`; });
+  const su = t.closest('[data-ol-setup]');
+  if (su) return olAct({ action: 'node-setup', name: su.dataset.olSetup });
+  const tp = t.closest('[data-ol-topic]');
+  if (tp) { ol.topic = { host: tp.dataset.olTopic, title: '', script: '' }; olRender(); return pop$('[data-ol-title]')?.focus(); }
+  if (t.closest('[data-ol-topic-no]')) { ol.topic = null; return olRender(); }
+  const go = t.closest('[data-ol-topic-go]');
+  if (go) return olAct({ action: 'node-topic', name: go.dataset.olTopicGo, title: ol.topic.title, script: ol.topic.script }, () => { ol.topic = null; return ''; });
+  if (t.closest('[data-ol-app]')) return olAct({ action: 'node-app' }, (r) => `✓ ${esc(r.dir.replace(/^\/Users\/[^/]+/, '~'))} (shown in the Finder)`);
   const pb = t.closest('[data-ol-probe]') || (t.closest('[data-ol-probe-input]') && { dataset: { olProbe: ol.addr.trim(), user: '' } });
   if (pb) {
     if (!pb.dataset.olProbe) return;
@@ -4810,8 +4853,10 @@ document.addEventListener('change', (e) => {
   if (!e.target.closest?.('#offload-pop')) return;
   if (e.target.matches('[data-ol-on]')) olAct({ action: e.target.checked ? 'on' : 'off' }, (r) => (r.on ? '✓ On: sessions started from now on send their builds to a build Mac (a running session: after its restart).' : 'Off: builds run here again (sessions started from now on).'));
 });
-document.addEventListener('input', (e) => { if (e.target.matches?.('[data-ol-addr]')) ol.addr = e.target.value; if (e.target.matches?.('[data-ol-user]') && ol.probe) ol.probe.user = e.target.value; });
+document.addEventListener('input', (e) => { if (e.target.matches?.('[data-ol-addr]')) ol.addr = e.target.value; if (e.target.matches?.('[data-ol-user]') && ol.probe) ol.probe.user = e.target.value; if (ol.topic && e.target.matches?.('[data-ol-title]')) ol.topic.title = e.target.value; if (ol.topic && e.target.matches?.('[data-ol-cmds]')) ol.topic.script = e.target.value; });
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches?.('[data-ol-addr]')) pop$('[data-ol-probe-input]')?.click(); });
+// a pairing or a topic under way: every 2 s, but not while somebody types
+setInterval(() => { const v = ol.view; if (ol.open && !ol.busy && (v?.pairing?.state === 'waiting' || v?.tasks?.some((t) => !t.t1)) && !document.activeElement?.matches?.('#offload-pop input, #offload-pop textarea')) olFetch(); }, 2e3);
 // open: the build Macs asked every 10 s (their usage); closed: every 30 s what the server knows (it asks them every minute)
 setTimeout(() => { if (AGENT_TOKEN && !REMOTE) { olFetch(); let n = 0; setInterval(() => { n++; if (ol.busy || (ol.open && $('offload-pop').contains(document.activeElement))) return; if (ol.open && ol.view?.hosts?.length) olFetch(undefined, '?fresh'); else if (n % 3 === 0) olFetch(); }, 10e3); } }, 0); // not while typing in it
 $('usage-menu-btn').addEventListener('click', () => { hdrMenu(false); openUsage(false); });
@@ -7930,7 +7975,7 @@ function ciBanner(s, view = ag.view) {
   const hosts = ui.ciHosts ?? []; // asked for on their own (ciHostsLoad): the board's state does not have them
   const down = hosts.length && !hosts.some((h) => h.ok);
   const lacks = hosts.filter((h) => h.missing?.length).map((h) => `${h.name} lacks ${h.missing.join(', ')}`);
-  const warn = c.remote && (c.remoteWarn || down || lacks.length) ? `<span class="ci-warn" title="${esc([c.remoteWarn ? `Last run here instead: ${c.remoteWarn.why}` : '', down ? 'No build Mac answers.' : '', ...lacks].filter(Boolean).join('\n'))}">⚠</span>` : '';
+  const warn = c.remote && (c.remoteWarn || down || lacks.length) ? `<span class="ci-warn" title="${esc([c.remoteWarn ? `Last run here instead: ${c.remoteWarn.why}` : '', down ? 'No build Mac answers.' : '', ...lacks].filter(Boolean).join('\n'))}">⚠</span>${AGENT_TOKEN ? hosts.filter((h) => h.missing?.length).map((h) => ` <button class="btn" type="button" data-ci-node="${esc(h.name)}" title="${esc(`${h.name} lacks ${h.missing.join(', ')}. Starts a new Claude Code session that sets it up (shows the prompt first)`)}">Set up ${esc(h.name)}…</button>`).join('') : ''}` : '';
   const remote = `<button class="ci-remote" type="button" ${AGENT_TOKEN ? '' : 'disabled'} data-ci-remote aria-pressed="${c.remote}" title="${c.remote ? 'Full gates run on a build Mac (offload), here when none answers. Click: always here.' : 'Full gates run on this computer. Click: on a build Mac when one answers (set them up in the offload icon).'}">☁ Remote ${c.remote ? 'on' : 'off'}</button>${warn}`;
   const table = runs.length ? `<details class="ci-runs" ${ui.ciRunsOpen ? 'open' : ''} data-ci-runs><summary>Last runs</summary><table>${runs.slice(0, 10).map((r) => `<tr><td>#${r.id}</td><td class="ci-st ${r.state}">${CI_ST[r.state] ?? esc(r.state)}${r.kind === 'fix' ? ' · fix' : r.kind === 'rerun' ? ' · again' : ''}</td><td>${ciMs(r)}</td><td class="muted">${ciTook(r)} ${ciWhere(r)}${r.fallback ? ' <span class="ci-warn" title="' + esc(r.fallback) + '">⚠</span>' : ''}${r.skipped ? 'only .md or OpenSpec yaml files changed, no gate' : ''}${r.stopReason ? ` · ${esc(r.stopReason)}` : ''}${r.supersededBy ? ` · in run #${r.supersededBy}` : ''}</td><td>${AGENT_TOKEN && r.log ? `<button class="link" type="button" data-ci-log="${r.id}">Log</button>` : ''}</td></tr>`).join('')}</table></details>` : '';
   const cls = reds.some((r) => !caredFor(r)) ? 'red' : runs.some((x) => x.state === 'running') ? 'run' : '';
@@ -7939,6 +7984,10 @@ function ciBanner(s, view = ag.view) {
 const ciPost = (what, body) => fetch(withProject(`/api/ci/${what}`), { method: 'POST', headers: { 'content-type': 'application/json', 'x-osd-token': AGENT_TOKEN }, body: JSON.stringify(body) })
   .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`); return j; });
 // the build Macs while ☁ Remote is on: does one answer, and has it what the gate needs
+function ciNodeSetup(name) { // the session that sets a build Mac up for this project's gate
+  const h = (ui.ciHosts ?? []).find((x) => x.name === name && x.missing?.length);
+  if (h) msGo('', MS_GO.findIndex((a) => a[1] === 'Set up the build Mac'), { host: h.name, missing: h.missing.join(', '), tool: h.tool, how: nodeHow(h) });
+}
 async function ciHostsLoad() {
   if (!AGENT_TOKEN || document.hidden || !ui.state?.ci?.remote) return;
   try {
@@ -7974,7 +8023,8 @@ document.addEventListener('toggle', (e) => { if (e.target.matches?.('[data-ci-ru
 document.addEventListener('click', (e) => {
   const t = e.target;
   const lg = t.closest?.('[data-ci-log]'); if (lg) { e.stopPropagation(); return ciLogShow(Number(lg.dataset.ciLog)); }
-  const rm = t.closest?.('[data-ci-remote]'); if (rm) { e.stopPropagation(); rm.disabled = true; return ciPost('action', { action: 'remote', on: rm.getAttribute('aria-pressed') !== 'true' }).then(() => setTimeout(ciHostsLoad, 1500)).catch((err) => { rm.disabled = false; alert(err.message); }); }
+  const nd = t.closest?.('[data-ci-node]'); if (nd) { e.stopPropagation(); return ciNodeSetup(nd.dataset.ciNode); }
+  const rm = t.closest?.('[data-ci-remote]'); if (rm) { e.stopPropagation(); rm.disabled = true; const turnOn = rm.getAttribute('aria-pressed') !== 'true'; return ciPost('action', { action: 'remote', on: rm.getAttribute('aria-pressed') !== 'true' }).then(() => setTimeout(async () => { await ciHostsLoad(); const h = turnOn && !ag.msPick && (ui.ciHosts ?? []).find((x) => x.missing?.length); if (h) ciNodeSetup(h.name); }, 1500)).catch((err) => { rm.disabled = false; alert(err.message); }); }
   const a = t.closest?.('[data-ci-act]');
   if (a) {
     e.stopPropagation();

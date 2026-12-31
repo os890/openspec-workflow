@@ -74,7 +74,7 @@ test('no buttons while a session works on the fix, or the fix waits for its revi
 
 test('with remote on, the board says that no build Mac answers, or what one lacks', () => {
   assert.match(draw([], { remote: true, ui: { ciHosts: [{ name: 'mini', ok: false }] } }), /No build Mac answers/);
-  assert.match(draw([], { remote: true, ui: { ciHosts: [{ name: 'mini', ok: true, missing: ['cargo'] }] } }), /mini lacks cargo/);
+  assert.match(draw([], { remote: true, ui: { ciHosts: [{ name: 'mini', ok: true, missing: ['cargo'] }] } }), /mini lacks cargo[\s\S]*data-ci-node="mini"/);
   assert.ok(!draw([], { remote: true, ui: { ciHosts: [{ name: 'mini', ok: true, missing: [] }] } }).includes('ci-warn'));
 });
 
