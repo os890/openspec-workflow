@@ -681,7 +681,7 @@ Started with `--agent`, the dashboard talks to Claude Code in two places:
     `localStorage` `osd-pip-dock`, kept across reloads; a click pops it out again). **Minimize** next to **Pop out**
     goes straight to that icon without opening the window (a window already popped out closes; the icon holds one
     session per project; the corner shows only the icon of the page's project, the overview has its own; the running session of a gate fix,
-    `gateFixes` in `GET /api/agent`, has an orange one above it by itself, with a ✕ while it is idle, on the main folder's and the worktree's page). Side by side, Pop out and Minimize are one group; in the 480px side panel icons only (title and
+    `gateFixes` in `GET /api/agent`, or of a job beside the main one, `side` in its tag, has an orange one above it by itself, with a ✕ while it is idle, on the main folder's and the worktree's page). Side by side, Pop out and Minimize are one group; in the 480px side panel icons only (title and
     `aria-label` name them), with their labels when maximized. Maximized while writing, **⤡ Restore** is hidden (Pop out does more); `Esc`
     shrinks the panel as before, and Close ✕ also ends the maximized view (`osd-chat-max` 0).
     The other panels on the right pop out too (the pop out icon before **⤢ Maximize**): a project's chat

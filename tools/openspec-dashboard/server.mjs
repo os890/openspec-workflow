@@ -94,7 +94,8 @@ const writeSettings = () => { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.w
 // lists show "▶ M2 <title>" instead of its last prompt; kept for 30 days
 const TAGS_FILE = path.join(STATE_DIR, 'session-tags.json');
 const sessionTags = (() => { try { return JSON.parse(fs.readFileSync(TAGS_FILE, 'utf8')) ?? {}; } catch { return {}; } })();
-const tagOf = (sid) => (sessionTags[sid] ? { milestone: sessionTags[sid].milestone, milestoneTitle: sessionTags[sid].title } : {});
+// side: started for a job beside the main session (a build Mac's setup, large leftovers); it has the orange icon
+const tagOf = (sid) => { const t = sessionTags[sid]; return !t ? {} : t.side ? { side: t.side } : { milestone: t.milestone, milestoneTitle: t.title }; };
 const WORKSPACE_EXCLUDES = new Set(['.git', 'target', 'node_modules', 'node', '.angular', 'dist', 'coverage',
   '.idea', '.vscode', 'test-results', 'playwright-report', '.mvn', '.gradle', 'build', '.venv', '__pycache__']);
 
@@ -2857,12 +2858,12 @@ function createAgent(project) {
   rpListeners.add(() => changed(0));
   // the slash commands for the autocomplete of the write mode (the project's folder, or a "session only" one)
   function commands({ folder } = {}) { return { commands: slashCommands(folderOf({ folder })) }; }
-  // a milestone's ▶ started this session: remember the milestone for its label
-  function tag({ session, milestone, title } = {}) {
-    if (!/^[0-9a-f-]{8,64}$/i.test(String(session ?? '')) || !String(milestone ?? '').trim()) throw httpError(400, 'session and milestone are needed');
+  // a milestone's ▶ started this session: remember the milestone for its label; or the job beside the main session (side)
+  function tag({ session, milestone, title, side } = {}) {
+    if (!/^[0-9a-f-]{8,64}$/i.test(String(session ?? '')) || !String(side ?? milestone ?? '').trim()) throw httpError(400, 'session and milestone (or side) are needed');
     const now = Date.now();
     for (const [k, v] of Object.entries(sessionTags)) if (now - (v.t ?? 0) > 30 * 864e5) delete sessionTags[k];
-    sessionTags[session] = { milestone: String(milestone).trim().slice(0, 40), title: String(title ?? '').trim().slice(0, 120), project: root, t: now };
+    sessionTags[session] = { ...(side ? { side: String(side).trim().slice(0, 80) } : { milestone: String(milestone).trim().slice(0, 40), title: String(title ?? '').trim().slice(0, 120) }), project: root, t: now };
     try { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.writeFileSync(TAGS_FILE, JSON.stringify(sessionTags)); } catch { /* shown until the dashboard restarts */ }
     changed(0);
     return { tagged: true };

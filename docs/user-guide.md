@@ -554,7 +554,7 @@ the dashboard's bottom right corner (it stays after a reload): a click pops the 
 write session is always one click away; its ✕ removes the icon. Each project has one such icon and the corner
 shows only the current project's: for another project's, switch to it in the project list and click it there.
 While a session works on a gate fix (**🛠 Fix…**), it gets an orange icon above the green one, by itself, on the
-project's page and on the worktree's: green opens your main session, orange the fix. It goes away once the full gate is green with the fix, its session ends, or the next fix takes over; while its session is idle, ✕ removes it until it works again. **Minimize** next to **Pop out** goes there straight
+project's page and on the worktree's: green opens your main session, orange the fix. A session that sets up a build Mac (**Set up …**) or looks for large leftovers has it too. It goes away once the full gate is green with the fix, its session ends, or the next fix takes over; while its session is idle, ✕ removes it until it works again. **Minimize** next to **Pop out** goes there straight
 away, without the window first: for a session you'll want later, not right now. In the side panel the three sit
 together as small icons (hover for the name); maximized they have their labels, and there is no **⤡ Restore** next
 to them while you write (`Esc` or **Close ✕** brings back the side panel).

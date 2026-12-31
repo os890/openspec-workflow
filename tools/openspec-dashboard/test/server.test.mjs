@@ -127,3 +127,12 @@ test('a ticket done in a worktree has every step in the project too, but none it
   assert.deepEqual(await steps('there'), ['specified', 'in-progress', 'complete', 'archived']);
   assert.ok(!(await steps('two')).some((x) => x !== 'proposed'));
 });
+
+test('a session tagged for a job beside the main one says so in the session list', async () => {
+  const session = '11111111-2222-4333-8444-000000000001', of = async () => (await get('/api/agent')).sessions.find((x) => x.sessionId === session);
+  assert.equal((await post('/api/agent/tag', { session })).status, 400);
+  assert.equal((await post('/api/agent/tag', { session, side: 'Set up mini' })).status, 200);
+  const x = await of(); assert.equal(x.side, 'Set up mini'); assert.equal(x.milestone, undefined);
+  assert.equal((await post('/api/agent/tag', { session, milestone: 'M1', title: 'First' })).status, 200);
+  const y = await of(); assert.equal(y.side, undefined); assert.equal(y.milestone, 'M1');
+});

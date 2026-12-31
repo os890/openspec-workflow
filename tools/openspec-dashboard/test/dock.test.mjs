@@ -46,6 +46,23 @@ test('the latest session of a worktree; one minimized there before is not shown 
   assert.deepEqual(sids([...docked, { kind: 'chat', projectId: 'app--m5-1' }], 'app--m5-1', onFix), ['main:main-1', 'main:chat', 'fix:fix-1']);
 });
 
+test('a session beside the main one (a build Mac is set up) has the orange icon, never the green one', () => {
+  const side = { sessionId: 'node-1', side: 'Set up mini', startedAt: 9 }, view = { gateFixes: [], sessions: [{ sessionId: 'main-1' }, side], elsewhere: [] };
+  assert.deepEqual(sids(docked, 'app', view), ['main:main-1', 'fix:node-1']);
+  assert.deepEqual(sids(docked, 'app', view, 'node-1'), ['main:main-1']); // popped out
+  assert.deepEqual(sids(docked, 'app', { ...view, sessions: [{ ...side, ended: true }] }), ['main:main-1']);
+  assert.deepEqual(sids(docked, 'app', { ...onMain, sessions: view.sessions }), ['main:main-1', 'fix:fix-1', 'fix:node-1']);
+  // a gate fix's worktree: the setup started there does not take the fix's icon
+  assert.deepEqual(sids(docked, 'app--m5-1', { ...onFix, sessions: [...onFix.sessions, side] }), ['main:main-1', 'fix:fix-1', 'fix:node-1']);
+  // minimized: the main session's icon is kept, also when the setup has ended meanwhile
+  const add = html.match(/^const pipDockAdd = .*$/m)[0], saved = [];
+  const run = (s) => new Function('pipFixOff', 'pipFixOffSave', 'pipFixes', 'ag', 'PROJECT', 'pipDockRender', 'pipDockSave', 'pipDockList', 'pipDockProj', `${add}; return pipDockAdd;`)(() => ({}), () => {}, () => [], {}, 'app', () => {}, (l) => saved.push(l.map((x) => x.sid)), () => docked, (x) => x.projectId)(s);
+  run({ sid: 'node-1', projectId: 'app', side: true }); assert.deepEqual(saved, []);
+  run({ sid: 'main-2', projectId: 'app' }); assert.deepEqual(saved, [['other', 'main-2']]);
+  const msSide = new Function(`${html.match(/^const msSide = .*$/m)[0]}; return msSide;`)();
+  assert.deepEqual([msSide([0, 'Set up the build Mac'], { host: 'mini' }), msSide([0, 'Find large leftovers'], {}), msSide([0, 'Start / continue'], {})], ['Set up mini', 'Find large leftovers', null]);
+});
+
 test('the Chat button keeps its width: always a dot, and the board writes what the chat itself writes', () => {
   const page = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const src = page.slice(page.indexOf('function chatBtnHtml('), page.indexOf('function updateAgentBtn('));
