@@ -77,3 +77,26 @@ test('a forecast gets the right quarter, however far away it is', () => {
     assert.deepEqual([x.breaks, x.ticks(8).at(-1)], [[t(13, 4, 30), t(24, 16, 10), t(24, 21, 20), now], { t: eta, label: 'eta' }]);
   }
 });
+
+test('the axis of the cycle times: one scale, pauses are a small gap, and a pixel leads back to its time', () => {
+  const { workAxis } = new Function('hhmm', 'whenFmt', `${cut('function timeTicks(', '// Per change: first time')}${cut('function workAxis(', '// the part of the time picked')}; return { workAxis };`)((t) => new Date(t).getHours() + 'h', () => 'start');
+  const H = 3600e3, at = (h) => new Date(2027, 0, 1).getTime() + h * H, near = (a, b, d = 1) => assert.ok(Math.abs(a - b) <= d, `${a} is not ${b}`);
+  const x = workAxis([[at(1), at(2)], [at(2.5), at(3)], [at(20), at(22)]], at(1), at(22), 816);
+  assert.equal(x.breaks.length, 1);
+  near(x.at(at(1)), 0); near(x.at(at(22)), 816);
+  near(x.at(at(2)) - x.at(at(1)), x.at(at(22)) - x.at(at(21))); // an hour is as wide everywhere
+  near(x.breaks[0].w, 16); assert.ok(x.at(at(10)) > x.at(at(3.04)) && x.at(at(10)) < x.at(at(20)));
+  for (const h of [1, 2.2, 3, 10, 20, 21.5]) near(x.time(x.at(at(h))), at(h), 1000);
+  const none = workAxis([], at(1), at(2), 100); assert.deepEqual([none.at(at(1.5)), none.breaks], [50, []]); // a picked span in which nothing was recorded
+  for (const [i, a] of x.ticks.entries()) for (const b of x.ticks.slice(i + 1)) assert.ok(Math.abs(a.x - b.x) >= a.w + b.w);
+});
+
+test('the page loads nothing from elsewhere: it works without a connection', () => {
+  const page = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8'), dir = new URL('../fonts/', import.meta.url), css = fs.readFileSync(new URL('fonts.css', dir), 'utf8');
+  assert.deepEqual(page.match(/<(?:link|script|img|iframe)\b[^>]*(?:href|src)=["']?(?:https?:)?\/\/[^>]*>|@import[^;]*;|url\(["']?(?:https?:)?\/\/[^)]*\)/g), null);
+  const files = [...css.matchAll(/url\(([^)]+)\)/g)].map((m) => m[1]);
+  assert.ok(files.length > 20);
+  for (const f of files) assert.ok(/^[\w-]+\.woff2$/.test(f) && fs.existsSync(new URL(f, dir)), f);
+  // the first font of every font token is there
+  for (const [, family] of page.matchAll(/--font-\w+: "([^"]+)"/g)) assert.ok(css.includes(`'${family}'`), family);
+});

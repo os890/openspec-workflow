@@ -146,3 +146,11 @@ test('when tests ran is read from the session records, also those of a worktree'
   assert.deepEqual(got.runs.map((r) => [r.cmd, r.t1 - r.t0, r.wt]), [['cargo test', 60000, 'm1-1']]);
   assert.deepEqual(got.parts.map((p) => p.beside), [false]);
 });
+
+test('the fonts come from the dashboard itself, and only they from that folder', async () => {
+  const of = async (p) => { const r = await fetch(`http://127.0.0.1:${port}${p}`); await r.arrayBuffer(); return [r.status, r.headers.get('content-type')]; };
+  assert.deepEqual(await of('/fonts/fonts.css'), [200, 'text/css; charset=utf-8']);
+  assert.deepEqual(await of('/fonts/VT323-latin.woff2'), [200, 'font/woff2']);
+  assert.equal((await of('/fonts/none.woff2'))[0], 404);
+  for (const p of ['/fonts/..%2fserver.mjs', '/fonts/LICENSES.txt']) assert.notEqual((await of(p))[1], 'font/woff2', p);
+});

@@ -4786,6 +4786,7 @@ const isLoopback = (a) => /^(127\.|::1$|::ffff:127\.)/.test(String(a ?? ''));
 const cookieOf = (req, name) => (String(req.headers.cookie ?? '').split(/;\s*/).find((c) => c.startsWith(name + '=')) ?? '').slice(name.length + 1);
 const sameSecret = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && x.length > 0 && timingSafeEqual(x, y); };
 // what a read-only device may ask for (GET only)
+const FONT = /^\/fonts\/[\w-]+\.(?:css|woff2)$/;
 const LAN_READ = new Set(['/', '/index.html', '/events', '/api/projects', '/api/state', '/api/state-at', '/api/file', '/api/timeline', '/api/tests', '/api/code', '/api/git/log', '/api/git/commit', '/api/review', '/api/review/file', '/api/digest', '/manifest.webmanifest', '/logo.svg', '/icon-192.png', '/icon-512.png']);
 const lanPage = (title, text) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font:16px/1.5 system-ui,sans-serif;max-width:30em;margin:12vh auto;padding:0 20px;color:#222"><img src="/logo.svg" width="48" height="48" alt=""><h1 style="font-size:22px">${title}</h1><p>${text}</p></body>`;
 // a request from another device: paired? read-only? (null: answered here)
@@ -4798,7 +4799,7 @@ function lanGate(req, res, url) {
     res.writeHead(302, { location: '/', 'set-cookie': `osd_lan=${settings.lan.key}; Path=/; Max-Age=${90 * 86400}; HttpOnly; SameSite=Lax`, 'cache-control': 'no-store' });
     res.end(); return null;
   }
-  const ASSET = ['/logo.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'].includes(url.pathname);
+  const ASSET = ['/logo.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'].includes(url.pathname) || FONT.test(url.pathname);
   if (!ASSET && !sameSecret(cookieOf(req, 'osd_lan'), settings.lan.key)) {
     res.writeHead(401, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     res.end(lanPage('Pair this device first', 'On the computer the dashboard runs on, open ☰ › Settings › Phone and tablet and scan the QR code with this device (or open the link shown there).'));
@@ -4822,6 +4823,12 @@ const handle = async (req, res) => {
     if (ASSETS[url.pathname]) {
       res.writeHead(200, { 'content-type': ASSETS[url.pathname][1], 'cache-control': 'max-age=86400' });
       return res.end(await fsp.readFile(path.join(HERE, ASSETS[url.pathname][0])));
+    }
+    // the page's fonts: it loads nothing from elsewhere, so it looks the same without a connection
+    if (FONT.test(url.pathname)) {
+      const body = await fsp.readFile(path.join(HERE, url.pathname)).catch(() => null);
+      res.writeHead(body ? 200 : 404, body ? { 'content-type': url.pathname.endsWith('.css') ? 'text/css; charset=utf-8' : 'font/woff2', 'cache-control': 'max-age=86400' } : {});
+      return res.end(body ?? 'no such font');
     }
     if (url.pathname === '/manifest.webmanifest') {
       res.writeHead(200, { 'content-type': 'application/manifest+json', 'cache-control': 'no-cache' });

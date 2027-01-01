@@ -1,15 +1,16 @@
 // When tests ran in a project's Claude Code sessions, and whether the work went on meanwhile: read from the session
 // records (transcripts), for the chart "Cycle time per change". A command counts as tests by its name (TEST); its time is
 // what the lines of its script say (testMarks), else what the test runners say their tests took (testMs), without building,
-// linting and what else the command does. A command with those lines counts as tests whatever its name is. While one runs, its session works if the model answers, another tool runs, or one of its sub-agents does either; else the work
+// linting and what else the command does. A command with those lines counts as tests whatever its name is. Output that goes to a file (> log) is read there. While one runs, its session works if the model answers, another tool runs, or one of its sub-agents does either; else the work
 // waits for it. The records can be large (gigabytes), so a worker thread reads them, only what is new since the last
 // time; what was found is kept in the state folder, also once Claude Code has deleted the records.
+// The same for the sub-agents that review (reviewOf): the time each was at work, and the change its prompt names.
 import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
-const VERSION = 3; // of the kept state: another one is read anew
+const VERSION = 6; // of the kept state: another one is read anew
 // a script or program of a JavaScript project, after the runner's own options
 const JS = '(?:pnpm|np[mx]|yarn|bunx?)(?: -\\S+(?: (?!run |exec |test|e2e)[^-\\s]\\S*)?)*(?: run| exec)?(?: -\\S+)*';
 const TEST = new RegExp('^(?:' + [
@@ -24,19 +25,38 @@ const MIN = 5000; // shorter test runs, and shorter bits of work beside one, are
 const MAX = 4 * 3600e3; // longer: its session was closed meanwhile, and nobody knows when it ended
 const ANSWER_MAX = 15 * 60e3; // an answer of the model that takes longer is a pause (e.g. the computer slept)
 
+const noHereDocs = (command) => String(command ?? '').replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\n|$)/g, '\n').replace(/\\\n/g, ' ');
+// a shell command without its quoted texts, but with what a shell in it runs (bash -c "…", podman run … sh -c '…')
+const unquoted = (command) => noHereDocs(command).replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (q, at, all) => {
+  if (!/(?:^|[\s/])(?:ba|z|da)?sh(?: -\w+)* -\w*c\s+$/.test(all.slice(Math.max(0, at - 80), at))) return '_';
+  return `\n${unquoted(q[0] === '"' ? q.slice(1, -1).replace(/\\(["\\$`])/g, '$1') : q.slice(1, -1))}\n`;
+});
 // the test command in a shell command, short ("cargo test"), or null; one that is only quoted or in a here-document is none
 export function testIn(command) {
-  const text = String(command ?? '').replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\n|$)/g, '\n').replace(/\\\n/g, ' ').replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '_');
+  const text = unquoted(command);
   for (const part of text.split(/&&|\|\||[;|&\n(){}]/)) {
     const cmd = part.trim().replace(/^(?:(?:\w+=\S*|time|env|nice|caffeinate|exec|then|do|else|if|!|timeout(?: -\S+)* \S+)\s+)+/, '');
     const m = cmd.match(TEST);
-    if (m) return m[0].replace(/\s+/g, ' ').slice(0, 60);
+    if (m && !/ --no-run\b/.test(cmd)) return m[0].replace(/\s+/g, ' ').slice(0, 60);
   }
   return null;
 }
+// the files a shell command writes its output to (> file, tee file), as absolute paths; what is not known is left out
+export function logsOf(command, cwd = '') {
+  const text = noHereDocs(command), vars = { PWD: cwd }, out = new Set();
+  const value = (s) => { const v = s.replace(/^(['"])(.*)\1$/, '$2').replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => vars[a ?? b] ?? all); return /[$`*]/.test(v) ? null : v; };
+  const word = `("[^"\\n]*"|'[^'\\n]*'|[^\\s;|&()<>"']+)`;
+  for (const [, name, val, dir, to, tee] of text.matchAll(new RegExp(`(?:(?<=^|[\\s;(])(\\w+)=${word})|(?:(?<=^|[\\s;(])cd ${word})|(?:(?<![<>=-])>{1,2}\\s*${word})|(?:\\btee (?:-a )?${word})`, 'g'))) {
+    const v = value(val ?? dir ?? to ?? tee);
+    if (name) { if (v == null) delete vars[name]; else vars[name] = v; }
+    else if (v && dir) vars.PWD = path.resolve(vars.PWD || '/', v);
+    else if (v && !v.startsWith('/dev/') && (path.isAbsolute(v) || vars.PWD)) out.add(path.resolve(vars.PWD || '/', v));
+  }
+  return [...out].slice(0, 20);
+}
 
 // how long the tests themselves took, as their runners say in the output (ms); null: it does not say. A line that is
-// there twice (a log that is shown again) counts once
+// there twice (a log that is shown again) counts once, and one that is in `counted` not at all
 const TIMES = [
   [/test result:.*?finished in ([\d.]+)(s)\b/g], // cargo test
   [/\bSummary \[\s*([\d.]+)(s)\]/g], // cargo nextest
@@ -48,7 +68,7 @@ const TIMES = [
   [/Total Test time \(real\) =\s+([\d.]+) (s)ec/g], // ctest
 ];
 const UNIT = { ms: 1, s: 1000, m: 60e3, h: 3600e3, '': 1 };
-export function testMs(output) {
+export function testMs(output, counted = '') {
   const text = String(output ?? '').replace(/\x1b\[[\d;]*m/g, '');
   let sum = 0, any = false;
   for (const [rx] of TIMES) {
@@ -57,6 +77,7 @@ export function testMs(output) {
     const seen = new Set();
     for (const m of found) {
       const ms = Math.min(m[1] * UNIT[m[2]], m[3] ? m[3] * UNIT[m[4]] : Infinity);
+      if (counted.includes(m[0])) continue;
       any = true;
       if (ms >= 1000 && seen.has(m[0])) continue;
       seen.add(m[0]); sum += ms;
@@ -85,6 +106,24 @@ const tail = (file, max = 4 << 20) => { // the end of a file, '' without it
   try { const fd = fs.openSync(file, 'r'); try { const size = fs.fstatSync(fd).size, b = Buffer.alloc(Math.min(size, max)); fs.readSync(fd, b, 0, b.length, size - b.length); return b.toString('utf8'); } finally { fs.closeSync(fd); } } catch { return ''; }
 };
 
+// what a sub-agent reviews, from its short description and its prompt: { cmd, change }, or null for one that does other work
+const REVIEWS = [
+  ['Acceptance check', /\bacceptance\b|^re-?check\b.*\bgaps?\b/i, /^You check whether\b.*\bis done\b/],
+  ['Findings validation', /\bvalidat\w*\b.*\b(?:findings?|review)\b|\bfindings?\b.*\bvalidat/i, /^Validate (?:the )?(?:review )?findings?\b/],
+  ['Long-term check', /\blong-?term\b/i, /takes the code in a direction\b/],
+  ['Security review', /\bsecurity (?:review|check)\b/i, /^Do a (?:defensive )?security review\b/],
+  ['Diff review', /\breview\b/i, /^Review (?:the|a part of the) (?:staged )?diff\b/],
+];
+export function reviewOf(description, prompt) {
+  const d = String(description ?? '').trim(), p = String(prompt ?? '').trim();
+  // works on what a review found, or on the docs
+  if (/^(?:fix|implement|docs?|update|write|apply)\b/i.test(d) || /^(?:fix|implement|apply|docs?|update)\b|^OpenSpec change `[^`]+` is implemented\b/i.test(p)) return null;
+  const cmd = (REVIEWS.find(([, rx]) => rx.test(d)) ?? REVIEWS.find(([, , rx]) => rx.test(p)))?.[0];
+  if (!cmd) return null;
+  const change = p.match(/\bchange `([\w.-]+)`/)?.[1] ?? p.match(/\bopenspec\/changes\/(?!archive\b)([\w.-]*\w)/)?.[1];
+  return { cmd, ...(change ? { change } : {}) };
+}
+
 export const newFile = () => ({ off: 0, last: null, open: {}, bg: {}, runs: [], busy: [] });
 const addBusy = (f, a, b) => {
   if (!(b > a)) return;
@@ -94,11 +133,24 @@ const addBusy = (f, a, b) => {
 // the tests come last in a command (first it builds), so their time is its last part; timed: false when it is unknown
 const ended = (f, r, t, output) => {
   if (t - r.t0 > MAX) return;
-  const marks = testMarks(output, r.t0, t), cmd = r.cmd ?? r.name;
+  const cmd = r.cmd ?? r.name, own = []; // the logs it wrote: their last change is when their tests ended
+  if (r.logs && t - r.t0 >= MIN) for (const log of r.logs) {
+    const st = fs.statSync(log, { throwIfNoEntry: false });
+    // not one that was written again since then
+    if (st?.isFile() && st.mtimeMs >= r.t0 && st.mtimeMs <= t + SKEW) own.push({ end: Math.min(st.mtimeMs, t), text: tail(log) });
+  }
+  const marks = union([output, ...own.map((l) => l.text)].flatMap((x) => testMarks(x, r.t0, t)));
   if (marks.length) { f.runs.push(...marks.map(([a, b], i) => ({ id: `${r.id}#${i}`, t0: a, t1: b, cmd }))); return true; }
   if (!r.cmd || t - r.t0 < MIN) return;
-  const ms = testMs(output);
-  if (ms !== 0) f.runs.push({ id: r.id, t0: ms == null ? r.t0 : Math.max(r.t0, t - ms), t1: t, cmd, ...(ms == null ? { timed: false } : {}) });
+  let counted = '', found = 0;
+  for (const l of own.sort((a, b) => a.end - b.end)) {
+    const ms = testMs(l.text, counted);
+    if (ms) f.runs.push({ id: `${r.id}>${found++}`, t0: Math.round(Math.max(r.t0, l.end - ms)), t1: Math.round(l.end), cmd });
+    counted += `${l.text}\n`;
+  }
+  const ms = testMs(output, counted);
+  if (found ? !ms : ms === 0) return;
+  f.runs.push({ id: r.id, t0: ms == null ? r.t0 : Math.max(r.t0, t - ms), t1: t, cmd, ...(ms == null ? { timed: false } : {}) });
 };
 // one line of a record
 export function feed(f, line) {
@@ -106,6 +158,15 @@ export function feed(f, line) {
   let m; try { m = JSON.parse(line); } catch { return; }
   const t = Date.parse(m.timestamp), c = m.message?.content;
   if (!t) return;
+  if (f.about != null && m.type === 'user') { // the first message of a sub-agent is its prompt
+    const review = reviewOf(f.about, typeof c === 'string' ? c : (Array.isArray(c) ? c : []).map((b) => b.text ?? '').join('\n'));
+    delete f.about;
+    if (review) Object.assign(f, { review, spans: [] });
+  }
+  if (f.review) { // at work from record to record; a longer gap is a pause (the computer slept, or it was asked again later)
+    const l = f.spans.at(-1);
+    if (l && t >= l[0] && t - l[1] < ANSWER_MAX) l[1] = Math.max(l[1], t); else f.spans.push([t, t]);
+  }
   const done = (text) => { for (const [, id] of String(text ?? '').matchAll(/<task-id>([^<]+)</g)) if (f.bg[id]) { ended(f, f.bg[id], t, tail(String(text).match(/<output-file>([^<\\]+\.output)</)?.[1] ?? '')); delete f.bg[id]; } };
   if (m.type === 'call-started') { f.last = t; return; }
   if (m.type === 'attachment') { if (m.attachment?.type === 'queued_command') { done(JSON.stringify(m.attachment)); f.last = t; } return; }
@@ -116,7 +177,8 @@ export function feed(f, line) {
       const cmd = b.name === 'Bash' ? testIn(b.input?.command) : null;
       const idle = WAITS.has(b.name) || (b.name === 'Bash' && /^\s*(?:sleep|until|while)\b/.test(b.input?.command ?? ''));
       const name = b.name === 'Bash' && !cmd ? String(b.input?.command ?? '').match(/[\w./-]+\.(?:sh|py|mjs|js)\b/)?.[0].slice(-60) ?? 'tests' : undefined;
-      f.open[b.id] = { t0: t, ...(cmd ? { id: b.id, cmd } : { ...(name ? { id: b.id, name } : {}), ...(idle ? { idle } : {}) }) };
+      const logs = b.name === 'Bash' && />|\btee /.test(b.input?.command ?? '') ? logsOf(b.input.command, m.cwd) : [];
+      f.open[b.id] = { t0: t, ...(logs.length ? { logs } : {}), ...(cmd ? { id: b.id, cmd } : { ...(name ? { id: b.id, name } : {}), ...(idle ? { idle } : {}) }) };
     }
     f.last = t;
   } else if (m.type === 'user') {
@@ -141,16 +203,33 @@ const union = (list) => { const out = []; for (const [a, b] of [...list].sort((x
 // the files of one session (its own and its sub-agents') -> the time tests ran, in pieces: beside the work or not
 export function sessionTests(files) {
   const byId = new Map(files.flatMap((f) => f.runs).map((r) => [r.id, r])), runs = [...byId.values()];
-  const work = union(files.flatMap((f) => f.busy).map(([a, b]) => [a, b + 2000])).map(([a, b]) => [a, b - 2000]).filter(([a, b]) => b - a >= MIN);
+  const work = workOf(files);
+  return { parts: split(runs.filter((r) => r.timed !== false).map((r) => [r.t0, r.t1]), work), runs: runs.map(({ id, ...r }) => r) };
+}
+const workOf = (files) => union(files.flatMap((f) => f.busy).map(([a, b]) => [a, b + 2000])).map(([a, b]) => [a, b - 2000]).filter(([a, b]) => b - a >= MIN);
+// times -> in pieces, each beside the work or not; what overlaps counts once
+function split(times, work) {
   const parts = [];
-  for (const [a, b] of union(runs.filter((r) => r.timed !== false).map((r) => [r.t0, r.t1]))) {
+  for (const [a, b] of union(times)) {
     let at = a;
     const put = (to, beside) => { if (to > at) parts.push({ t0: at, t1: to, beside }); at = Math.max(at, to); };
     // the first and the last seconds overlap with the call itself and the answer to it
     for (const [x, y] of work) { const p = Math.max(x, a), q = Math.min(y, b); if (q - p < MIN) continue; put(p, false); put(q, true); }
     put(b, false);
   }
-  return { parts, runs: runs.map(({ id, ...r }) => r) };
+  return parts;
+}
+// the same for its review agents, per change: reviewers at the same time count once; the work is what the session and its
+// other sub-agents do
+export function sessionReviews(files) {
+  const work = workOf(files.filter((f) => !f.review)), by = new Map(), out = { parts: [], runs: [] };
+  for (const f of files) if (f.review) by.set(f.review.change, [...(by.get(f.review.change) ?? []), f]);
+  for (const [change, fs_] of by) {
+    const named = (x) => (change ? { ...x, change } : x);
+    out.parts.push(...split(fs_.flatMap((f) => f.spans), work).map(named));
+    for (const f of fs_) for (const [t0, t1] of f.spans) if (t1 > t0) out.runs.push(named({ t0, t1, cmd: f.review.cmd }));
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- the worker: reads what is new
@@ -169,10 +248,13 @@ const readNew = (file, f) => {
     f.off = whole;
   } finally { fs.closeSync(fd); }
 };
+// the short description of a sub-agent, in a file beside its record
+const aboutOf = (file) => { try { return String(JSON.parse(fs.readFileSync(file.replace(/\.jsonl$/, '.meta.json'), 'utf8')).description ?? ''); } catch { return ''; } };
 // dirs: [{ dir, wt }], the folders with the records of the project (wt: '') and of its worktrees
 export function collect(dirs, cacheFile) {
-  let all = {};
-  try { const c = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); if (c.version === VERSION) all = c.files; } catch { /* the first time */ }
+  let all = {}, old = {};
+  // of another version: a record that is deleted can't be read anew, and a time whose log is deleted is kept, too
+  try { const c = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); if (c.version === VERSION) all = c.files; else { old = c.files ?? {}; for (const [k, f] of Object.entries(old)) if (!fs.existsSync(k)) all[k] = f; } } catch { /* the first time */ }
   let changed = false;
   for (const { dir, wt } of dirs) {
     let names = []; try { names = fs.readdirSync(dir, { recursive: true }); } catch { continue; }
@@ -182,9 +264,10 @@ export function collect(dirs, cacheFile) {
       const file = path.join(dir, n), size = fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
       let f = all[file];
       if (f && size === f.off) continue;
-      if (!f || size < f.off) f = all[file] = { ...newFile(), sid: m[1], wt };
+      if (!f || size < f.off) f = all[file] = { ...newFile(), sid: m[1], wt, ...(/[\\/]subagents[\\/]/.test(n) ? { about: aboutOf(file) } : {}) };
       const off = f.off;
       try { readNew(file, f); } catch { continue; } // gone meanwhile
+      if (off === 0 && old[file]) { const was = new Map(old[file].runs.filter((r) => r.timed !== false).map((r) => [r.id, r])); f.runs = f.runs.map((r) => (r.timed === false && was.get(r.id)) || r); const ids = new Set(f.runs.map((r) => r.id)); f.runs.push(...[...was.values()].filter((r) => r.id.includes('>') && !ids.has(r.id))); }
       changed ||= f.off !== off;
     }
   }
@@ -194,9 +277,12 @@ export function collect(dirs, cacheFile) {
   }
   const by = new Map();
   for (const f of Object.values(all)) { const k = `${f.wt}/${f.sid}`; by.set(k, [...(by.get(k) ?? []), f]); }
-  const out = { parts: [], runs: [] };
-  for (const fs_ of by.values()) { const s = sessionTests(fs_), wt = fs_[0].wt; for (const k of ['parts', 'runs']) out[k].push(...s[k].map((x) => (wt ? { ...x, wt } : x))); }
-  for (const k of ['parts', 'runs']) out[k].sort((a, b) => a.t0 - b.t0);
+  const out = { parts: [], runs: [], reviews: [], reviewers: [] };
+  for (const fs_ of by.values()) {
+    const s = sessionTests(fs_), r = sessionReviews(fs_), wt = fs_[0].wt;
+    for (const [k, list] of [['parts', s.parts], ['runs', s.runs], ['reviews', r.parts], ['reviewers', r.runs]]) out[k].push(...list.map((x) => (wt ? { ...x, wt } : x)));
+  }
+  for (const k of Object.keys(out)) out[k].sort((a, b) => a.t0 - b.t0);
   return out;
 }
 if (!isMainThread && workerData?.testruns) parentPort.postMessage(collect(workerData.dirs, workerData.cacheFile));
@@ -228,5 +314,5 @@ export function tests(dirs, cacheFile, every = 60e3) {
       w.once('exit', () => { k.at = Date.now(); k.reading = false; resolve(); });
     }));
   }
-  return { parts: k.data?.parts ?? [], runs: k.data?.runs ?? [], reading: k.reading, error: k.error };
+  return { parts: k.data?.parts ?? [], runs: k.data?.runs ?? [], reviews: k.data?.reviews ?? [], reviewers: k.data?.reviewers ?? [], reading: k.reading, error: k.error };
 }

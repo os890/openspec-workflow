@@ -10,8 +10,7 @@
 <meta name="theme-color" content="#5865f2">
 <meta name="osd-agent" content="">
 <meta name="osd-texts" content="">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Patrick+Hand&family=Courier+Prime:wght@400;700&family=Permanent+Marker&family=Cabin+Sketch:wght@400;700&family=Architects+Daughter&family=Share+Tech+Mono&family=Bangers&family=VT323&family=Source+Serif+4:opsz,wght@8..60,400;8..60,500;8..60,600&display=swap">
+<link rel="stylesheet" href="/fonts/fonts.css">
 <style>
 /* Layout: focus card (current change, its current task, its checklist) + side column (milestone, activity),
    then a soft kanban board. Friendly: rounded surfaces, soft shadows, tinted status lanes, readable titles. */
@@ -442,6 +441,9 @@ body.rv-on { overflow: hidden; }
 .ch-card.wide { grid-column: 1 / -1; }
 .ch-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
 .ch-head h3 { margin: 0; font-size: 15px; }
+.ch-card { position: relative; } .ch-head:has(.ch-png) { padding-right: 36px; }
+.ch-png { position: absolute; top: 10px; right: 12px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; color: var(--muted); } .ch-png:hover { color: var(--ink); } .ch-png.bad { color: var(--st-blocked); }
+.ch-card:has(.ch-plot > .empty:only-child) .ch-png { display: none; }
 .ch-sub, .ch-note { font-size: 12.5px; color: var(--muted); }
 .ch-note { margin: 6px 0 0; }
 .ch-plot { min-width: 0; }
@@ -460,6 +462,9 @@ span.ch-warn { color: var(--st-progress); }
 .ch-now { stroke: var(--ink); stroke-width: 1; opacity: .5; }
 .ch-cross { stroke: var(--ink); stroke-width: 1; opacity: .45; pointer-events: none; }
 .ch-hit { fill: transparent; cursor: crosshair; }
+.ch-svg[data-zoom] { user-select: none; -webkit-user-select: none; } .ch-svg[data-zoom] rect { cursor: crosshair; }
+.ch-sel { position: fixed; z-index: 30; pointer-events: none; background: color-mix(in srgb, var(--accent) 18%, transparent); border: solid var(--accent); border-width: 0 1px; }
+.ch-zoom { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 12.5px; margin-bottom: 6px; }
 .ch-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-bottom: 6px; align-items: center; }
 .ch-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .ch-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
@@ -468,6 +473,7 @@ span.ch-warn { color: var(--st-progress); }
 .ch-legend i.dash { height: 0; width: 16px; border-top: 2px dashed var(--cf-complete); border-radius: 0; }
 .ch-legend i.t-wait { height: 6px; border-radius: 1px; background: var(--ink); }
 .ch-legend i.t-side { height: 2px; border-radius: 0; background: var(--muted); }
+.ch-legend i.t-rev { height: 6px; border-radius: 1px; background: var(--cf-draft); }
 .ch-legend i.tick { width: 2px; height: 14px; background: var(--ink); border-radius: 0; }
 .ch-scroll { overflow-x: auto; }
 .ch-section { grid-column: 1 / -1; margin: 10px 0 -6px; font-size: 17px; font-weight: 800; letter-spacing: -.01em; }
@@ -3462,7 +3468,7 @@ function chartsIdle(s) {
 function chartsHtml(s, shown) {
   if (!tl.data && !tl.error) return '<div class="charts"><div class="empty" style="padding:24px">Loading the timeline…</div></div>';
   const card = (id, title, sub, wide) => `<section class="ch-card ${wide ? 'wide' : ''}" aria-labelledby="ch-${id}-t">
-      <div class="ch-head"><h3 id="ch-${id}-t">${title}</h3><span class="ch-sub" id="ch-${id}-sub">${sub}</span></div>
+      <div class="ch-head"><h3 id="ch-${id}-t">${title}</h3><span class="ch-sub" id="ch-${id}-sub">${sub}</span><button class="btn ch-png" type="button" data-chart-png aria-label="Save ${esc(title)} as a PNG image" title="Save this chart as a PNG image, as it is shown now"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8M4.8 7 8 10.2 11.2 7M2.5 13.5h11"/></svg></button></div>
       <div class="ch-plot" data-chart="${id}" data-keep-children></div>
     </section>`;
   const idle = chartsIdle(s);
@@ -3740,6 +3746,7 @@ function phasesOf(t, now) {
 
 // the test time of each change: a piece belongs to the change that was worked on then (else specified), the one that
 // started last if there are several; in a worktree only to a change of its milestone
+// (or its review agents, which mostly name their change)
 function testsByChange(tests, changes, times) {
   const out = new Map(), wtOf = (id) => String(id ?? '').toLowerCase().replace(/[^a-z0-9]/g, '-');
   const cs = changes.map((c) => { const t = times.get(c.name) ?? {}; return { n: c.name, wt: wtOf(c.milestone), spec: t.specified ?? null, work: t['in-progress'] ?? t.complete ?? null, end: t.archived ?? Infinity }; });
@@ -3748,9 +3755,10 @@ function testsByChange(tests, changes, times) {
     const last = (k) => own.filter((c) => c[k] != null && c[k] <= t && t < c.end).sort((a, b) => b[k] - a[k])[0];
     return (last('work') ?? last('spec'))?.n;
   };
-  const of = (n) => out.get(n) ?? out.set(n, { parts: [], runs: [], wait: 0, side: 0, untimed: 0 }).get(n);
-  for (const p of tests?.parts ?? []) { const n = at((p.t0 + p.t1) / 2, p.wt); if (n) { const o = of(n); o.parts.push(p); o[p.beside ? 'side' : 'wait'] += p.t1 - p.t0; } }
-  for (const r of tests?.runs ?? []) { const n = at((r.t0 + r.t1) / 2, r.wt); if (n) { const o = of(n); if (r.timed === false) o.untimed++; else o.runs.push(r); } }
+  const names = new Set(cs.map((c) => c.n)), nameOf = (p) => (names.has(p.change) ? p.change : at((p.t0 + p.t1) / 2, p.wt));
+  const of = (n) => out.get(n) ?? out.set(n, { parts: [], runs: [], wait: 0, side: 0, untimed: 0, also: [] }).get(n);
+  for (const p of tests?.parts ?? []) { const n = nameOf(p); if (n) { const o = of(n); o.parts.push(p); o[p.beside ? 'side' : 'wait'] += p.t1 - p.t0; } }
+  for (const r of tests?.runs ?? []) { const n = nameOf(r); if (n) { const o = of(n); if (r.timed === false) { o.untimed++; o.also.push(r); } else o.runs.push(r); } }
   return out;
 }
 // pieces too close to point at one by one share a tooltip; each is drawn as wide as it is
@@ -3762,7 +3770,39 @@ function testMarks(parts, x) {
   }
   return out;
 }
-// ---- cycle time per change (a Gantt of the phases, with the time tests ran below each bar)
+// A time axis of `width` pixels for from…to at one scale, on which a pause (two hours without anything in spans, [[a, b]])
+// is only a small gap. at(t): the pixel; time(px): back; breaks: the pauses left out
+function workAxis(spans, from, to, width) {
+  const PAUSE = 2 * 3600e3, PAD = 3 * 60e3, segs = [];
+  for (const [a, b] of spans.filter(([a, b]) => b >= from && a <= to).map(([a, b]) => [Math.max(a, from), Math.min(b, to)]).sort((p, q) => p[0] - q[0])) {
+    const l = segs.at(-1);
+    if (l && a - l.b <= PAUSE) l.b = Math.max(l.b, b); else segs.push({ a, b });
+  }
+  if (!segs.length) segs.push({ a: from, b: to });
+  for (const s of segs) { s.a = Math.max(from, s.a - PAD); s.b = Math.max(s.a + 1, Math.min(to, s.b + PAD)); }
+  const gap = Math.min(16, .3 * width / segs.length), per = (width - gap * (segs.length - 1)) / segs.reduce((n, s) => n + s.b - s.a, 0);
+  let x0 = 0;
+  for (const s of segs) { s.x = x0; s.w = (s.b - s.a) * per; x0 += s.w + gap; }
+  const at = (t) => {
+    const i = segs.findIndex((s) => t <= s.b), s = segs[i], l = segs[i - 1];
+    if (!s) return width;
+    return t >= s.a ? s.x + (t - s.a) * per : l ? l.x + l.w + gap * (t - l.b) / (s.a - l.b) : 0;
+  };
+  const time = (px) => {
+    const i = segs.findIndex((s) => px <= s.x + s.w), s = segs[i], l = segs[i - 1];
+    if (!s) return segs.at(-1).b;
+    return px >= s.x ? s.a + (px - s.x) / per : l ? l.b + (s.a - l.b) * (px - l.x - l.w) / gap : s.a;
+  };
+  // where a stretch of work starts, then round times where there is room
+  const ticks = [], add = (t, label) => { const x = at(t), w = label.length * 3.2 + 8; if (ticks.every((k) => Math.abs(k.x - x) >= k.w + w)) ticks.push({ t, label, x, w }); };
+  for (const s of segs) add(s.a, whenFmt(s.a));
+  for (const s of segs) for (const k of timeTicks(s.a, s.b, s.w / 70)) add(k.t, k.label);
+  return { at, time, ticks, breaks: segs.slice(1).map((s, i) => ({ a: segs[i].b, b: s.a, x: s.x - gap / 2, w: gap })) };
+}
+// the part of the time picked with the mouse in the chart below: the spans one into the other, the last one is shown
+const gz = { project: null, spans: [], geo: null, drag: null };
+const gzNow = () => (gz.project === PROJECT ? gz.spans.at(-1) ?? null : null);
+// ---- cycle time per change (a Gantt of the phases, with the time tests and review agents ran below each bar)
 function ganttChart(s, shownNames, times, W) {
   const now = Date.now();
   const scopeBy = new Map();
@@ -3773,56 +3813,76 @@ function ganttChart(s, shownNames, times, W) {
     .sort((a, b) => a.start - b.start);
   const finished = all.filter((r) => r.t.specified != null && (r.t.archived ?? r.t.complete) != null)
     .map((r) => ({ total: (r.t.archived ?? r.t.complete) - r.t.specified, ph: r.ph }));
-  const rows = all.filter((r) => !(ui.boardFocus && r.c?.status === 'archived')).slice(-30);
+  const zoom = gzNow(), endOf = (r) => Math.max(...r.ph.map((p) => p.end), r.t.archived ?? 0, r.t.complete ?? 0);
+  const open = all.filter((r) => !(ui.boardFocus && r.c?.status === 'archived')), rows = open.filter((r) => !zoom || (r.start <= zoom[1] && endOf(r) >= zoom[0])).slice(-30);
+  const zoomBar = zoom ? `<div class="ch-zoom"><b>${whenFmt(zoom[0])} → ${whenFmt(zoom[1])}</b>${gz.spans.length > 1 ? '<button class="link" type="button" data-gantt-zoom="back">← One step back</button>' : ''}<button class="link" type="button" data-gantt-zoom="all">Show all</button></div>` : '';
+  gz.geo = null;
+  if (!rows.length && zoom && open.length) return `${zoomBar}<div class="empty">No change in this time.</div>`;
   if (!rows.length) return `<div class="empty">${all.length ? 'Every change here is archived (focus mode hides them).' : 'No change has been specified yet.'}</div>`;
-  const t0 = Math.min(...rows.map((r) => r.start)), t1 = now;
+  const t0 = zoom?.[0] ?? Math.min(...rows.map((r) => r.start)), t1 = zoom?.[1] ?? now;
   const tests = testsByChange(tr.project === PROJECT ? tr.data : null, s.changes, times), tested = rows.some((r) => tests.has(r.n));
+  const rv = tr.project === PROJECT ? tr.data : null, reviews = testsByChange(rv && { parts: rv.reviews, runs: rv.reviewers }, s.changes, times), reviewed = rows.some((r) => reviews.has(r.n));
   // the tests of the full gates of the local CI in this time: a line of their own, they belong to a milestone
-  const gateTests = (tr.project === PROJECT && tr.data?.gates) || {}, gates = (s.ci?.runs ?? []).filter((r) => gateTests[r.id] && r.t1 > t0);
-  const LBL = Math.min(230, Math.max(150, W * 0.28)), RT = tested && W > 700 ? 230 : 120, rowH = 24, T = 6, top = T + (gates.length ? rowH : 0);
-  const H = top + rows.length * rowH + 26;
-  const x = (t) => LBL + ((t - t0) / Math.max(1, t1 - t0)) * (W - LBL - RT);
-  let g = '';
-  for (const k of timeTicks(t0, t1, Math.max(2, Math.floor((W - LBL - RT) / 80)))) g += `<line class="ch-grid" x1="${x(k.t)}" x2="${x(k.t)}" y1="${T}" y2="${H - 22}"/><text class="ch-ax" x="${x(k.t)}" y="${H - 6}" text-anchor="middle">${k.label}</text>`;
+  const gateTests = (tr.project === PROJECT && tr.data?.gates) || {}, gates = (s.ci?.runs ?? []).filter((r) => gateTests[r.id]?.some(([a, b]) => b > t0 && a < t1));
+  // the totals on the right: a column each where there is room
+  const wide = W > 700, col = { tests: 92, reviews: 92 + (tested ? 62 : 0), more: 92 + (tested ? 62 : 0) + (reviewed ? 66 : 0) };
+  const LBL = Math.min(215, Math.max(150, W * 0.28)), RT = wide ? col.more + (rows.some((r) => scopeBy.get(r.n)) ? 56 : 0) : 120, rowH = reviewed ? 32 : 24, T = wide && (tested || reviewed) ? 22 : 6, top = T + (gates.length ? 24 : 0);
+  const H = top + rows.length * rowH + 26, PW = W - LBL - RT;
+  // what happened, to leave out the pauses: each change of a status, the tests, the reviews
+  const did = rows.flatMap((r) => [...['specified', 'in-progress', 'complete', 'archived'].map((k) => r.t[k]).filter((t) => t != null).map((t) => [t, t]), ...[tests, reviews].flatMap((by) => { const o = by.get(r.n); return o ? [...o.parts, ...o.also].map((p) => [p.t0, p.t1]) : []; })]);
+  const axis = workAxis([...did, ...gates.flatMap((r) => gateTests[r.id]), ...(zoom ? [] : [[now, now]])], t0, t1, PW);
+  const x = (t) => LBL + axis.at(Math.min(t1, Math.max(t0, t))), inView = (p) => p.t1 > t0 && p.t0 < t1;
+  gz.geo = { L: LBL, PW, axis };
+  let g = `<rect class="ch-hit" x="${LBL}" y="0" width="${PW}" height="${H}"/>`;
+  for (const k of axis.ticks) g += `<line class="ch-grid" x1="${x(k.t)}" x2="${x(k.t)}" y1="${T}" y2="${H - 22}"/><text class="ch-ax" x="${x(k.t)}" y="${H - 6}" text-anchor="middle">${k.label}</text>`;
+  for (const k of axis.breaks) g += `<line class="ch-grid ch-skip" x1="${LBL + k.x}" x2="${LBL + k.x}" y1="${T}" y2="${H - 22}"/><rect x="${LBL + k.x - k.w / 2}" y="${T}" width="${k.w}" height="${H - 22 - T}" fill="transparent" ${tipAttr(['Pause, left out', `${whenFmt(k.a)} → ${whenFmt(k.b)}`, dur(k.b - k.a)])}/>`;
+  if (T > 6) for (const [at, label] of [[10, 'Total'], ...(tested ? [[col.tests, 'Tests']] : []), ...(reviewed ? [[col.reviews, 'Reviews']] : [])]) g += `<text class="ch-ax" x="${W - RT + at}" y="12">${label}</text>`;
   if (gates.length) {
     g += `<text class="ch-lbl" x="${LBL - 10}" y="${T + 14}" text-anchor="end">Full gate</text>`;
-    for (const r of gates) for (const [from, to] of gateTests[r.id]) { if (to <= t0) continue; const a = x(Math.max(t0, from)), w = Math.max(2, x(to) - a); g += `<rect x="${a}" y="${T + 7}" width="${w}" height="6" rx="${Math.min(2, w / 2)}" fill="var(--ink)" fill-opacity=".7" ${tipAttr([`Full gate ${(r.milestones ?? []).join(', ')} · #${r.id}`, `${CI_ST[r.state] ?? r.state} ${ciWhere(r)}`.trim(), `tests ${dur(gateTests[r.id].reduce((q, [u, v]) => q + v - u, 0))}, the whole gate ${dur(r.t1 - r.t0)}`, `${whenFmt(r.t0)} → ${whenFmt(r.t1)}`])}/>`; }
+    for (const r of gates) for (const [from, to] of gateTests[r.id]) { if (to <= t0 || from >= t1) continue; const a = x(Math.max(t0, from)), w = Math.max(2, x(to) - a); g += `<rect x="${a}" y="${T + 7}" width="${w}" height="6" rx="${Math.min(2, w / 2)}" fill="var(--ink)" fill-opacity=".7" ${tipAttr([`Full gate ${(r.milestones ?? []).join(', ')} · #${r.id}`, `${CI_ST[r.state] ?? r.state} ${ciWhere(r)}`.trim(), `tests ${dur(gateTests[r.id].reduce((q, [u, v]) => q + v - u, 0))}, the whole gate ${dur(r.t1 - r.t0)}`, `${whenFmt(r.t0)} → ${whenFmt(r.t1)}`])}/>`; }
   }
   rows.forEach((r, i) => {
-    const y = top + i * rowH + (tested ? 3 : 6), h = 12, te = tests.get(r.n);
+    const y = top + i * rowH + (tested || reviewed ? 3 : 6), h = 12, te = tests.get(r.n), re = reviews.get(r.n);
     const lab = `#${r.c?.inRoadmap ? r.c.order : '–'} ${title(r.n)}`;
-    g += `<text class="ch-lbl ch-row" x="${LBL - 10}" y="${y + 10}" text-anchor="end" data-pick="${esc(r.n)}">${esc(lab.length > 34 ? lab.slice(0, 33) + '…' : lab)}<title>${esc(r.n)}</title></text>`;
+    g += `<text class="ch-lbl ch-row" x="${LBL - 10}" y="${y + 10}" text-anchor="end" data-pick="${esc(r.n)}">${esc(lab.length > LBL / 6.6 ? lab.slice(0, LBL / 6.6 - 1) + '…' : lab)}<title>${esc(r.n)}</title></text>`;
     let any = false;
     for (const p of r.ph) {
+      any = true;
+      if (p.end < t0 || p.start > t1) continue;
       const x0 = x(p.start), x1 = Math.max(x(p.end), x0 + 2);
       const w = Math.max(2, x1 - x0 - (p.open ? 0 : 2)); // 2px surface gap between phases
       g += `<rect x="${x0}" y="${y}" width="${w}" height="${h}" rx="${Math.min(4, w / 2)}" fill="${CF_VAR[p.k]}" ${p.open ? 'fill-opacity=".55"' : ''} ${tipAttr([r.n, `${CF_LABEL[p.k]}${p.open ? ' (still)' : ''}`, `${whenFmt(p.start)} → ${p.open ? 'now' : whenFmt(p.end)}`, dur(p.end - p.start)])}/>`;
-      any = true;
     }
-    if (r.t.archived != null) g += `<circle cx="${x(r.t.archived)}" cy="${y + h / 2}" r="4" fill="${CF_VAR.archived}" stroke="var(--surface)" stroke-width="2" ${tipAttr([r.n, `Archived ${whenFmt(r.t.archived)}`, ...(any ? [] : ['earlier phases not recorded (one commit)'])])}/>`;
-    for (const m of te ? testMarks(te.parts, x) : []) {
+    if (r.t.archived >= t0 && r.t.archived <= t1) g += `<circle cx="${x(r.t.archived)}" cy="${y + h / 2}" r="4" fill="${CF_VAR.archived}" stroke="var(--surface)" stroke-width="2" ${tipAttr([r.n, `Archived ${whenFmt(r.t.archived)}`, ...(any ? [] : ['earlier phases not recorded (one commit)'])])}/>`;
+    // a line for the tests and one for the review agents: thick while the work waited, thin beside it
+    for (const [of, y0, what, color, side2] of [[te, y + h, 'Tests', 'ink', 'muted'], [re, y + h + (tested ? 9 : 0), 'Review agents', 'cf-draft', 'cf-draft']]) for (const m of of ? testMarks(of.parts.filter(inView), x) : []) {
       const sum = (b) => m.parts.filter((p) => p.beside === b).reduce((a, p) => a + p.t1 - p.t0, 0), w = sum(false), side = sum(true), a = m.parts[0].t0, z = m.parts.at(-1).t1;
-      const cmds = [...new Set(te.runs.filter((q) => q.t0 < z && q.t1 > a).map((q) => q.cmd))];
-      const tip = tipAttr([r.n, `Tests: ${cmds.slice(0, 3).join(', ')}${cmds.length > 3 ? ` and ${cmds.length - 3} more` : ''}`, `${whenFmt(a)} → ${whenFmt(z)}`, ...(w ? [`the work waited ${dur(w)}`] : []), ...(side ? [`beside the work ${dur(side)}`] : [])]);
-      for (const p of m.parts) g += `<rect x="${x(p.t0)}" y="${y + h + (p.beside ? 3 : 1)}" width="${Math.max(.3, x(p.t1) - x(p.t0))}" height="${p.beside ? 2 : 6}" fill="var(--${p.beside ? 'muted' : 'ink'})"/>`;
-      g += `<rect x="${m.a - 2}" y="${y + h}" width="${m.b - m.a + 4}" height="9" fill="transparent" ${tip}/>`;
+      const cmds = [...new Set(of.runs.filter((q) => q.t0 < z && q.t1 > a).map((q) => q.cmd))];
+      const tip = tipAttr([r.n, `${what}: ${cmds.slice(0, 5).join(', ')}${cmds.length > 5 ? ` and ${cmds.length - 5} more` : ''}`, `${whenFmt(a)} → ${whenFmt(z)}`, ...(w ? [`the work waited ${dur(w)}`] : []), ...(side ? [`beside the work ${dur(side)}`] : [])]);
+      for (const p of m.parts) g += `<rect x="${x(p.t0)}" y="${y0 + (p.beside ? 3 : 1)}" width="${Math.max(.3, x(p.t1) - x(p.t0))}" height="${p.beside ? 2 : 6}" fill="var(--${p.beside ? side2 : color})"/>`;
+      g += `<rect x="${m.a - 2}" y="${y0}" width="${m.b - m.a + 4}" height="9" fill="transparent" ${tip}/>`;
     }
     const st = r.t.specified ?? r.start;
     const end = r.t.archived ?? r.t.complete;
     const total = end != null ? end - st : now - st;
     const extra = scopeBy.get(r.n);
-    g += `<text class="ch-lbl" x="${W - RT + 10}" y="${y + 10}">${r.t.specified == null ? '<tspan class="muted">—</tspan>' : `${end == null ? '<tspan class="muted">open </tspan>' : ''}${dur(total)}`}${te && RT > 200 ? `<tspan class="muted"> · tests ${dur(te.wait + te.side)}</tspan>` : ''}${extra ? ` <tspan class="ch-warn">+${extra} task${extra > 1 ? 's' : ''}</tspan>` : ''}</text>`;
+    const more = extra ? `<tspan class="ch-warn">+${extra} task${extra > 1 ? 's' : ''}</tspan>` : '';
+    g += `<text class="ch-lbl" x="${W - RT + 10}" y="${y + 10}">${r.t.specified == null ? '<tspan class="muted">—</tspan>' : `${end == null ? '<tspan class="muted">open </tspan>' : ''}${dur(total)}`}${wide ? '' : ` ${more}`}</text>`;
+    if (wide) for (const [o, at] of [[te, col.tests], [re, col.reviews]]) if (o && o.wait + o.side) g += `<text class="ch-lbl muted" x="${W - RT + at}" y="${y + 10}">${dur(o.wait + o.side)}</text>`;
+    if (wide && more) g += `<text class="ch-lbl" x="${W - RT + col.more}" y="${y + 10}">${more}</text>`;
   });
-  g += `<line class="ch-now" x1="${x(now)}" x2="${x(now)}" y1="${T}" y2="${H - 22}"/>`;
+  if (t1 >= now) g += `<line class="ch-now" x1="${x(now)}" x2="${x(now)}" y1="${T}" y2="${H - 22}"/>`;
   const med = median(finished.map((f) => f.total));
   const medPh = Object.fromEntries(PHASES.map(([k]) => [k, median(finished.flatMap((f) => f.ph.filter((p) => p.k === k && !p.open).map((p) => p.end - p.start)))]));
-  const inRows = rows.map((r) => tests.get(r.n)).filter(Boolean), waited = inRows.reduce((a, q) => a + q.wait, 0), beside = inRows.reduce((a, q) => a + q.side, 0), untimed = inRows.reduce((a, q) => a + q.untimed, 0);
-  const testsSaid = tr.data?.reading ? ' Reading when tests ran…' : waited + beside ? ` Tests ran ${dur(waited + beside)} in the changes shown; the work waited for ${dur(waited)} of it (${Math.round(100 * waited / (waited + beside))} %).${untimed ? ` ${untimed} more run${untimed === 1 ? '' : 's'} did not say how long the tests took.` : ''}` : '';
+  const sumOf = (by, k) => rows.reduce((a, r) => a + (by.get(r.n)?.[k] ?? 0), 0);
+  const ranSaid = (by, what) => { const w = sumOf(by, 'wait'), all = w + sumOf(by, 'side'); return all ? ` ${what} ran ${dur(all)} in the changes shown; the work waited for ${dur(w)} of it (${Math.round(100 * w / all)} %).` : ''; };
+  const untimed = sumOf(tests, 'untimed');
+  const testsSaid = tr.data?.reading ? ' Reading when tests and review agents ran…' : `${ranSaid(tests, 'Tests')}${untimed ? ` ${untimed} more run${untimed === 1 ? '' : 's'} did not say how long the tests took.` : ''}${ranSaid(reviews, 'Review agents')}`;
   const sub = $('ch-gantt-sub');
   if (sub && med != null) sub.textContent = `From specified to done. Median ${dur(med)} over ${finished.length} change${finished.length > 1 ? 's' : ''}: specifying ${dur(medPh.specified)}, implementing ${dur(medPh['in-progress'])}, review and archive ${dur(medPh.complete)}.${testsSaid}`;
-  const legend = `<div class="ch-legend">${PHASES.map(([k]) => `<span><i style="background:${CF_VAR[k]}"></i>${CF_LABEL[k]}</span>`).join('')}<span><i class="dot" style="background:${CF_VAR.archived}"></i>Archived</span>${tested ? '<span title="Only the tests themselves, without building. Nothing else happened in the session while they ran"><i class="t-wait"></i>Tests, the work waits</span><span title="The session or its sub-agents worked on meanwhile"><i class="t-side"></i>Tests beside the work</span>' : ''}<span class="muted">pale = still in that phase · <span class="ch-warn">+n tasks</span> = added after work started</span></div>`;
-  const table = `<details class="ch-data"><summary>Data</summary><table><thead><tr><th>Change</th><th>Specified</th><th>In progress</th><th>Tasks done</th><th>Archived</th><th>Cycle time</th>${tested ? '<th>Tests ran</th><th>Work waited</th>' : ''}</tr></thead><tbody>${rows.slice().reverse().map((r) => `<tr><td>${esc(r.n)}</td>${['specified', 'in-progress', 'complete', 'archived'].map((k) => `<td>${r.t[k] != null ? whenFmt(r.t[k]) : '—'}</td>`).join('')}<td>${r.t.specified != null ? dur((r.t.archived ?? r.t.complete ?? now) - r.t.specified) : '—'}</td>${tested ? [(q) => q.wait + q.side, (q) => q.wait].map((v) => `<td>${tests.has(r.n) ? dur(v(tests.get(r.n))) : '—'}</td>`).join('') : ''}</tr>`).join('')}</tbody></table></details>`;
-  return `${legend}<svg class="ch-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cycle time per change">${g}</svg>${table}`;
+  const legend = `<div class="ch-legend">${PHASES.map(([k]) => `<span><i style="background:${CF_VAR[k]}"></i>${CF_LABEL[k]}</span>`).join('')}<span><i class="dot" style="background:${CF_VAR.archived}"></i>Archived</span>${tested ? '<span title="Only the tests themselves, without building. Nothing else happened in the session while they ran"><i class="t-wait"></i>Tests, the work waits</span><span title="The session or its sub-agents worked on meanwhile"><i class="t-side"></i>Tests beside the work</span>' : ''}${reviewed ? '<span title="Acceptance check, diff review, long-term check, findings validation and other reviews by sub-agents; those at the same time count once. Thin: the session worked on meanwhile"><i class="t-rev"></i>Review agents (thin: beside the work)</span>' : ''}<span class="muted">pale = still in that phase · <span class="ch-warn">+n tasks</span> = added after work started${axis.breaks.length ? ' · dashed = a pause, left out' : ''}<span data-noexport> · drag across the chart to zoom in</span></span></div>`;
+  const table = `<details class="ch-data"><summary>Data</summary><table><thead><tr><th>Change</th><th>Specified</th><th>In progress</th><th>Tasks done</th><th>Archived</th><th>Cycle time</th>${tested ? '<th>Tests ran</th><th>Work waited</th>' : ''}${reviewed ? '<th>Review agents ran</th><th>Work waited</th>' : ''}</tr></thead><tbody>${rows.slice().reverse().map((r) => `<tr><td>${esc(r.n)}</td>${['specified', 'in-progress', 'complete', 'archived'].map((k) => `<td>${r.t[k] != null ? whenFmt(r.t[k]) : '—'}</td>`).join('')}<td>${r.t.specified != null ? dur((r.t.archived ?? r.t.complete ?? now) - r.t.specified) : '—'}</td>${tested ? [(q) => q.wait + q.side, (q) => q.wait].map((v) => `<td>${tests.has(r.n) ? dur(v(tests.get(r.n))) : '—'}</td>`).join('') : ''}${reviewed ? [(q) => q.wait + q.side, (q) => q.wait].map((v) => `<td>${reviews.has(r.n) ? dur(v(reviews.get(r.n))) : '—'}</td>`).join('') : ''}</tr>`).join('')}</tbody></table></details>`;
+  return `${legend}${zoomBar}<svg class="ch-svg" data-zoom width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cycle time per change">${g}</svg>${table}`;
 }
 
 // ---- age of the open changes in their current status, against the median of finished ones
@@ -3955,6 +4015,65 @@ function depsChart(s, shownNames, times, W) {
   return `<div class="ch-scroll"><svg class="ch-svg" width="${Wd}" height="${Hd}" role="img" aria-label="Dependency graph">${edges}${boxes}</svg></div>`;
 }
 
+// ---- a chart as a PNG image: its card as it is shown (title, legend, theme, zoom), what is scrolled away included
+// the web fonts the page shows, as data: an image loads nothing itself. Without them it has the system's font
+async function chartFonts() {
+  const norm = (r) => r.toUpperCase().replace(/\s/g, '').replace(/(U\+|-)0+(?=[0-9A-F])/g, '$1'), key = (f, w, r) => `${f.replace(/["']/g, '')}|${w}|${norm(r)}`;
+  const used = new Set([...document.fonts].filter((f) => f.status === 'loaded').map((f) => key(f.family, f.weight, f.unicodeRange))), got = new Map();
+  const load = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); const b = await r.blob(); return new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = no; f.readAsDataURL(b); }); };
+  const out = [];
+  for (const l of used.size ? document.querySelectorAll('link[rel="stylesheet"]') : []) {
+    try {
+      for (const [face] of (await (await fetch(l.href)).text()).matchAll(/@font-face\s*\{[^}]*\}/g)) {
+        const v = (k) => face.match(new RegExp(`${k}:\\s*([^;}]+)`))?.[1].trim() ?? '', url = face.match(/url\(["']?([^"')]+)/)?.[1];
+        if (!url || !used.has(key(v('font-family'), v('font-weight'), v('unicode-range')))) continue;
+        if (!got.has(url)) got.set(url, await load(new URL(url, l.href)));
+        out.push(face.replace(/url\([^)]*\)/, () => `url(${got.get(url)})`));
+      }
+    } catch { /* without them */ }
+  }
+  return out.join('\n');
+}
+async function chartPng(card) {
+  const copy = card.cloneNode(true), box = document.createElement('div'), body = getComputedStyle(document.body);
+  copy.querySelectorAll('.ch-png, .ch-data, .ch-cross, [data-noexport], [data-gantt-zoom]').forEach((e) => e.remove());
+  const more = Math.max(0, ...[...card.querySelectorAll('.ch-scroll')].map((e) => e.scrollWidth - e.clientWidth));
+  copy.querySelectorAll('.ch-scroll').forEach((e) => { e.style.overflow = 'visible'; });
+  Object.assign(copy.style, { width: `${card.offsetWidth + more}px`, margin: '0', border: '0', borderRadius: '0', boxShadow: 'none', animation: 'none' });
+  Object.assign(box.style, { position: 'fixed', left: '-99999px', top: '0', width: copy.style.width, font: body.font, color: body.color, letterSpacing: body.letterSpacing });
+  box.append(copy); document.body.append(box);
+  const W = Math.ceil(copy.offsetWidth), H = Math.ceil(copy.offsetHeight);
+  box.remove(); box.style.position = 'static';
+  const scale = Math.min(2, 16000 / W, 16000 / H), NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  // the page's styles hold in the image, too: there the root is this svg
+  for (const { name, value } of document.documentElement.attributes) if (name.startsWith('data-')) svg.setAttribute(name, value);
+  if (!svg.hasAttribute('data-theme')) svg.setAttribute('data-theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  for (const [k, v] of [['width', W * scale], ['height', H * scale], ['viewBox', `0 0 ${W} ${H}`]]) svg.setAttribute(k, v);
+  const style = document.createElementNS(NS, 'style'), fo = document.createElementNS(NS, 'foreignObject');
+  style.textContent = `${await chartFonts()}\n${[...document.querySelectorAll('style')].map((e) => e.textContent).join('\n')}`;
+  fo.setAttribute('width', W); fo.setAttribute('height', H); fo.append(box); svg.append(style, fo);
+  const img = new Image();
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
+  await img.decode();
+  const c = document.createElement('canvas'); c.width = Math.round(W * scale); c.height = Math.round(H * scale);
+  const g = c.getContext('2d'), root = getComputedStyle(document.documentElement);
+  for (const f of [root.getPropertyValue('--bg').trim(), getComputedStyle(card).backgroundColor]) { g.fillStyle = f; g.fillRect(0, 0, c.width, c.height); } // a surface may be see-through
+  g.drawImage(img, 0, 0, c.width, c.height);
+  return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('the image could not be written'))), 'image/png'));
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest?.('[data-chart-png]'); if (!b || b.disabled) return;
+  const card = b.closest('.ch-card'), d = new Date(), two = (n) => String(n).padStart(2, '0');
+  b.disabled = true;
+  try {
+    const url = URL.createObjectURL(await chartPng(card)), a = document.createElement('a');
+    a.href = url;
+    a.download = `${[PROJECT, ui.ms, card.querySelector('h3').textContent, `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`].filter(Boolean).join('-').replace(/[^\w.-]+/g, '-').toLowerCase()}.png`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(url), 60e3);
+  } catch (x) { console.error(x); const was = b.title; b.classList.add('bad'); b.title = `No image: ${x.message}`; setTimeout(() => { b.classList.remove('bad'); b.title = was; }, 6000); }
+  b.disabled = false;
+});
+
 // ---- hover: a tooltip for marks with data-tip, a crosshair for the time charts
 const tip = document.createElement('div');
 tip.className = 'ch-tip'; tip.hidden = true; document.body.appendChild(tip);
@@ -3972,7 +4091,39 @@ function showTip(e, lines) {
   tip.style.left = `${Math.max(box.left + 4, x) - frame.left}px`;
   tip.style.top = `${Math.max(box.top + 4, y) - frame.top}px`;
 }
+// zoom into the cycle times: drag over a time span, double-click (or the links above the chart) to go back
+const gzSel = document.createElement('div');
+gzSel.className = 'ch-sel'; gzSel.hidden = true; document.body.appendChild(gzSel);
+const gzSet = (spans) => { gz.project = PROJECT; gz.spans = spans; tip.hidden = true; if (ui.state) drawCharts(ui.state); };
+const gzEnd = () => { gz.drag = null; gzSel.hidden = true; };
+const gzPx = (e) => { const d = gz.drag; return Math.min(d.geo.PW, Math.max(0, e.clientX - d.left)); };
+document.addEventListener('pointerdown', (e) => {
+  const svg = e.button === 0 && e.pointerType !== 'touch' ? e.target.closest?.('svg[data-zoom]') : null;
+  if (!svg || !gz.geo) return;
+  const r = svg.getBoundingClientRect(), left = r.left + gz.geo.L, px = e.clientX - left;
+  if (px < 0 || px > gz.geo.PW) return;
+  gz.drag = { geo: gz.geo, left, px, svg, moved: false };
+});
+document.addEventListener('pointerup', (e) => {
+  const d = gz.drag; if (!d) return;
+  const [a, b] = [d.px, gzPx(e)].sort((p, q) => p - q).map(d.geo.axis.time), moved = d.moved;
+  gzEnd();
+  if (moved && b - a >= 60e3) gzSet([...(gzNow() ? gz.spans : []), [a, b]]);
+});
+document.addEventListener('pointercancel', gzEnd);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && gz.drag) { e.preventDefault(); e.stopPropagation(); gzEnd(); } }, true);
+document.addEventListener('dblclick', (e) => { if (gzNow() && e.target.closest?.('svg[data-zoom]') && !e.target.closest('[data-pick]')) gzSet(gz.spans.slice(0, -1)); });
+document.addEventListener('click', (e) => { const b = e.target.closest?.('[data-gantt-zoom]'); if (b) gzSet(b.dataset.ganttZoom === 'back' ? gz.spans.slice(0, -1) : []); });
 document.addEventListener('pointermove', (e) => {
+  if (gz.drag && !(e.buttons & 1)) gzEnd(); // released outside the window
+  if (gz.drag) {
+    const d = gz.drag, px = gzPx(e), r = d.svg.getBoundingClientRect(), [a, b] = [d.px, px].sort((p, q) => p - q);
+    d.moved ||= b - a >= 6;
+    if (!d.moved) return;
+    Object.assign(gzSel.style, { left: `${d.left + a}px`, width: `${b - a}px`, top: `${r.top}px`, height: `${r.height - 22}px` }); gzSel.hidden = false;
+    const [from, to] = [a, b].map(d.geo.axis.time);
+    return showTip(e, [`${whenFmt(from)} → ${whenFmt(to)}`, dur(to - from)]);
+  }
   const hit = e.target.closest?.('[data-xhover]');
   document.querySelectorAll('.ch-cross').forEach((l) => { if (!hit || !hit.closest('svg').contains(l)) l.setAttribute('visibility', 'hidden'); });
   if (hit) {

@@ -360,7 +360,8 @@ An idea is an ordinary backlog draft with a marker after its title, so it stays 
 
 ## Charts
 
-**Charts** (next to Board and Backlog, or `?view=charts`) shows, for the milestone picked above or all changes:
+**Charts** (next to Board and Backlog, or `?view=charts`) shows, for the milestone picked above or all changes
+(the arrow at the top right of a chart saves it as a PNG image, as it is shown):
 
 - **Cumulative flow**: the number of changes per status over time; a band that widens is work piling up there. Pauses
   of more than 15 minutes without a status change are left out (a dashed line, where there is room); older days and those with few changes are narrower.
@@ -372,9 +373,11 @@ An idea is an ordinary backlog draft with a marker after its title, so it stays 
 - **Cycle time per change**: each change from specified to archived, split into specifying, implementing and
   review/archive, with the median per phase. "+n tasks" marks tasks added after work started. Below each bar: when tests
   ran, without building and what else their commands did: from the lines of the proxy that runs the project's
-  test script (`tools/run-tests.sh`; the ticket workflow skill's `references/test-scripts.md`), else as the test runners print it (with `--agent`; `testruns.mjs`, `/api/tests`, read from the session records in a worker thread and kept in the state
-  folder), thick while the session waited for them, thin while it or its sub-agents worked on. The full gates of the local
-  CI have a line of their own.
+  test script (`tools/run-tests.sh`; the ticket workflow skill's `references/test-scripts.md`), else as the test runners print it, also into a log file (with `--agent`; `testruns.mjs`, `/api/tests`, read from the session records in a worker thread and kept in the state
+  folder), thick while the session waited for them, thin while it or its sub-agents worked on. Below
+  that, the same for the sub-agents that review (acceptance check, diff review, …). The full gates of the local CI have a
+  line of their own. Pauses of more than two hours are left out (dashed). Drag across the chart to zoom into a time span;
+  a double-click goes back.
 - **Dependencies and critical path**: the roadmap as a graph; the longest chain of open changes is highlighted.
   Click a change to open it.
 - **When tasks get checked off**: check-offs per day and hour.
