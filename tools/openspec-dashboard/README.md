@@ -116,8 +116,9 @@ Diagrams: [the overview](../../diagrams/build-macs-overview.svg) (high level, fo
   - **Tunnel**: `SSH-…` on the port goes to an `sshd -i` of the app's own (host key, rules and paired keys in
     `~/.openspec-offload/node`; keys only, no pty, no forwarding), so builds use it like any build Mac.
   - **Topics**: `topic-open` waits for the yes at the app's terminal; then `topic-put` (a file) and `topic-run` (a script) work as
-    that user until `topic-close`, `e` there, or two hours. The yes covers whatever the topic runs, not only what its text
+    that user until `topic-close`, `e` there, or two hours (`y10` instead of `y`: ten). The yes covers whatever the topic runs, not only what its text
     says; everything is shown and logged. `sudo` asks at the app (`SUDO_ASKPASS`).
+    Several can be open at a time, each with its own yes and log; with more than one request the app goes to a full screen.
   - **Without a topic** only the offload commands work. A build can still run any code there, as on every build Mac.
 - **CLI**: `node offload.mjs on | off | status | doctor | discover | key | bundle [dir] | setup-script [file] | add <host> [--user u]
   [--name n] [--yes] | node-app [dir] | pair <host> [--port 80] | setup <name> | has <name> '<tools>' | topic <name> '<title>' [--file f] -- '<commands>' |

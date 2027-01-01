@@ -4697,12 +4697,12 @@ const json = (res, body) => { res.writeHead(200, { 'content-type': 'application/
 // (no DNS rebinding), and only requests from such a page (same Origin, token header) may start anything.
 const OWN_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, `[::1]:${PORT}`]);
 // ---------------------------------------------------------------- build Macs (offload.mjs; with --agent, macOS)
-const nodeWork = { pairing: null, tasks: [] }; // Macs with openspec-node.pl: the pairing that waits, and what is being set up there
+const nodeWork = { pairing: null, tasks: [], ids: 0 }; // Macs with openspec-node.pl: the pairing that waits, and what is being set up there
 const nodeView = () => ({ pairing: nodeWork.pairing && (({ address, host, user, code, state, why }) => ({ address, host, user, code, state, why }))(nodeWork.pairing), tasks: nodeWork.tasks });
 function nodeTask(name, title, work) {
-  if (nodeWork.tasks.some((t) => t.host === name && !t.t1)) throw httpError(409, `${name} is still busy with the last topic.`);
-  const t = { host: name, title, state: 'asked', out: '', t0: Date.now(), t1: null, code: null, why: null };
-  nodeWork.tasks = [t, ...nodeWork.tasks.filter((x) => x.host !== name)];
+  if (nodeWork.tasks.some((t) => t.host === name && t.title === title && !t.t1)) throw httpError(409, `"${title}" is not finished yet on ${name}.`); // clicked twice
+  const t = { id: ++nodeWork.ids, host: name, title, state: 'asked', out: '', t0: Date.now(), t1: null, code: null, why: null };
+  nodeWork.tasks = [t, ...nodeWork.tasks.filter((x) => x.host !== name || !x.t1)]; // several at a time, each with its own yes there
   work({ onState: (s) => { t.state = s; }, onData: (d) => { t.out = (t.out + d).slice(-12000); } })
     .then((r) => { t.code = r?.code ?? r; t.state = t.code === 0 ? 'done' : 'failed'; if (t.code) t.why = `exit code ${t.code}`; }, (e) => { t.state = 'failed'; t.why = e.message; })
     .finally(() => { t.t1 = Date.now(); });

@@ -4962,8 +4962,8 @@ function olHost(h) {
 }
 const OL_TASK = { asked: 'waiting for the yes there', running: 'running there', done: '✓ done', failed: '✗' };
 function olNode(h) { // a Mac with openspec-node.pl: set it up, or something else on it, after a yes there
-  const t = (ol.view?.tasks ?? []).find((x) => x.host === h.name), f = ol.topic?.host === h.name ? ol.topic : null, busy = (t && !t.t1) || ol.busy ? 'disabled' : '';
-  return `${t ? `<div class="ol-sub">${t.t1 ? '' : '<span class="ag-spin"></span>'}${esc(t.title)}: ${OL_TASK[t.state]}${t.why ? ` ${esc(t.why)}` : ''}</div>${t.out ? `<pre class="ol-out" data-ol-out="${esc(h.name)}" tabindex="0" aria-label="Output, the latest line first">${esc(t.out.split(/\r\n|\n|\r/).filter((l) => l.trim()).reverse().join('\n'))}</pre>` : ''}` : ''}
+  const ts = (ol.view?.tasks ?? []).filter((x) => x.host === h.name), f = ol.topic?.host === h.name ? ol.topic : null, busy = ol.busy ? 'disabled' : '';
+  return `${ts.map((t) => `<div class="ol-sub">${t.t1 ? '' : '<span class="ag-spin"></span>'}${esc(t.title)}: ${OL_TASK[t.state]}${t.why ? ` ${esc(t.why)}` : ''}</div>${t.out ? `<pre class="ol-out" data-ol-out="${t.id}" tabindex="0" aria-label="Output of ${esc(t.title)}, the latest line first">${esc(t.out.split(/\r\n|\n|\r/).filter((l) => l.trim()).reverse().join('\n'))}</pre>` : ''}`).join('')}
     ${f ? `<div class="ol-fp"><input type="text" data-ol-title maxlength="120" placeholder="What for, e.g. Rust and pnpm" value="${esc(f.title)}" aria-label="Title of the topic">
       <textarea data-ol-cmds rows="4" spellcheck="false" placeholder="brew install rustup pnpm" aria-label="Commands">${esc(f.script)}</textarea>
       <div class="ag-note">That Mac shows the title and the commands and asks its user once for all of them.</div>
