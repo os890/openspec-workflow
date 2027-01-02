@@ -397,7 +397,7 @@ time wins. Hover a chart for the values; **Data** under a chart shows them as a 
 **Code** (below, from `GET /api/code`): non-empty lines counted by `git grep -c -I -e '[^[:space:]]'` in the working
 tree (`--untracked`: tracked and new files, not ignored ones) and at up to 12 commits of the first-parent history,
 evenly spread over its time (cached per commit). Files are sorted by extension into languages and by path into
-code, tests (`test/`, `tests/`, `__tests__/`, `src/test/`, `*.test.*`, `*.spec.*`, `*_test.go`, `*Test.java`, …),
+code, tests (`test/`, `tests/`, `__tests__/`, `src/test/`, `*.test.*`, `*.spec.*`, `*_test.go`, `*_tests.blood`, `*Test.java`, …),
 docs (Markdown, AsciiDoc, reStructuredText, text), specs (`openspec/`) and config (JSON, YAML, TOML, XML, …); lock
 files, `*.min.*`, source maps, snapshots and `node_modules/`, `vendor/`, `dist/`, `build/`, `target/`, `coverage/`
 are left out. TODO, FIXME, XXX and HACK are counted as words in code and tests. The coverage comes from the newest

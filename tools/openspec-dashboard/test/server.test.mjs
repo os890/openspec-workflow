@@ -147,6 +147,14 @@ test('when tests ran is read from the session records, also those of a worktree'
   assert.deepEqual(got.parts.map((p) => p.beside), [false]);
 });
 
+test('the code statistics know Blood-Lang and its test files', async () => {
+  execFileSync('git', ['-C', root, 'init', '-q']);
+  put('app/src/core/color.blood', 'pub fn one() -> i32 { 1 }\n\nfn two() -> i32 { 2 }\n');
+  put('app/src/core/color_tests.blood', 'test "one" { assert one() == 1 }\n');
+  const r = await get('/api/code');
+  assert.deepEqual([r.langs, r.kinds.code, r.kinds.tests, r.largest], [{ 'Blood (Lang)': 3 }, 2, 1, [{ file: 'src/core/color.blood', lines: 2 }]]);
+});
+
 test('the fonts come from the dashboard itself, and only they from that folder', async () => {
   const of = async (p) => { const r = await fetch(`http://127.0.0.1:${port}${p}`); await r.arrayBuffer(); return [r.status, r.headers.get('content-type')]; };
   assert.deepEqual(await of('/fonts/fonts.css'), [200, 'text/css; charset=utf-8']);

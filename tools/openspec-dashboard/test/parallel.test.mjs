@@ -37,6 +37,11 @@ test('a real collision with the worktree still warns', async () => {
   put(wt, 'src/copy.rs', 'fix');
   assert.deepEqual(kinds(await parallel.check(dir, state, 'M6', { from: 'local-ci' })), ['files']);
 });
+test('a draft that names a Blood-Lang file collides, too', async () => {
+  const { dir, wt, state } = await setup();
+  put(wt, 'src/turn.blood', 'fix'); put(dir, 'src/turn.blood', '1'); put(dir, 'openspec/backlog/compare.md', 'Changes `turn.blood`.');
+  assert.deepEqual(kinds(await parallel.check(dir, state, 'M6', { from: 'local-ci' })), ['files']);
+});
 test('a line approved into local-ci is not in progress any more, unless its folder has new changes', async () => {
   const { dir, wt, state } = await setup();
   put(wt, 'src/copy.rs', 'fix'); git(dir, 'branch', '-f', 'local-ci', 'milestone/m5.1');

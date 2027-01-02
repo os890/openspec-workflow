@@ -110,7 +110,7 @@ function specDirs(dir, rel = '') {
 }
 // two capabilities meet when they are the same or one holds the other ("tasks" and "tasks/task-list")
 const capsMeet = (a, b) => a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
-const CODE_EXT = /\.(java|kt|scala|groovy|ts|tsx|js|jsx|mjs|cjs|vue|svelte|py|go|rs|rb|php|cs|swift|c|h|cpp|sql|xml|ya?ml|json|toml|properties|gradle|html|css|scss|sh)$/i;
+const CODE_EXT = /\.(java|kt|scala|groovy|ts|tsx|js|jsx|mjs|cjs|vue|svelte|py|go|rs|rb|php|cs|swift|blood|c|h|cpp|sql|xml|ya?ml|json|toml|properties|gradle|html|css|scss|sh)$/i;
 const SHARED = (f) => f.startsWith('openspec/') || /^(CLAUDE|AGENTS|README)\.md$/i.test(path.basename(f)) || /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/.test(f);
 // the files a text names: paths in backticks, and class or component names that match a file of the repository
 function filesNamed(text, index) {

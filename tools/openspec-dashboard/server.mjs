@@ -514,14 +514,14 @@ const LANGS = {
   c: 'C', h: 'C', cc: 'C++', cpp: 'C++', cxx: 'C++', hpp: 'C++', cs: 'C#', rb: 'Ruby', php: 'PHP', swift: 'Swift', m: 'Objective-C',
   dart: 'Dart', lua: 'Lua', r: 'R', sh: 'Shell', bash: 'Shell', zsh: 'Shell', ps1: 'PowerShell', sql: 'SQL', html: 'HTML', htm: 'HTML',
   vue: 'Vue', svelte: 'Svelte', css: 'CSS', scss: 'CSS', sass: 'CSS', less: 'CSS', ex: 'Elixir', exs: 'Elixir', erl: 'Erlang',
-  hs: 'Haskell', clj: 'Clojure', fs: 'F#', zig: 'Zig', nim: 'Nim', jl: 'Julia', pl: 'Perl', tf: 'Terraform',
+  hs: 'Haskell', clj: 'Clojure', fs: 'F#', zig: 'Zig', nim: 'Nim', blood: 'Blood (Lang)', jl: 'Julia', pl: 'Perl', tf: 'Terraform',
   md: 'Markdown', mdx: 'Markdown', adoc: 'AsciiDoc', rst: 'reStructuredText', txt: 'Text',
   json: 'JSON', yaml: 'YAML', yml: 'YAML', toml: 'TOML', xml: 'XML', properties: 'Properties', ini: 'INI',
 };
 const DOC_LANGS = new Set(['Markdown', 'AsciiDoc', 'reStructuredText', 'Text']);
 const CONF_LANGS = new Set(['JSON', 'YAML', 'TOML', 'XML', 'Properties', 'INI']);
 const SKIP_FILE = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|go\.sum|poetry\.lock|Gemfile\.lock|composer\.lock|.*\.min\.(js|css)|.*\.map|.*\.snap)$|(^|\/)(node_modules|vendor|dist|build|target|coverage|\.next|out)\//;
-const TEST_FILE = /(^|\/)(tests?|__tests__|specs?|e2e|src\/test)\/|\.(test|spec|e2e)\.[^./]+$|_test\.(go|py|rb|exs?)$|(^|\/)test_[^/]*\.py$|Tests?\.(java|kt|cs|swift|scala)$|IT\.java$/;
+const TEST_FILE = /(^|\/)(tests?|__tests__|specs?|e2e|src\/test)\/|\.(test|spec|e2e)\.[^./]+$|_test\.(go|py|rb|exs?)$|_tests\.blood$|(^|\/)test_[^/]*\.py$|Tests?\.(java|kt|cs|swift|scala)$|IT\.java$/;
 function langOf(f) {
   const base = f.split('/').pop();
   if (base === 'Dockerfile' || /^Dockerfile\./.test(base) || /^Containerfile/.test(base)) return 'Dockerfile';
