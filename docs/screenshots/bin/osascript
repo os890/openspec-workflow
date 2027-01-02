@@ -1,0 +1,5 @@
+#!/bin/sh
+# what the Terminal tab of a simulated session shows: osascript -e <script> /dev/ttys<pid> check|type|enter|ctrlc <text>
+f="$HOME/.screens/${3#/dev/ttys}"
+[ "$4" = check ] || { echo typed; exit 0; }
+if [ -f "$f" ]; then cat "$f"; else printf '──────────────────────────────\n❯ \n──────────────────────────────\n'; fi

@@ -13,4 +13,8 @@ node examples/demo-history/make-demo.mjs ~/team-wiki-demo
 node tools/openspec-dashboard/server.mjs ~/team-wiki-demo        # then: Charts
 ```
 
+`--sessions=<folder>` also writes simulated Claude Code session records for it (model time, test runs, review agents,
+questions), so the cycle time chart shows what the sessions did; no model runs for that. The dashboard reads such
+records from `~/.claude`, so use it with a home folder of its own, as [docs/screenshots](../../docs/screenshots) does.
+
 Zero dependencies; needs Node 20 and git. The project validates with `openspec validate --all`.

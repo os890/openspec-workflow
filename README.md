@@ -225,9 +225,10 @@ What makes it more than a status page:
   keep it as an idea that needs refinement. **Brainstorm** an idea with Claude in the chat: it asks, challenges and
   checks the roadmap for overlaps, and the ticket is saved only if you agree with the result.
 - **Charts from the git history.** Cumulative flow, a milestone burn-up with a forecast, the age of open work
-  against the typical time, the cycle time of every change split into specify, implement and review, the
-  dependency graph with the critical path, and when tasks get checked off. They are rebuilt from `git log` of
-  `openspec/`, so they cover the whole project, not just the time the dashboard ran.
+  against the typical time, the cycle time of every change split into specify, implement and review (and what the
+  sessions did meanwhile: model, tests, reviews, waiting for you), the dependency graph with the critical path, and
+  when tasks get checked off. They are rebuilt from `git log` of `openspec/`, so they cover the whole project, not
+  just the time the dashboard ran.
 - **Milestone review on staging** (optional branch strategy). A finished milestone goes to `staging`, not main. A
   developer reviews it in the dashboard: all changes against main side by side (or ticket by ticket), with comments
   on lines and files. **Approve** merges it into main with a review record. **Request changes** hands the reason

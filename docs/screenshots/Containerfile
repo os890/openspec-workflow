@@ -1,0 +1,12 @@
+# The pictures of the docs: a browser, the dashboard's needs, and the OpenSpec CLI; no network needed afterwards.
+# an image with the OpenSpec CLI in /opt/openspec
+ARG OPENSPEC_IMAGE
+FROM ${OPENSPEC_IMAGE} AS openspec
+FROM docker.io/library/debian:trixie-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends chromium nodejs git procps lsof tzdata locales fonts-noto-color-emoji fonts-dejavu-core fonts-symbola fonts-vlgothic webp ca-certificates \
+ && rm -rf /var/lib/apt/lists/* && useradd -m -s /bin/bash demo
+COPY --from=openspec /opt/openspec /opt/openspec
+ENV OPENSPEC_TELEMETRY=0 LANG=C.UTF-8
+USER demo
+WORKDIR /home/demo

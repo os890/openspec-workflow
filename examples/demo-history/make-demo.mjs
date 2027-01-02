@@ -3,15 +3,21 @@
 // up over the last four weeks as a git repository (one commit per step: drafts, specifying, ticking off tasks,
 // archiving). M0 is done, M1 nearly (one change in progress), M2 is planned. The dates are relative to today.
 //
-//   node examples/demo-history/make-demo.mjs [<target folder>]      (default: ./team-wiki-demo)
+//   node examples/demo-history/make-demo.mjs [<target folder>] [--sessions=<folder>]   (default: ./team-wiki-demo)
 //   node tools/openspec-dashboard/server.mjs <target folder>          then open Charts
+//
+// --sessions also writes made-up records of the Claude Code sessions that did this work (no model is asked), for the
+// activity in the chart "Cycle time per change":
+//   OPENSPEC_DASHBOARD_CLAUDE_DIR=<folder> node tools/openspec-dashboard/server.mjs --agent <target folder>
 //
 // Zero dependencies; needs git. The target folder must not exist yet.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
-const DST = path.resolve(process.argv[2] ?? 'team-wiki-demo');
+const ARGS = process.argv.slice(2), SESSIONS = ARGS.find((a) => a.startsWith('--sessions='))?.slice(11);
+const DST = path.resolve(ARGS.find((a) => !a.startsWith('--')) ?? 'team-wiki-demo');
 if (fs.existsSync(DST)) { console.error(`${DST} exists already; pick another folder.`); process.exit(1); }
 
 // ---- the project: ten changes; done ones get their tasks ticked off over a few working days
@@ -61,13 +67,16 @@ const CHANGES = [
 ];
 const MILESTONES = [['M0', 'Walking skeleton', '1–2', 'the build, its gates and the first vertical slice'], ['M1', 'Usable wiki', '3–7', 'everything a team needs to write and find pages'], ['M2', 'Team', '8–10', 'accounts, comments and permissions']];
 
-// ---- the calendar: working days, the last one today
-const days = [];
-for (let d = new Date(); days.length < 20; d = new Date(d.getTime() - 86400e3)) if (d.getDay() % 6) days.unshift(new Date(d));
-const at = (day, hm) => { const [h, m] = hm.split(':').map(Number); const d = new Date(days[day]); d.setHours(h, m, 0, 0); return d; };
+// ---- the calendar: today and the 19 working days before
+const days = [new Date()];
+for (let d = new Date(Date.now() - 86400e3); days.length < 20; d = new Date(d.getTime() - 86400e3)) if (d.getDay() % 6) days.unshift(new Date(d));
+const at = (day, hm) => { if (hm instanceof Date) return hm; const [h, m] = hm.split(':').map(Number); const d = new Date(days[day]); d.setHours(h, m, 0, 0); return d; };
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-// [change index, specify day, ticks per day (one commit per tick), archive day] — the in-progress change has no archive day
-const PLAN = [[0, 0, [2, 3], 2], [1, 2, [2, 2, 2], 4], [2, 5, [1, 2, 2], 8], [3, 7, [2, 2], 9], [4, 9, [1, 2, 2], 12], [5, 12, [2, 1, 2], 16], [6, 17, [1, 1], null]];
+// [change index, [day, start, tasks done in this sitting], …]: one change is worked through in one or two sittings of a
+// day, and archived at the end of the last one; the change in progress is not finished
+const ago = (min) => new Date(Date.now() - min * 60e3);
+const PLAN = [[0, [0, '09:40', 9]], [1, [2, '10:05', 9]], [2, [5, '09:20', 2], [5, '11:05', 9]], [3, [7, '09:35', 9]], [4, [9, '09:15', 9]], [5, [13, '13:10', 2], [13, '14:40', 9]], [6, [19, ago(75), 2]]];
+const OPEN = 6;
 const SPECIFIED_ONLY = [7]; // add-accounts: specified at the end, nothing ticked yet
 
 // ---- files
@@ -137,45 +146,116 @@ W('openspec/changes/parking-lot/.openspec.yaml', `schema: spec-driven\ncreated: 
 W('openspec/changes/parking-lot/tasks.md', '# Tasks\n\nParking lot for deferred items. It is never archived; triage it at every milestone.\n\n## 1. Review minors\n\n- [ ] 1.1 [review-minor] Two date formats in the API — origin: add-pages; done when: one format, tests adjusted\n\n## 2. Known issues\n\n- [ ] 2.1 [known-issue] Search snippets cut words in half — origin: add-search; done when: snippets end at word boundaries\n');
 commit('chore(openspec): roadmap, ticket drafts and the parking lot', at(0, '09:05'));
 
-const steps = [];
-// the ticks of a day at different times between 9:45 and 17:30 (the same every run), in order
-const tickTimes = (i, j, k) => Array.from({ length: k }, (_, t) => 585 + ((i * 97 + j * 61 + t * 131 + t * t * 17) % 465)).sort((a, b) => a - b)
-  .map((m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
-for (const [i, sday, ticks, aday] of PLAN) {
-  const c = CHANGES[i], n = taskLines(c).length;
-  steps.push([at(sday, '09:30'), `chore(openspec): specify ${c.name}`, () => {
-    RM(`openspec/backlog/${c.name}.md`);
-    W(`openspec/changes/${c.name}/.openspec.yaml`, `schema: spec-driven\ncreated: ${ymd(days[sday])}\n`);
-    W(`openspec/changes/${c.name}/proposal.md`, proposal(c));
-    W(`openspec/changes/${c.name}/tasks.md`, tasksMd(c, 0));
-    W(`openspec/changes/${c.name}/specs/${c.area}/${c.cap}/spec.md`, delta(c));
-  }]);
-  let done = 0;
-  ticks.forEach((k, j) => {
-    const times = tickTimes(i, j, k);
-    for (let t = 0; t < k && done < n; t++) {
-      const upto = ++done;
-      steps.push([at(sday + j, times[t]), `feat(${c.area}): ${taskLines(c)[upto - 1].t.replace(/`/g, '')}`, () => { W(`openspec/changes/${c.name}/tasks.md`, tasksMd(c, upto)); codeFor(c, taskLines(c)[upto - 1]); }]);
+// ---- the sessions: a clock that runs through the work of each change; the commits take their times from it, and with
+// --sessions every step is also a line in a record like Claude Code's own (texts and results are made up)
+const SID = (x) => createHash('sha1').update(x).digest('hex').replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, '$1-$2-4$3-a$4-$5');
+function session(name, start) {
+  const sid = SID(name), lines = [], agents = [];
+  let t = start.getTime(), n = 0, tokens = 21000;
+  const rnd = (lo, hi) => lo + ((parseInt(createHash('sha1').update(`${name} ${n++}`).digest('hex').slice(0, 8), 16) % 1000) / 1000) * (hi - lo); // the same every run
+  const entry = (list, x) => list.push({ t, parentUuid: null, isSidechain: list !== lines, sessionId: sid, cwd: DST, version: '2.1.357', userType: 'external', uuid: SID(`${name} ${list.length} ${t}`), ...x });
+  const say = (list, blocks) => { tokens += Math.round(rnd(400, 1600)); entry(list, { type: 'assistant', message: { id: `msg_${n++}`, role: 'assistant', model: 'claude-opus-5-6', content: blocks, stop_reason: blocks.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn', usage: { input_tokens: 4, cache_creation_input_tokens: 900, cache_read_input_tokens: tokens, output_tokens: 600 } } }); };
+  const pass = (min) => { t += min * 60e3; };
+  // the model works for some minutes, then calls a tool that takes `sec` seconds
+  const tool = (list, think, tool_, input, sec, output) => {
+    pass(think); const id = `toolu_${SID(`${name} ${n++}`).replace(/-/g, '').slice(0, 20)}`;
+    say(list, [{ type: 'tool_use', id, name: tool_, input }]); pass(sec / 60);
+    entry(list, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: output }] } });
+    return id;
+  };
+  return {
+    now: () => new Date(t), rnd, pass,
+    user: (text) => entry(lines, { type: 'user', message: { role: 'user', content: text } }),
+    text: (min, text) => { pass(min); say(lines, [{ type: 'text', text }]); },
+    step: (think, name_, input, sec, output = 'ok') => tool(lines, think, name_, input, sec, output),
+    ask: (question, options, min) => tool(lines, rnd(0.5, 1.5), 'AskUserQuestion', { questions: [{ question, header: 'Decision', multiSelect: false, options: options.map((label) => ({ label, description: '' })) }] }, min * 60, `The user answered: "${question}"="${options[0]}".`),
+    agent: (description, prompt, min) => { // a sub-agent: a record of its own, beside the session's
+      pass(rnd(0.3, 0.8)); const id = `toolu_${SID(`${name} ${n++}`).replace(/-/g, '').slice(0, 20)}`, list = [], t0 = t;
+      say(lines, [{ type: 'tool_use', id, name: 'Agent', input: { description, prompt, subagent_type: 'general-purpose' } }]);
+      entry(list, { type: 'user', message: { role: 'user', content: prompt } });
+      while (t - t0 < (min - 1) * 60e3) tool(list, rnd(0.3, 0.9), 'Read', { file_path: path.join(DST, 'openspec/roadmap.md') }, 2, 'ok');
+      pass(0.6); say(list, [{ type: 'text', text: 'Done. The findings are listed above.' }]);
+      entry(lines, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Done. The findings are listed above.' }] } });
+      agents.push({ id: SID(`${name} ${description}`).replace(/-/g, '').slice(0, 17), list, meta: { agentType: 'general-purpose', description, toolUseId: id } });
+    },
+    write: (until) => { // what happened up to now, under projects/<the folder's path>/
+      if (!SESSIONS) return;
+      const dir = path.join(path.resolve(SESSIONS), 'projects', fs.realpathSync(DST).replace(/[^a-zA-Z0-9]/g, '-'));
+      const put = (file, list) => {
+        const l = list.filter((x) => x.t <= until); if (!l.length) return false;
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, l.map(({ t: at_, ...x }) => JSON.stringify({ ...x, timestamp: new Date(at_).toISOString() })).join('\n') + '\n');
+        fs.utimesSync(file, new Date(l.at(-1).t), new Date(l.at(-1).t)); return true;
+      };
+      put(path.join(dir, `${sid}.jsonl`), lines);
+      for (const a of agents) if (put(path.join(dir, sid, 'subagents', `agent-${a.id}.jsonl`), a.list)) fs.writeFileSync(path.join(dir, sid, 'subagents', `agent-${a.id}.meta.json`), JSON.stringify(a.meta));
+    },
+  };
+}
+const passed = (n) => ` Test Files  ${Math.ceil(n / 7)} passed (${Math.ceil(n / 7)})\n      Tests  ${n} passed (${n})`;
+const gate = (s, n) => s.step(s.rnd(0.3, 0.8), 'Bash', { command: 'pnpm verify', description: 'Run the quality gate', timeout: 600000 }, s.rnd(290, 520), `${passed(n)}\n  14 passed (1.4m)`);
+
+const steps = [], sessions = [];
+let tests = 20;
+for (const [i, ...sittings] of PLAN) {
+  const c = CHANGES[i], list = taskLines(c), n = list.length, read = (f) => ({ file_path: path.join(DST, f) });
+  let done = 0, specified = false, s;
+  for (const [day, hm, count] of sittings) {
+    s = session(`${c.name} ${day} ${done}`, at(day, hm)); sessions.push(s);
+    s.user(specified ? `Continue with the change ${c.name}.` : `Work on the OpenSpec change ${c.name} as one ticket.`);
+    if (!specified) {
+      specified = true;
+      for (const f of ['openspec/roadmap.md', `openspec/backlog/${c.name}.md`, 'openspec/config.yaml']) s.step(s.rnd(0.3, 0.9), 'Read', read(f), 1);
+      if (i % 3 === 1 || i === 4) s.ask(`What should ${c.goal.replace(/[.;].*$/, '').replace(/^\w/, (x) => x.toLowerCase())} cover first?`, ['The smallest useful slice (Recommended)', 'Everything in the draft'], s.rnd(3, 9));
+      s.step(s.rnd(3, 6), 'Write', read(`openspec/changes/${c.name}/tasks.md`), 1);
+      s.step(s.rnd(0.2, 0.6), 'Bash', { command: `openspec validate ${c.name}`, description: 'Validate the change' }, 4, 'Change is valid');
+      steps.push([s.now(), `chore(openspec): specify ${c.name}`, () => {
+        RM(`openspec/backlog/${c.name}.md`);
+        W(`openspec/changes/${c.name}/.openspec.yaml`, `schema: spec-driven\ncreated: ${ymd(at(sittings[0][0], hm))}\n`);
+        W(`openspec/changes/${c.name}/proposal.md`, proposal(c));
+        W(`openspec/changes/${c.name}/tasks.md`, tasksMd(c, 0));
+        W(`openspec/changes/${c.name}/specs/${c.area}/${c.cap}/spec.md`, delta(c));
+      }]);
     }
-  });
-  if (aday != null) {
-    const finish = done;
-    steps.push([at(aday, '17:45'), `chore(openspec): archive ${c.name}`, () => { // at the end of the day, after its last ticks
-      RM(`openspec/changes/${c.name}`);
-      const dir = `openspec/changes/archive/${ymd(days[aday])}-${c.name}`;
-      W(`${dir}/.openspec.yaml`, `schema: spec-driven\ncreated: ${ymd(days[sday])}\n`);
-      W(`${dir}/proposal.md`, proposal(c)); W(`${dir}/tasks.md`, tasksMd(c, Math.max(finish, n)));
-      W(`${dir}/specs/${c.area}/${c.cap}/spec.md`, delta(c));
-      W(`openspec/specs/${c.area}/${c.cap}/spec.md`, mainSpec(c));
-      W(`docs/${c.cap}.md`, doc(c.goal.replace(/[`.;].*$/, ''), size(c.name, 18, 44))); // the user docs of the feature
-    }]);
+    for (let k = 0; k < count && done < n; k++) {
+      const upto = ++done, task = list[upto - 1], area = `packages/api/src/${c.area}/${camel(task.t)}.ts`;
+      s.step(s.rnd(0.6, 1.8), 'Read', read(area), 1);
+      s.step(s.rnd(2, 5.5), 'Edit', read(area), 1);
+      if (upto === 2 && i % 2 === 1) s.ask(`How should "${task.t.replace(/`/g, '')}" handle old data?`, ['Keep it as it is (Recommended)', 'Convert it once'], s.rnd(4, 11));
+      s.step(s.rnd(1.5, 4), 'Write', read(`packages/api/test/${camel(task.t)}.test.ts`), 1);
+      if (upto % 3 === 1) s.step(s.rnd(0.3, 0.8), 'Bash', { command: 'pnpm -r build', description: 'Build the packages' }, s.rnd(35, 90));
+      tests += 3 + (upto % 3);
+      s.step(s.rnd(0.3, 0.8), 'Bash', { command: `pnpm vitest run ${camel(task.t)}`, description: 'Run the affected tests' }, s.rnd(70, 210), passed(tests));
+      if (upto % 2 === 0) { s.step(s.rnd(1.2, 3), 'Edit', read(area), 1); s.step(0.3, 'Bash', { command: `pnpm vitest run ${camel(task.t)}`, description: 'Run them again' }, s.rnd(50, 120), passed(tests)); }
+      steps.push([s.now(), `feat(${c.area}): ${task.t.replace(/`/g, '')}`, () => { W(`openspec/changes/${c.name}/tasks.md`, tasksMd(c, upto)); codeFor(c, task); }]);
+    }
+    s.text(s.rnd(0.3, 0.7), `${done} of ${n} tasks are done.`);
   }
+  if (i === OPEN) continue;
+  gate(s, tests);
+  s.agent('Acceptance check', `You check whether the OpenSpec change \`${c.name}\` is done.`, s.rnd(3, 5));
+  s.agent('Review the staged diff', `Review the staged diff of the OpenSpec change \`${c.name}\`.`, s.rnd(5, 8));
+  s.agent('Validate the findings', `Validate the review findings of the OpenSpec change \`${c.name}\`.`, s.rnd(2, 4));
+  s.step(s.rnd(3, 6), 'Edit', read(`packages/api/src/${c.area}/index.ts`), 1);
+  s.agent('Update the docs', `OpenSpec change \`${c.name}\` is implemented. Update the docs.`, s.rnd(3, 5));
+  gate(s, tests);
+  s.text(s.rnd(0.4, 0.9), `The change ${c.name} is archived and committed.`);
+  const end = s.now(), first = at(sittings[0][0], sittings[0][1]);
+  steps.push([end, `chore(openspec): archive ${c.name}`, () => {
+    RM(`openspec/changes/${c.name}`);
+    const dir = `openspec/changes/archive/${ymd(end)}-${c.name}`;
+    W(`${dir}/.openspec.yaml`, `schema: spec-driven\ncreated: ${ymd(first)}\n`);
+    W(`${dir}/proposal.md`, proposal(c)); W(`${dir}/tasks.md`, tasksMd(c, n));
+    W(`${dir}/specs/${c.area}/${c.cap}/spec.md`, delta(c));
+    W(`openspec/specs/${c.area}/${c.cap}/spec.md`, mainSpec(c));
+    W(`docs/${c.cap}.md`, doc(c.goal.replace(/[`.;].*$/, ''), size(c.name, 18, 44))); // the user docs of the feature
+  }]);
 }
 for (const i of SPECIFIED_ONLY) {
   const c = CHANGES[i];
   c.req = ['Sign-up and login', 'The system SHALL let a person sign up with an e-mail address and a password and log in with them.', [['Login', 'a user logs in with the right password', 'they see the wiki under their name']]];
   c.tasks = [['API', ['Users table and password hashing', 'unit tests'], ['Session login and logout', 'API tests']], ['Web', ['Sign-up and login pages', 'E2E "sign up and log in"']]];
-  steps.push([at(19, '14:20'), `chore(openspec): specify ${c.name}`, () => {
+  steps.push([ago(25), `chore(openspec): specify ${c.name}`, () => {
     RM(`openspec/backlog/${c.name}.md`);
     W(`openspec/changes/${c.name}/.openspec.yaml`, `schema: spec-driven\ncreated: ${ymd(days[19])}\n`);
     W(`openspec/changes/${c.name}/proposal.md`, proposal(c)); W(`openspec/changes/${c.name}/tasks.md`, tasksMd(c, 0));
@@ -185,6 +265,7 @@ for (const i of SPECIFIED_ONLY) {
 steps.sort((a, b) => a[0] - b[0]);
 const now = Date.now();
 for (const [when, msg, run] of steps) { if (when.getTime() > now) continue; run(); commit(msg, when); }
+for (const s of sessions) s.write(now);
 // what the last test run left (not committed: coverage/ is ignored)
 W('coverage/coverage-summary.json', JSON.stringify({ total: { lines: { total: 2140, covered: 1871, skipped: 0, pct: 87.43 } } }) + '\n');
 console.log(`Created ${DST}: ${steps.length + 1} commits over ${days.length} working days.\nTry: node <path-to>/tools/openspec-dashboard/server.mjs ${DST}`);

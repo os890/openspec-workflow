@@ -221,12 +221,22 @@ form opens in the dashboard's window). If the brainstorming does not lead anywhe
 ![Brainstorming an idea in the chat](images/dashboard-brainstorm.png)
 
 **Charts** shows how the work flows: a cumulative flow diagram, a burn-up of the milestone with a forecast, the
-age of open changes against the typical time, the cycle time of each change split into its phases (with the
-times the tests themselves ran, without building: thick while the work waited for them, thin while it went on), the
+age of open changes against the typical time, the cycle time of each change split into its phases, the
 dependency graph with the critical path, and when tasks get checked off. The milestone picked above filters them.
 They are built from the git history of `openspec/` and from what the dashboard recorded while it ran, so they also
 cover the time before you first started it; hover for values, **Data** shows a table. **○ Focus** shows open work
-only: no archived changes in the cycle times and the dependency graph.
+only: no archived changes in the cycle times and the dependency graph. The button in the corner of a chart saves it
+as an image.
+
+**Cycle time per change** also shows what the sessions did meanwhile: the line below each bar says when the model
+worked, tests or other commands ran, reviews or other agents were at work, and when a session waited for you. Every
+moment counts once. Drag across the chart to zoom in; a click on a line opens that change with its shares as a pie
+chart, and **Details** has the pie and the numbers of all changes shown. It is read from the session records Claude
+Code keeps on this computer, so sessions that ran elsewhere are missing.
+
+![What the sessions did during one change: the line and its shares](images/dashboard-activity.png)
+
+![The cycle times with their details: the pie chart and the numbers per change](images/dashboard-cycle-time.png)
 
 Below them, **Code** is about the code itself:
 
@@ -243,7 +253,7 @@ Lock files, minified files and build output are left out; config files (JSON, YA
 
 To try the charts with some history, generate the demo project (a team wiki built up over four weeks, see
 [examples/demo-history](../examples/demo-history), with code, tests, docs and a coverage report) and start the
-dashboard on it; the screenshots show it:
+dashboard on it; the screenshots show it (with simulated sessions, see `--sessions` there):
 
 ```sh
 node examples/demo-history/make-demo.mjs ~/team-wiki-demo
@@ -620,7 +630,7 @@ session's next answer on: when it is done, it waits for your message instead of 
 hook running; `Esc` there takes it back), and each of your messages continues it; **👂 Listening · stop** lets it
 finish. **Any session** sends to whichever session takes the next step.
 
-![Joined a session through the hook: its prompt, steps and answer, and a question sent from the dashboard](images/dashboard-terminal-session.png)
+![Joined a session: its prompt, steps and answer, and a question typed from the dashboard](images/dashboard-terminal-session.png)
 
 ### Voice input, rephrasing and the local models
 
@@ -786,7 +796,7 @@ with its files or specs. Review them, then either **Pick another milestone**, or
 accept that the merge may not be easy" and start anyway. A milestone whose rows are not on main yet cannot start in
 a worktree: commit its planning to main first.
 
-![▶ while M1 is in progress: M4 would start in a worktree, and the check found a file M1 has changed already](images/dashboard-parallel-check.png)
+![▶ while M1 is in progress: M3 would start in a worktree, and the check found a file M1 has changed already](images/dashboard-parallel-check.png)
 
 **What happens after the start:**
 - The worktree has a page of its own (**todo-app · M4**, not in the project list), which opens
@@ -814,7 +824,7 @@ Pass several projects, or `--scan` a folder, and the dashboard starts with an ov
 node tools/openspec-dashboard/server.mjs --scan=examples            # add --agent for onboarding (below)
 ```
 
-![Overview of two projects, and projects to onboard below them](images/dashboard-projects.png)
+![Overview of three projects, and projects to onboard below them](images/dashboard-projects.png)
 
 Each card shows the change being worked on and its current task, the task progress, the mix of statuses (the
 coloured bar), the current milestone, validation problems and when something last happened; the most recently
@@ -929,7 +939,7 @@ ran and why, and the other Macs in the LAN. Builds that need this Mac (dev mode,
 `/tmp`) always run here. More build Macs (an M2 next to an M4) are added the same way; a build goes to the first free
 one.
 
-![The build Macs: one building (with what it uses right now), one away, the build running now, the last builds with a local failover, and the Macs in the LAN (made-up machines)](images/dashboard-build-macs.png)
+![The build Macs: one building (with what it uses right now), one waiting for a yes, the build running now, the last builds with a local failover, and the Macs in the LAN (made-up machines)](images/dashboard-build-macs.png)
 
 ![Build Macs: builds elsewhere in the LAN, here when none answers](../diagrams/build-macs-concept.png)
 

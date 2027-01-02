@@ -1,0 +1,5 @@
+#!/bin/sh
+case "$*" in
+  *batt*) echo "Now drawing from 'AC Power'" ;;
+  *) printf "  pid 4711(Music): [0x0001] 00:12:10 PreventUserIdleSystemSleep named: \"playing\"\n" ;;
+esac

@@ -1,0 +1,11 @@
+#!/bin/sh
+# ps, but the simulated sessions "run in macOS Terminal": each has a tty called after its pid, and Terminal as a parent
+last() { for p; do :; done; echo "$p"; }
+sim() { [ -e "$HOME/.screens/$1.on" ]; }
+p=$(last "$@")
+case "$*" in
+  *ppid=,comm=*) [ "$p" = 999999 ] && { echo "1 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"; exit; }; sim "$p" && { echo "999999 claude"; exit; } ;;
+  *tty=,stat=*) sim "$p" && { echo "ttys$p S+"; exit; } ;;
+  *tty=*) sim "$p" && { echo "ttys$p"; exit; } ;;
+esac
+exec /usr/bin/ps "$@"
