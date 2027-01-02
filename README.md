@@ -7,6 +7,8 @@ AI coding agents, from a draft in the backlog to an archived change and one comm
 language, build tool or agent product: the **quality gate** is your project's full build, and a **fresh agent**
 is any new session or sub-agent that has not seen the implementation.
 
+**[▶ Watch the intro video of the dashboard](https://os890.github.io/project-tutorials/#openspec-dashboard)** (6 minutes, with subtitles)
+
 ![The OpenSpec dashboard: the board of a project's changes, with the chat about the project next to it](docs/images/dashboard-chat.png)
 
 ![Writing to a Claude Code session from the dashboard, in terminal colors: green code falls behind the conversation while the answer is on its way and stops when it is done](docs/images/dashboard-terminal-rain.webp)

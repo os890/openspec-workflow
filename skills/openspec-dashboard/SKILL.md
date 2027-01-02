@@ -1,6 +1,6 @@
 ---
 name: openspec-dashboard
-description: Starts, sets up and explains the OpenSpec dashboard - a live local web page for the progress of OpenSpec changes (board, roadmap, backlog, charts, git history) with optional Claude Code features (chat, sessions on tickets, onboarding projects, joining and writing to sessions running in a terminal). Use when the user wants to see or follow the progress of OpenSpec work, start or stop the dashboard, add or onboard projects, install it as an app, connect a running Claude Code session to it, or when something in it does not work.
+description: Starts, sets up and explains the OpenSpec dashboard - a live local web page for the progress of OpenSpec changes (board, roadmap, backlog, charts, git history) with optional Claude Code features (chat, sessions on tickets, onboarding projects, joining and writing to sessions running in a terminal). Use when the user wants to see or follow the progress of OpenSpec work, start or stop the dashboard, add or onboard projects, install it as an app, connect a running Claude Code session to it, set up or use a build Mac (also for containers there), or when something in it does not work.
 ---
 
 # OpenSpec dashboard
@@ -52,10 +52,10 @@ What it adds: a chat about the project (read-only), sessions on tickets, new tic
 folders with a `CLAUDE.md`/`AGENTS.md` (overview › Onboard more projects), new projects from a brainstorm (with an
 expert mode for quality gates, docs, diagrams, containers, branches, version control and license), the milestone
 review on staging (a developer reviews a finished milestone's diff, comments on lines and files, and approves it,
-then the dashboard merges it into main, or requests changes, which become a rework milestone), local CI (with a `localCi:` block in `openspec/config.yaml`,
-an approval goes into `local-ci`, the full gate runs there in a worktree, here or on a build Mac, a green revision
-goes into main and a red one gets a fix milestone), parallel milestones in
-git worktrees (▶ while another milestone is in progress, after a collision check), and the
+then the dashboard merges it into main, or requests changes, which become a rework milestone), local CI (with a
+`localCi:` block in `openspec/config.yaml`, an approval goes into `local-ci`, the full gate runs there in a worktree, here
+or on a build Mac, a green revision goes into main and a red one gets a fix milestone), parallel milestones in git
+worktrees (▶ while another milestone is in progress, after a collision check), and the
 **terminal sessions** button (`>_`): every running Claude Code session, followed live; in macOS Terminal the
 dashboard can type messages into it (no setup), **＋ New session** opens a new Terminal window with Claude Code in
 the project and joins it, a gauge shows how full each session's context is and two sessions can run side by
@@ -63,6 +63,25 @@ side; elsewhere writing needs the hook:
 `node <dash>/agent-hook.mjs install <project>` (then restart that session). Messages from the dashboard reach a
 session in fixed forms; the ticket workflow skill explains them (`openspec-ticket-workflow`,
 `references/dashboard-messages.md`).
+
+Also with `--agent`; point the user to the chapter of the user guide (`docs/user-guide.md`) for the details:
+
+| The user wants to | Where |
+|---|---|
+| review what sessions decided on their own | **Review…** above the board or in the backlog (`openspec/decisions/<milestone>.md`): accept, or reject and brainstorm. Never set the status for them |
+| see the limits of their Claude plan, tokens per day | the gauge on the overview, ☰ › Usage… on a project's page |
+| keep the Mac awake while sessions work | the cup on the overview, ☰ › Keep the Mac awake |
+| move a project folder with its worktrees | **Move…** on its card (close its sessions first) |
+| put a project aside | **Archive** or **Unfollow** on its card |
+
+Without `--agent`: the load of the computer (CPU, memory, network) sits next to the project list; the pulse icon shows
+and hides it.
+
+**Builds on other Macs** (macOS, ☰ › Builds on other Macs): builds and tests of every project run on another Mac in the
+LAN while it answers, and here when it does not. Two ways: **Create the setup bundle…** for a permanent build Mac, or
+**Create the node app…** for one that helps now and then (started there by hand, then **Pair…** and compare the code). What
+has to happen on the other Mac is the user's part: its yes, its password, comparing the code or the fingerprint.
+`node <dash>/offload.mjs doctor` says what is wrong, `status` shows everything, `on` and `off` switch it.
 
 **Other work on a paired build Mac** (one that runs the node app): when the user wants something done there that is no
 build, e.g. build images or run containers with Podman, ask for a topic with `offload.mjs` (next to `server.mjs`):
