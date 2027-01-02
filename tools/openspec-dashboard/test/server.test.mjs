@@ -141,7 +141,10 @@ test('what the sessions did is read from the session records, also those of a wo
   const from = Date.now() - 3600e3, at = (s) => new Date(from + s * 1000).toISOString();
   const rec = [{ type: 'assistant', timestamp: at(0), message: { content: [{ type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'cargo test' } }] } }, { type: 'user', timestamp: at(60), message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: 'test result: ok. finished in 60.00s' }] } }];
   put(`claude-dir/projects/${`${root}.worktrees/m1.1`.replace(/[^a-zA-Z0-9]/g, '-')}/11111111-2222-4333-8444-00000000000a.jsonl`, rec.map((x) => `${JSON.stringify(x)}\n`).join(''));
+  execFileSync('git', ['init', '-q', root]);
   const got = await until(() => get('/api/tests').then((o) => (o.reading ? null : o)), 'the reader');
+  // asked again: the git folder is known by now
+  assert.deepEqual((await get('/api/tests')).runs, got.runs);
   assert.equal(got.error, null);
   assert.deepEqual(got.runs.map((r) => [r.cmd, r.t1 - r.t0, r.wt]), [['cargo test', 60000, 'm1-1']]);
   assert.deepEqual(got.parts.map((p) => [p.k, p.wt]), [['test', 'm1-1']]);

@@ -4294,7 +4294,7 @@ async function syncWorktrees() {
 // (<project>.worktrees/local-ci). It exists while openspec/config.yaml has a localCi block.
 const ciByRepo = new Map(), ciCommon = new Map();
 // null: no git repository. A git that was stopped is an error: without local CI, an approval would go into main
-const commonOf = (root) => ciCommon.get(root) ?? new Promise((resolve, reject) => execFile('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 10000 }, (e, out) => {
+const commonOf = async (root) => ciCommon.get(root) ?? new Promise((resolve, reject) => execFile('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 10000 }, (e, out) => {
   const d = e ? null : out.trim(); if (d) ciCommon.set(root, d);
   if (e?.signal || d === '') reject(httpError(503, 'Git did not answer; try again.')); else resolve(d);
 }));

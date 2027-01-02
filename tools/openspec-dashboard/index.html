@@ -4258,7 +4258,7 @@ function backlogHtml(s, shown, picked) {
   // because the filter hides their tickets
   const groups = s.milestones.filter((m) => !ui.ms || m.id === ui.ms).map((m) => ({ id: m.id, title: m.title, cs: shown.filter((c) => c.milestone === m.id), dec: (s.decisions ?? []).find((f) => f.followUp === m.id && f.pending), away: dcAway((s.decisions ?? []).filter((f) => f.followUp === m.id)) }));
   const loose = shown.filter((c) => !c.milestone && isTicket(c));
-  if (loose.length) groups.push({ id: '', title: 'Drafts not in the roadmap', cs: loose, loose: true }); // no row yet: no number, no milestone
+  if (loose.length) groups.push({ id: '', title: 'Drafts not in the roadmap', cs: loose, loose: true, away: [] }); // no row yet: no number, no milestone
   const row = (c) => {
     const done = isDone(c);
     const movable = !!AGENT_TOKEN && c.inRoadmap && !!c.milestone && BL_MOVABLE.has(c.status);

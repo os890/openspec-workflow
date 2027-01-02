@@ -40,3 +40,12 @@ test('a finished milestone is only its id until it is picked; the rest is in the
   const s = { changes: [...done, { milestone: 'M2', status: 'proposed' }] };
   assert.deepEqual([['M1'], ['M2', 'complete'], ['M3', 'complete'], ['M4', 'planned']].map(([id, status]) => msFinished(s, { id, status, title: 'x' })), [true, false, true, false]);
 });
+
+test('the backlog shows a draft that has no row in the roadmap', () => {
+  const src = html.slice(html.indexOf('const BL_MOVABLE ='), html.indexOf('function backlogHtml(')) + html.slice(html.indexOf('function backlogHtml('), html.indexOf('\n}\n', html.indexOf('function backlogHtml(')) + 3);
+  const same = (x) => String(x ?? '');
+  const deps = { ui: { ms: '' }, AGENT_TOKEN: null, isTicket: () => true, isDone: () => false, esc: same, title: same, pct: () => 0, stVar: same, columnLabel: same, dcAwayText: same, dcReady: () => true, dcPending: () => true, ntDoneHtml: same, ntHtml: same };
+  const backlogHtml = new Function(...Object.keys(deps), `${src}; return backlogHtml;`)(...Object.values(deps));
+  const changes = [{ name: 'add-csv-export', milestone: null, status: 'proposed', seq: 1, context: '', goal: '' }];
+  assert.match(backlogHtml({ milestones: [], changes }, changes, null), /Drafts not in the roadmap[\s\S]*add-csv-export/);
+});
