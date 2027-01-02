@@ -139,21 +139,21 @@ export function answerFor(text, sys = '') {
 const soon = (h) => new Date(Date.now() + h * 3600e3).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric' }).replace(/, (\d+)\s?(AM|PM)/i, (_, h_, p) => ` at ${h_}${p.toLowerCase()}`);
 export const USAGE = () => `You are currently using your subscription to power your Claude Code usage
 
-Current session: 46% used · resets ${soon(2)}
-Current week (all models): 71% used · day 5 of 7 · resets ${soon(52)}
-Current week (Sonnet): 12% used · day 5 of 7 · resets ${soon(52)}
+Current session: 24% used · resets ${soon(2)}
+Current week (all models): 38% used · day 5 of 7 · resets ${soon(52)}
+Current week (Sonnet): 9% used · day 5 of 7 · resets ${soon(52)}
 
 Approximate · sessions on this machine only
-Last 24h · 1,240 requests · 18 sessions
+Last 24h · 86 requests · 4 sessions
   54% Start fresh when you switch tasks · use /clear
-  31% Run fewer sessions at once · up to 6 at a time
+  31% Run fewer sessions at once · up to 2 at a time
   12% See what fills your context · use /context
   Top skills: /openspec-ticket-workflow 9%
   Top subagents: general-purpose 14%, Explore 6%
-Last 7d · 6,810 requests · 64 sessions
-  62% Review sessions active over many hours · while sessions ran 8 or more hours
+Last 7d · 410 requests · 17 sessions
   47% Start fresh when you switch tasks · use /clear
-  18% Run fewer sessions at once · up to 6 at a time
+  32% Review sessions active over many hours · while sessions ran 3 or more hours
+  18% Run fewer sessions at once · up to 2 at a time
   Top skills: /openspec-ticket-workflow 7%, /openspec-dashboard 2%
   Top subagents: general-purpose 11%
 `;

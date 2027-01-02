@@ -93,7 +93,7 @@ async function group(name, g, i) {
   if (!scenes.some(([n]) => want.test(n))) return;
   const home = path.join(BASE, 'w', name), port = 4700 + i;
   fs.rmSync(home, { recursive: true, force: true }); fs.mkdirSync(path.join(home, 'empty'), { recursive: true });
-  const env = { ...process.env, HOME: home, XDG_STATE_HOME: path.join(home, '.local/state'), PATH: `${path.join(HERE, 'bin')}:${process.env.PATH}`, OPENSPEC_TELEMETRY: '0' };
+  const env = { ...process.env, HOME: home, XDG_STATE_HOME: path.join(home, '.local/state'), PATH: `${path.join(HERE, 'bin')}:${process.env.PATH}`, OPENSPEC_TELEMETRY: '0', SHELL: '/bin/bash' };
   execFileSync('node', [path.join(HERE, 'world.mjs'), ...(g.world ?? [])], { env, stdio: ['ignore', 'ignore', 'inherit'] });
   const log = fs.openSync(path.join(home, 'server.log'), 'w');
   const server = spawn('node', ['--import', path.join(HERE, 'mac.mjs'), path.join(HERE, '../../tools/openspec-dashboard/server.mjs'), '--agent', '--no-open', `--port=${port}`, `--cli=${process.env.OPENSPEC_CLI_JS ?? 'openspec'}`, `--claude=${path.join(HERE, 'bin/claude')}`,

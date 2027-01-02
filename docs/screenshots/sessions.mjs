@@ -34,6 +34,13 @@ export function older() {
   session('older1', T, [['user', 'Read the design of add-due-dates.'], reads[1], ['text', 'Read. The due date is a nullable column.']], { ago: 50 * MIN, version: '2.1.353' });
   session('older2', path.join(CODE, 'team-wiki'), [['user', 'What is left of add-tags?'], ['text', 'The tag input with suggestions and the filter in the list.']], { ago: 35 * MIN, version: '2.1.353' });
 }
+// what the project cards say about sessions: one asks, one works, one is done
+export function cards() {
+  const H = path.join(CODE, 'habit-tracker'), W = path.join(CODE, 'team-wiki');
+  session('card-ask', T, [['user', SAID.ask], reads[1], ['ask', QUESTIONS]], { status: 'waiting', ago: 2 * MIN, ctx: 39000, screen: MENU });
+  session('card-work', H, [['user', 'Run the next ticket.'], ['tool', 'Read', { file_path: path.join(H, 'openspec/roadmap.md') }, text(20)]], { status: 'busy', ago: 20e3, ctx: 58000, open: true });
+  session('card-done', W, [['user', 'What is left of add-tags?'], ['text', 'The tag input with suggestions and the filter in the list.']], { ago: 12 * MIN, ctx: 47000 });
+}
 export function sessions() {
   session('plan', T, [['user', SAID.plan], ['tool', 'Bash', { command: `find ${C} -type f | sort; ls README*` }, ['.openspec.yaml', 'design.md', 'proposal.md', 'specs/tasks/due-dates/spec.md', 'tasks.md'].map((f) => `${C}/${f}`).join('\n') + '\nREADME.md'], ...reads, ['tool', 'Read', at('README.md'), text(11)]],
     { status: 'busy', ago: 20e3, ctx: 41000, open: true });

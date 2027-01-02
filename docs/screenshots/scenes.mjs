@@ -1,5 +1,5 @@
 // The pictures of the docs, by the sample world they need (see world.mjs).
-import { chat, overview, mac, invalid, review, parallel, terminal, CROP } from './scenes-more.mjs';
+import { chat, overview, mac, invalid, review, parallel, conflict, decisions, gateRed, cards, terminal, CROP } from './scenes-more.mjs';
 
 const T = 'project=todo-app', W = 'project=team-wiki';
 const project = {
@@ -36,6 +36,10 @@ export const GROUPS = {
   invalid: { world: ['invalid'], scenes: invalid },
   review: { world: ['review'], scenes: review },
   parallel: { world: ['parallel'], scenes: parallel },
+  conflict: { world: ['review', 'conflict'], scenes: conflict },
+  decisions: { world: ['decisions'], scenes: decisions },
+  gateRed: { world: ['gate-red'], projects: ['team-wiki'], scenes: gateRed },
+  cards: { world: ['cards'], projects: three, scenes: cards },
   terminal: { world: ['sessions'], scenes: terminal },
   charts: { projects: ['team-wiki'], scenes: charts },
 };

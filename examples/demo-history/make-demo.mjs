@@ -135,7 +135,7 @@ function codeFor(c, task) {
 
 // ---- the history
 fs.mkdirSync(DST, { recursive: true });
-git(['init', '-q']); git(['config', 'user.name', 'Demo']); git(['config', 'user.email', 'demo@example.invalid']);
+git(['init', '-q', '-b', 'main']); git(['config', 'user.name', 'Demo']); git(['config', 'user.email', 'demo@example.invalid']);
 W('README.md', '# Team wiki (demo)\n\nA demo project for the OpenSpec dashboard: four weeks of history in `openspec/`.\n');
 W('openspec/config.yaml', config); W('openspec/roadmap.md', roadmap());
 W('.gitignore', 'node_modules/\ncoverage/\ndist/\n');

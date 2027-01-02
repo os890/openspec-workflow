@@ -1,11 +1,12 @@
 // The sample world of the pictures, in $HOME: made-up projects in ~/code with a git history that ends now, records of
-// Claude Code sessions in ~/.claude, a model file, settings. node world.mjs [review] [parallel] [invalid] [sessions]
+// Claude Code sessions in ~/.claude, a model file, settings. node world.mjs [review] [conflict] [parallel] [invalid]
+// [decisions] [gate-red] [cards] [sessions]
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { HOME, CODE, CLAUDE, MIN, HOUR, DAY, NOW, write, read, ymd, git, init, commit } from './lib.mjs';
 import { installHook } from '../../tools/openspec-dashboard/agent-hook.mjs';
-import { sessions, older } from './sessions.mjs';
+import { sessions, older, cards } from './sessions.mjs';
 
 const has = (x) => process.argv.slice(2).includes(x), REPO = path.resolve(import.meta.dirname, '../..'), EX = path.join(REPO, 'examples');
 // the n-th working day before today, at a time
@@ -94,6 +95,62 @@ if (has('review')) {
   git(todo, ['checkout', '-q', '-b', 'staging', 'main']); git(todo, ['merge', '-q', '--no-ff', '-m', 'Milestone M1 Personal todo list', 'milestone/m1'], NOW - 2 * HOUR);
   git(todo, ['checkout', '-q', 'main']); if (git(todo, ['stash', 'list'])) git(todo, ['stash', 'pop', '-q']);
 }
+if (has('conflict')) { // main went on in the same lines after the milestone was merged into staging
+  const f = path.join(todo, 'src/todo.js');
+  write(f, read(f).replace('constructor(title) {', 'constructor(title, notes = \'\') {').replace('this.title = title.trim();', 'this.title = title.trim().slice(0, 200);\n    this.notes = notes;'));
+  git(todo, ['add', 'src/todo.js']); git(todo, ['commit', '-q', '-m', 'fix(tasks): notes of a todo, long titles are cut'], NOW - HOUR);
+}
+if (has('decisions')) {
+  const r = path.join(todo, 'openspec/roadmap.md');
+  write(r, read(r).replace(/(- \*\*M0 .*\n)/, '$1- **M0b "Follow-up of M0"** (no rows; planned): the review of the decisions in\n  openspec/decisions/M0.md, and the tickets that come out of it.\n'));
+  write(path.join(todo, 'openspec/decisions/M0.md'), `# Decisions to review: M0 "Walking skeleton"
+
+## D1: What happens when a todo is deleted by mistake?
+
+- Status: open
+- Ticket: \`add-task-list\`
+- Origin: your answer, for now
+- Decided: an "Undo" stays for five seconds, then the todo is gone.
+- Why: the spec only says that a deleted todo disappears from the list.
+- Alternatives: ask before every deletion; a trash that keeps todos for 30 days.
+- Changing it later: small, one component and its test.
+
+## D2: In which order are new todos listed?
+
+- Status: open
+- Ticket: \`add-task-list\`
+- Decided: the newest first, done ones at the end.
+- Why: what was just typed stays in view.
+- Alternatives: the oldest first; an order of one's own by drag and drop.
+- Changing it later: small until sorting by due date builds on it.
+`);
+  git(todo, ['add', 'openspec/roadmap.md', 'openspec/decisions']); git(todo, ['commit', '-q', '-m', 'docs(openspec): decisions of M0 to review'], NOW - 2 * HOUR);
+}
+// a local CI whose last full gate was green; then: red for M1 while M2 waits, or one that runs now
+if (has('gate-red') || has('cards')) {
+  const wiki = path.join(CODE, 'team-wiki'), dir = path.join(wiki, '.git/openspec-dashboard'), red = has('gate-red');
+  const packs = ['pages', 'editor', 'links', 'search', 'history', 'tags', 'access', 'web'], out = packs.flatMap((x) => ['lint', 'types', 'unit', 'api', 'e2e'].map((y) => `ok ${x} ${y}`));
+  const f = path.join(wiki, 'openspec/config.yaml');
+  write(f, `${read(f).trimEnd()}\n\nlocalCi:\n  gate: sh scripts/gate.sh\n`);
+  write(path.join(wiki, 'scripts/gate.sh'), `# the sample's full gate: prints, builds nothing\n${out.slice(0, 25).map((l) => `echo "${l}"`).join('\n')}\nsleep 900\n`);
+  git(wiki, ['add', 'openspec/config.yaml', 'scripts/gate.sh']); git(wiki, ['commit', '-q', '-m', 'ci: the full gate runs after the approval'], NOW - 5 * HOUR);
+  const rev = (b) => git(wiki, ['rev-parse', b]).trim(), first = rev('main');
+  git(wiki, ['checkout', '-q', '-b', 'local-ci']);
+  const step = (file, msg, t) => { write(path.join(wiki, file), '// part of the sample\nexport const limit = 50;\n'); git(wiki, ['add', file]); git(wiki, ['commit', '-q', '-m', msg], t); return rev('local-ci'); };
+  const a = step('packages/server/src/limits.ts', 'Milestone M1 Usable wiki', NOW - 2 * HOUR), b = red && step('packages/server/src/roles.ts', 'Milestone M2 Team', NOW - 40 * MIN);
+  git(wiki, ['checkout', '-q', 'main']);
+  const log = path.join(dir, 'ci/run-1.log'), run = (id, r, m, more) => ({ id, rev: r, subject: `Milestone ${m}`, milestones: [m], by: 'Sam', kind: 'milestone', fixFor: [], at: NOW - 2 * HOUR, ...more });
+  write(log, `${out.join('\n')}\n`); write(path.join(dir, 'ci/run-2.log'), 'see the board\n');
+  const fails = ['FAIL  packages/server/test/search.test.ts > search > finds a page by its tag', 'FAIL  e2e/history.spec.ts > restores an older version of a page'];
+  write(path.join(dir, 'ci.json'), { remote: false, nextId: red ? 4 : 3, fixes: {}, runs: [
+    run(1, first, 'M0', { state: 'green', runner: 'local', t0: NOW - 27 * HOUR, t1: NOW - 27 * HOUR + 24 * MIN, log, merged: { to: 'main', at: NOW - 26 * HOUR } }),
+    run(2, a, 'M1', red ? { state: 'red', runner: 'local', failedPhase: 'gate', code: 1, t0: NOW - 75 * MIN, t1: NOW - 52 * MIN, log: path.join(dir, 'ci/run-2.log'), failures: fails, signature: fails } : { state: 'queued' }),
+    ...(red ? [run(3, b, 'M2', { state: 'held', heldBy: 2, at: NOW - 40 * MIN })] : [])] });
+}
+if (has('cards')) { // a milestone of the habit tracker waits for its review
+  git(habits, ['checkout', '-q', '-b', 'milestone/m0']); write(path.join(habits, 'src/streak.js'), 'export const streak = (days) => days.length;\n'); git(habits, ['add', 'src/streak.js']); git(habits, ['commit', '-q', '-m', 'feat(habits): count a streak'], NOW - 2 * HOUR);
+  git(habits, ['checkout', '-q', '-b', 'staging', 'main']); git(habits, ['merge', '-q', '--no-ff', '-m', 'Milestone M0 First streak', 'milestone/m0'], NOW - HOUR); git(habits, ['checkout', '-q', 'main']);
+}
 if (has('parallel')) {
   const r = path.join(todo, 'openspec/roadmap.md');
   write(r, read(r).replace(/(\| 8 \|.*\n)/, '$1| 9 | `add-keyboard-shortcuts` | web | 2 | Add, complete and move todos without the mouse. |\n').replace(/(- \*\*M2 .*\n)/, '$1- **M3 "Comfort"** (9): shortcuts for people who live in the list.\n'));
@@ -111,11 +168,12 @@ for (const d of fs.readdirSync(CODE)) fs.appendFileSync(path.join(CODE, d, '.git
 write(path.join(HOME, '.claude.json'), { projects: Object.fromEntries(fs.readdirSync(CODE).map((d) => [path.join(CODE, d), { hasTrustDialogAccepted: true }])) });
 write(path.join(CLAUDE, 'cache/changelog.md'), '# Changelog\n\n## 2.1.360\n\n- Faster start in large repositories\n- New: /recap keeps the changes\n- Fixed a crash when a hook printed no output\n\n## 2.1.354\n\n- Fixes\n');
 const M = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], daily = Array.from({ length: 45 }, (_, i) => NOW - (45 - i) * DAY).map((t, i) => { const w = new Date(t).getDay() % 6 ? 1 : 0.12, k = w * (0.55 + 0.45 * Math.abs(Math.sin(i * 1.7))); return { date: ymd(t), k }; });
-write(path.join(CLAUDE, 'stats-cache.json'), { lastComputedDate: ymd(NOW - DAY), dailyModelTokens: daily.map(({ date, k }, i) => ({ date, tokensByModel: { [M[0]]: Math.round(310e6 * k), [M[1]]: Math.round(95e6 * k * (0.5 + (i % 3) / 3)), [M[2]]: Math.round(14e6 * k) } })),
-  dailyActivity: daily.map(({ date, k }) => ({ date, messageCount: Math.round(1900 * k), sessionCount: Math.ceil(9 * k), toolCallCount: Math.round(900 * k) })), totalSessions: 214, totalMessages: 48210, firstSessionDate: new Date(NOW - 160 * DAY).toISOString(),
-  longestSession: { duration: 2.6 * DAY, messageCount: 3109 }, modelUsage: { [M[0]]: { inputTokens: 21.9e9 }, [M[1]]: { inputTokens: 7.4e9 }, 'claude-opus-5-5': { inputTokens: 2.1e9 }, [M[2]]: { inputTokens: 0.6e9 } } });
+write(path.join(CLAUDE, 'stats-cache.json'), { lastComputedDate: ymd(NOW - DAY), dailyModelTokens: daily.map(({ date, k }, i) => ({ date, tokensByModel: { [M[0]]: Math.round(3.1e6 * k), [M[1]]: Math.round(0.95e6 * k * (0.5 + (i % 3) / 3)), [M[2]]: Math.round(0.14e6 * k) } })),
+  dailyActivity: daily.map(({ date, k }) => ({ date, messageCount: Math.round(80 * k), sessionCount: Math.ceil(3 * k), toolCallCount: Math.round(40 * k) })), totalSessions: 96, totalMessages: 6840, firstSessionDate: new Date(NOW - 160 * DAY).toISOString(),
+  longestSession: { duration: 3.4 * HOUR, messageCount: 212 }, modelUsage: { [M[0]]: { inputTokens: 219e6 }, [M[1]]: { inputTokens: 74e6 }, 'claude-opus-5-5': { inputTokens: 21e6 }, [M[2]]: { inputTokens: 6e6 } } });
 // a model for "Rephrase": only its size matters (a file without content)
 const model = path.join(HOME, '.cache/huggingface/hub/gemma-4-E4B-it-Q4_0.gguf'); write(model, ''); fs.truncateSync(model, Math.round(4.3 * 2 ** 30));
 if (has('sessions')) sessions();
 if (has('older')) older();
+if (has('cards')) cards();
 console.log('ready');

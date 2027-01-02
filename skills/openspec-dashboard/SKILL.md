@@ -64,6 +64,13 @@ side; elsewhere writing needs the hook:
 session in fixed forms; the ticket workflow skill explains them (`openspec-ticket-workflow`,
 `references/dashboard-messages.md`).
 
+**Other work on a paired build Mac** (one that runs the node app): when the user wants something done there that is no
+build, e.g. build images or run containers with Podman, ask for a topic with `offload.mjs` (next to `server.mjs`):
+`topic-open <name> '<title>' '<what it does>'` waits up to half an hour for the yes there (run it in the background and
+tell the user) and prints an id; then `topic-put <name> <id> <file>`, `topic-run <name> <id> -- '<commands>'`, as often as
+needed. Say in the text everything you are going to do, and stay within it. Remove only your own containers and images.
+Ask the user before `topic-close`: a closed topic needs a new yes, even when time is left.
+
 Optional local models (Podman or Docker): speech-to-text (a whisper.cpp image) and rephrasing (a container with an
 LLM, or an OpenAI-compatible URL); the page's ⚙ Settings (in the ☰ menu) picks them.
 

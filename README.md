@@ -213,75 +213,42 @@ node <path-to>/tools/openspec-dashboard/server.mjs          # add --agent to tal
 
 ![OpenSpec dashboard on the todo-app sample](docs/images/dashboard-overview.png)
 
-What makes it more than a status page:
+**See where the work is**
 
-- **Live from the files.** Status is derived from `openspec/` itself, not from a tracker that drifts: the change
-  being worked on, its *current task* with the `verify:` criterion, when the last task was checked off and when a
-  file was last written, so you can tell whether the agent is still busy. Updates within a second.
-- **Board, backlog and focus.** A board in six columns derived from the files, a backlog per milestone like an
-  issue tracker (reorder untouched tickets by drag and drop; the dashboard rewrites the roadmap and keeps every
-  dependency number right), and a focus mode that hides what is archived.
-- **From idea to ticket.** Add a ticket from the backlog, planned at the end of a milestone and ready to start, or
-  keep it as an idea that needs refinement. **Brainstorm** an idea with Claude in the chat: it asks, challenges and
-  checks the roadmap for overlaps, and the ticket is saved only if you agree with the result.
-- **Charts from the git history.** Cumulative flow, a milestone burn-up with a forecast, the age of open work
-  against the typical time, the cycle time of every change split into specify, implement and review (and what the
-  sessions did meanwhile: model, tests, reviews, waiting for you), the dependency graph with the critical path, and
-  when tasks get checked off. They are rebuilt from `git log` of `openspec/`, so they cover the whole project, not
-  just the time the dashboard ran.
-- **Milestone review on staging** (optional branch strategy). A finished milestone goes to `staging`, not main. A
-  developer reviews it in the dashboard: all changes against main side by side (or ticket by ticket), with comments
-  on lines and files. **Approve** merges it into main with a review record. **Request changes** hands the reason
-  and the comments to a session, which plans and does a small rework milestone.
-- **Parallel milestones in worktrees.** While one milestone is in progress, ▶ on another starts it in a git
-  worktree of its own, after a collision check. The check compares prerequisites, specs, files and areas, so the two
-  lines rarely have to merge the same code; a possible collision needs your review and acceptance first.
-- **Talk to the agent** (`--agent`). A chat with a read-only project assistant, Claude Code sessions started on a
-  ticket from the dashboard, and messages to a session that is already working, also one in a terminal (through
-  a hook). It runs your local `claude` command with its own login: no API key, same plan.
-- **Edit the specs from a conversation.** Every tab of a change (tasks, proposal, design, spec deltas, validation)
-  has its own question box with that context. When the conversation finds something to change, Claude proposes
-  the updated file; you see a diff and accept or reject it.
-- **Quick replies in the chat.** React to an answer with one click (👍 ✅ 🙏 🎉 💡; 🌿 accepts a proposal but on a
-  new branch), ask for it again in simpler
-  words (🔁), as a summary (📝) or as a table (📊), have it tried again (🔄), or quote it (↩, also just a selected
-  part). Under the input box, one click asks a working session for its status (👀), blockers (❓), changes so far
-  (🔍) or ticket progress (📍), has it pause after this step (⏸), stay on the ticket (🎯), wrap up (🧹) or run
-  the quality gate (🧪), or has it commit (green arrow) or commit and push (blue arrow); while its folder has
-  uncommitted files, those two arrows sit right next to ⚙. Claude gets a short
-  reference to the answer, so it knows what you mean without the answer being sent again; the chat stays quiet
-  with just a faint ⋯ until you hover an answer.
-- **Voice and rephrasing, locally.** Dictate into any text box with a local speech-to-text container, and let a
-  local model turn a rough draft into a clear prompt. Nothing of it goes to the cloud, and nothing is sent until
-  you send it.
-- **Several projects** at once with a live overview, and **onboarding** right from it: it finds folders with a
-  `CLAUDE.md` or `AGENTS.md`, lets you chat with Claude about whether one is worth it, and sets up OpenSpec there
-  in the background (nothing committed). Or **start a new project**: brainstorm it with Claude, and once you agree
-  it is created with its roadmap and followed from then on (the agreed brief stays in the project as
-  `openspec/brief.md`); an **expert mode** sets its quality gates, task checks,
-  review topics, workflow steps, documentation, diagram format (Mermaid by default) and types, container engine,
-  branches (main, per ticket or per milestone), version control (local, GitHub, GitLab, …, public or private) and
-  license up front, takes attached files (a spec,
-  notes, a PDF) as part of the idea,
-  and lets Claude check your local containers for a service to reuse (e.g. a running Postgres) before anything is
-  installed on the host. Projects you are done with can be **archived** or **unfollowed**, so they cost nothing
-  while they rest.
-- **Join a session running in a terminal** (the `>_` button in the header, also on the overview): pick it from a list of all
-  running Claude Code sessions, follow what it does live (no setup needed), and write to it: in macOS Terminal the
-  message is typed right into the session, also while it waits; elsewhere through a hook (one click). While you
-  write, it can look like the CLI (terminal colors, steps as `⏺ Bash(…)` / `⎿ output`), offers the chat's quick
-  replies (🌿 accepts a proposal on a new branch), and when an answer takes a while, **green code rains behind the
-  conversation until it is done** — you see from across the room when it has finished. Long tasks go to the
-  **background**: a header button lists them with their state (working, done, needs you, an issue). Sessions in other projects
-  switch there; one in a folder that is not followed yet can be followed on its own and onboarded with one click.
-- **Git history** of the project: the commits with a graph of branches, tags and remote branches, and each commit's
-  message, files and diff, read-only; **openspec/ only** shows just the commits that changed the specs. A dot on
-  its button marks uncommitted changes, and another button opens the project folder in your file manager
-  (configurable).
+- **Live from the files.** The status comes from `openspec/` itself, not from a tracker that drifts: the change being
+  worked on, its current task with the `verify:` criterion, and when a file was last written. Updates within a second.
+- **Board, backlog and focus.** A board in six columns, and a backlog per milestone like in an issue tracker. Reorder
+  tickets by drag and drop; the dashboard rewrites the roadmap and keeps every dependency right.
+- **Charts from the git history.** Cumulative flow, a burn-up with a forecast, the age of open work, the cycle time of
+  every change (and what the sessions did meanwhile), and the critical path. They cover the whole project, not just the
+  time the dashboard ran.
+- **Git history** with a graph of the branches, and a way **back in time**: the whole page as it was at any commit.
+- **Several projects** in a live overview that shows which one needs you, with a daily digest. Done ones can be archived.
+
+**Work with Claude Code** (`--agent`; your local `claude` with its own login, no API key)
+
+- **Chat** with an assistant that reads the project, and **edit the specs from a conversation**: Claude proposes the
+  updated file, you see a diff and accept or reject it.
+- **From idea to ticket.** Brainstorm an idea: Claude asks, challenges and checks the roadmap for overlaps, and the ticket
+  is saved only if you agree. **Start a new project** the same way, or **onboard** an existing one.
+- **Hand over** a ticket or a whole milestone to a session with one click.
+- **Join the sessions in your terminal**: follow them live, answer their questions and permission prompts, write to them,
+  put long ones into the background. Quick replies and messages (👍 🔁 📝 👀 🧪 …) save typing.
+
+**Milestones in a team** (optional)
+
+- **Review on staging**: all changes against main side by side, with comments on lines. **Approve** merges into main,
+  **Request changes** hands the comments to a session for a rework.
+- **Parallel milestones** in git worktrees, after a check whether they would collide.
+- **Local CI**: the full quality gate runs after the approval, while the next milestone goes on.
+
+**At home on your computer**
+
 - **Ten styles**, from Flat and Glass to Clay, Paper, Blackboard or a green-screen Terminal.
-- **An app of its own**: `launcher.mjs install` puts the dashboard with its logo into Launchpad and the Dock
-  (macOS) or the application menu (Linux); one click starts it if needed and opens it. Installed as a web app it
-  gets its own Dock icon, and `--service` keeps the dashboard running from login on.
+- **An app of its own** in the Dock or the application menu, and on your phone or tablet in the same Wi-Fi.
+- **Voice input and rephrasing** with local models; nothing of it goes to the cloud.
+- **Builds on other Macs** in the LAN, so the one you work on stays fast. After a yes there, sessions can also do other
+  work on them for a limited time, e.g. run containers.
 
 ![Brainstorming an idea in the chat, next to the backlog with its ideas](docs/images/dashboard-brainstorm.png)
 

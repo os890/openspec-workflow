@@ -131,6 +131,14 @@ export const review = {
 export const parallel = {
   'dashboard-parallel-check': async (p) => { await p.go(T, { h: 873 }); await p.run("msGo('M3', 0)"); await p.has('.pl-pick', 8000); await p.run("document.querySelectorAll('.pl-pick details').forEach((d) => { d.open = true; })"); await p.shot('dashboard-parallel-check'); },
 };
+export const conflict = { 'dashboard-conflict': async (p) => { await p.go(T); await p.has('[data-rv-resolve]', 10000); await p.shot('dashboard-conflict', { sel: '.rv-banner', pad: 14 }); } };
+export const decisions = { 'dashboard-decisions': async (p) => { await p.go(T, { h: 1100 }); await p.click('[data-dc-open]', 10000); await p.shot('dashboard-decisions', { sel: '#decisions' }); } };
+export const gateRed = { 'dashboard-gate-red': async (p) => { await p.go('project=team-wiki', { h: 1100 }); await p.has('.ci-banner.red .ci-fail', 10000); await p.shot('dashboard-gate-red', { sel: '.ci-banner', pad: 14 }); } };
+export const cards = { 'dashboard-cards': async (p) => { await p.go('overview', { h: 1000 }); await p.has('.ov-sess.gate', 20000); await p.until("/full gate running.*%/.test(document.querySelector('.ov-sess.gate').textContent)", 20000); await p.has('.ov-sess.blocked', 10000); await p.sleep(3000); await p.shot('dashboard-cards', { sel: '.ov-grid', pad: 14 }); } };
+// the load of the computer: a made-up curve
+const wave = (i, base, by, every) => base + by * Math.sin(i / every) + (by / 2) * Math.sin(i / 2.3);
+const LOAD = () => { const now = Date.now(); return { now, span: 120e3, memTotal: 24 * 2 ** 30, cores: 10, samples: Array.from({ length: 60 }, (_, i) => ({ t: now - (59 - i) * 2000, cpu: Math.round(wave(i, 38, 20, 9)), mem: Math.round(wave(i, 14, 0.5, 14) * 2 ** 30), rx: Math.round(Math.max(2e3, wave(i, 9e5, 7e5, 6))), tx: Math.round(Math.max(1e3, wave(i, 9e4, 5e4, 5))) })) }; };
+mac['dashboard-load'] = async (p) => { await p.mock({ '/api/system': LOAD }); await p.go(T, { w: 1200, h: 500, keep: { 'osd-sys': '1' } }); await p.has('#sys .sys-i', 6000); await p.shot('dashboard-load', { sel: 'header', scale: 1.5 }); };
 
 // ---- sessions that run in a terminal (simulated, see sessions.mjs)
 const TERM = { look: 1 }, FULL = { 'osd-chat-max': '1' };
