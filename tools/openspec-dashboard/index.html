@@ -38,7 +38,7 @@
   --radius: 16px;
   --radius-sm: 11px;
   /* chart palette (status flow), validated for colour-vision deficiency on light and dark surfaces */
-  --cf-draft: #e87ba4; --cf-specified: #2a78d6; --cf-progress: #eb6834; --cf-complete: #1baf7a; --cf-archived: #6250d6;
+  --cf-draft: #e87ba4; --cf-specified: #2a78d6; --cf-progress: #eb6834; --cf-complete: #1baf7a; --cf-archived: #6250d6; --cf-user: #f2a600;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -49,8 +49,8 @@
     --shadow: 0 1px 2px rgba(0, 0, 0, .35); --shadow-hover: 0 4px 16px rgba(0, 0, 0, .45); color-scheme: dark;
   }
 }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --cf-draft: #d55181; --cf-specified: #3987e5; --cf-progress: #d95926; --cf-complete: #199e70; --cf-archived: #9085e9; } }
-:root[data-theme="dark"], :root[data-style="blackboard"], :root[data-style="matrix"], :root[data-style="terminal"] { --cf-draft: #d55181; --cf-specified: #3987e5; --cf-progress: #d95926; --cf-complete: #199e70; --cf-archived: #9085e9; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --cf-draft: #d55181; --cf-specified: #3987e5; --cf-progress: #d95926; --cf-complete: #199e70; --cf-archived: #9085e9; --cf-user: #d28e05; } }
+:root[data-theme="dark"], :root[data-style="blackboard"], :root[data-style="matrix"], :root[data-style="terminal"] { --cf-draft: #d55181; --cf-specified: #3987e5; --cf-progress: #d95926; --cf-complete: #199e70; --cf-archived: #9085e9; --cf-user: #d28e05; }
 :root[data-theme="dark"] {
   --bg: #14151f; --surface: #1d1e2c; --surface-2: #252738; --ink: #e9eaf6; --muted: #a6a9c4; --faint: #6f7291;
   --line: #2e3047; --accent: #9da2ff; --accent-soft: #2a2c52;
@@ -471,9 +471,7 @@ span.ch-warn { color: var(--st-progress); }
 .ch-legend i.dot { border-radius: 50%; }
 .ch-legend i.line { height: 0; width: 16px; border-top: 1.5px solid var(--muted); border-radius: 0; }
 .ch-legend i.dash { height: 0; width: 16px; border-top: 2px dashed var(--cf-complete); border-radius: 0; }
-.ch-legend i.t-wait { height: 6px; border-radius: 1px; background: var(--ink); }
-.ch-legend i.t-side { height: 2px; border-radius: 0; background: var(--muted); }
-.ch-legend i.t-rev { height: 6px; border-radius: 1px; background: var(--cf-draft); }
+.ch-legend i.act { height: 6px; border-radius: 1px; }
 .ch-legend i.tick { width: 2px; height: 14px; background: var(--ink); border-radius: 0; }
 .ch-scroll { overflow-x: auto; }
 .ch-section { grid-column: 1 / -1; margin: 10px 0 -6px; font-size: 17px; font-weight: 800; letter-spacing: -.01em; }
@@ -583,6 +581,14 @@ details.as-sec summary.as-l { cursor: pointer; } .as-task { white-space: pre-wra
 .ch-data table { border-collapse: collapse; margin-top: 6px; width: 100%; font-variant-numeric: tabular-nums; }
 .ch-data th, .ch-data td { text-align: left; padding: 3px 10px 3px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .ch-data th { color: var(--muted); font-weight: 600; }
+.ch-svg[data-zoom] rect[data-act] { cursor: pointer; }
+.ch-pie { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: center; margin: 12px 0; }
+.ch-pie svg { flex: none; } .ch-pie path, .ch-pie circle { stroke: var(--surface); stroke-width: 2; }
+.ch-pie ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: auto auto auto auto; gap: 5px 12px; align-items: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ch-pie li { display: contents; } .ch-pie li > i { width: 12px; height: 12px; border-radius: 3px; } .ch-pie li > :nth-child(n+3) { text-align: right; } .ch-pie li > :last-child { color: var(--muted); }
+.act-dialog { width: min(1080px, calc(100vw - 32px)); overflow: auto; } .act-dialog p { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+.ch-data tfoot td { font-weight: 600; border-bottom: 0; }
+.ch-data p { margin: 6px 0 0; color: var(--muted); max-width: 90ch; }
 .ch-tip { position: fixed; z-index: 200; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: var(--shadow-hover);
   border-radius: 8px; padding: 6px 10px; font-size: 12px; line-height: 1.45; max-width: 320px; }
 .ch-tip .h { font-weight: 700; }
@@ -2366,6 +2372,7 @@ body.split-open::before { content: ''; position: fixed; inset: 0; width: auto; z
 <dialog class="set-dialog onb-dialog" id="onbdlg" aria-labelledby="onb-title"></dialog>
 <dialog class="set-dialog ci-dialog" id="cilog" aria-labelledby="ci-title"></dialog>
 <dialog class="set-dialog dc-dialog" id="decisions" aria-labelledby="dc-title"></dialog>
+<dialog class="set-dialog act-dialog" id="activity" aria-labelledby="act-title"></dialog>
 <aside class="drawer agent-panel" id="agent" aria-label="Agent" hidden></aside>
 <aside class="drawer agent-panel gh-panel" id="githist" aria-label="Git history" hidden></aside>
 <div class="rv" id="review" role="dialog" aria-label="Milestone review" hidden></div>
@@ -3385,7 +3392,7 @@ async function loadCode() {
   cs.at = Date.now(); cs.project = PROJECT; cs.loading = false;
   if (ui.boardView === 'charts' && ui.state) drawCharts(ui.state);
 }
-// when tests ran (/api/tests): read in the background the first time, asked for again until it is there
+// what the sessions did when (/api/tests): read in the background the first time, asked for again until it is there
 const tr = { data: null, at: 0, loading: false, project: null };
 async function loadTests() {
   if (tr.loading || (tr.data && !tr.data.reading && tr.project === PROJECT && Date.now() - tr.at < 60000)) return;
@@ -3498,6 +3505,7 @@ function drawCharts(s) {
       morphHtml(el, { cfd: cfdChart, burn: burnChart, aging: agingChart, gantt: ganttChart, heat: heatChart, deps: depsChart, codeLines: codeLinesChart, codeLangs: codeLangsChart, codeQuality: codeQualityChart }[id](s, shownNames, times, W));
     } catch (e) { el.innerHTML = `<div class="empty">✕ ${esc(e.message)}</div>`; console.error(e); }
   }
+  if ($('activity').open) actDraw();
 }
 const chartShown = (s) => s.changes.filter((c) => isTicket(c) && c.status !== 'missing' && (!ui.ms || c.milestone === ui.ms));
 
@@ -3744,31 +3752,95 @@ function phasesOf(t, now) {
   }).filter(Boolean);
 }
 
-// the test time of each change: a piece belongs to the change that was worked on then (else specified), the one that
-// started last if there are several; in a worktree only to a change of its milestone
-// (or its review agents, which mostly name their change)
-function testsByChange(tests, changes, times) {
-  const out = new Map(), wtOf = (id) => String(id ?? '').toLowerCase().replace(/[^a-z0-9]/g, '-');
-  const cs = changes.map((c) => { const t = times.get(c.name) ?? {}; return { n: c.name, wt: wtOf(c.milestone), spec: t.specified ?? null, work: t['in-progress'] ?? t.complete ?? null, end: t.archived ?? Infinity }; });
-  const at = (t, wt) => {
-    const own = wt && cs.some((c) => c.wt === wt) ? cs.filter((c) => c.wt === wt) : cs;
-    const last = (k) => own.filter((c) => c[k] != null && c[k] <= t && t < c.end).sort((a, b) => b[k] - a[k])[0];
-    return (last('work') ?? last('spec'))?.n;
-  };
-  const names = new Set(cs.map((c) => c.n)), nameOf = (p) => (names.has(p.change) ? p.change : at((p.t0 + p.t1) / 2, p.wt));
-  const of = (n) => out.get(n) ?? out.set(n, { parts: [], runs: [], wait: 0, side: 0, untimed: 0, also: [] }).get(n);
-  for (const p of tests?.parts ?? []) { const n = nameOf(p); if (n) { const o = of(n); o.parts.push(p); o[p.beside ? 'side' : 'wait'] += p.t1 - p.t0; } }
-  for (const r of tests?.runs ?? []) { const n = nameOf(r); if (n) { const o = of(n); if (r.timed === false) { o.untimed++; o.also.push(r); } else o.runs.push(r); } }
-  return out;
-}
-// pieces too close to point at one by one share a tooltip; each is drawn as wide as it is
-function testMarks(parts, x) {
-  const out = [];
-  for (const p of parts) {
-    const a = x(p.t0), b = x(p.t1), l = out.at(-1);
-    if (l && a < l.b + 3 && (b - a < 6 || l.b - l.a < 6)) { l.b = Math.max(l.b, b); l.parts.push(p); } else out.push({ a, b, parts: [p] });
+// what the sessions did, in the order of the columns and the pies: [kind, name, color, what it is]
+const ACTS = [
+  ['model', 'Model', 'var(--cf-archived)', 'The model thinks and writes'],
+  ['test', 'Tests', 'var(--ink)', 'Commands that run tests, with what they build, and the time the session waits for such a command in the background'],
+  ['tool', 'Other commands', 'color-mix(in srgb, var(--muted) 55%, var(--surface))', 'Every other command and tool: reading, editing, building, git'],
+  ['review', 'Reviews', 'var(--cf-draft)', 'The session waits for sub-agents that review: acceptance check, diff review, findings validation and others'],
+  ['agent', 'Other agents', 'color-mix(in srgb, var(--cf-draft) 45%, var(--surface))', 'The session waits for other sub-agents, e.g. for the docs'],
+  ['user', 'Waits for you', 'var(--cf-user)', 'A question to you is open and nothing else goes on'],
+];
+const ACT_REST = [
+  ['other', 'Other changes', 'color-mix(in srgb, var(--muted) 30%, var(--surface))', 'The sessions worked on another change meanwhile'],
+  ['idle', 'Nothing ran', 'color-mix(in srgb, var(--muted) 14%, var(--surface))', 'No session worked: it waited for your next message or a permission, was closed, or the computer slept'],
+];
+// what each kind took of the times of some changes ([activity]); other changes only for a single one: in a sum they count twice
+const actSums = (os) => [...ACTS, ...ACT_REST].map(([k, l, color, what]) => ({ k, l, color, what, ms: k === 'other' && os.length > 1 ? 0 : os.reduce((a, o) => a + ((k in o ? o[k] : o.sum[k]) ?? 0), 0) }));
+const shareOf = (v, all) => { const x = 100 * v / all; return x && x < 1 ? '< 1 %' : `${Math.round(x)} %`; };
+// What the sessions did in the time of each change. A moment belongs to the change that was worked on then (else specified),
+// the one that started last if there are several; in a worktree only to a change of its milestone, and once a milestone has
+// a worktree, the main folder's sessions are not its own. So nothing counts twice: what a change's parts (sum) and those
+// of other changes meanwhile (other) leave of its time is when nothing ran (idle). ran: how long tests and agents ran in all,
+// also beside other work
+function activityByChange(data, changes, times, now) {
+  const out = new Map(), wtOf = (id) => String(id ?? '').toLowerCase().replace(/[^a-z0-9]/g, '-'), lanes = new Map();
+  for (const p of data?.parts ?? []) { const l = lanes.get(p.wt ?? ''); if (l) l.push(p); else lanes.set(p.wt ?? '', [p]); }
+  if (!lanes.size) return out;
+  const cs = changes.map((c) => { const t = times.get(c.name) ?? {}, wt = wtOf(c.milestone), at = Object.values(t).filter((x) => x != null); return { n: c.name, wt, spec: t.specified ?? null, work: t['in-progress'] ?? t.complete ?? null, start: t.specified ?? t['in-progress'] ?? t.complete ?? t.archived ?? null, end: t.archived ?? (at.length ? now : null), moved: lanes.get(wt)?.[0].t0 ?? Infinity }; }).filter((c) => c.start != null);
+  const of = (n) => out.get(n) ?? out.set(n, { parts: [], runs: [], sum: {}, ran: {}, other: 0, idle: 0 }).get(n);
+  const names = new Set(cs.map((c) => c.n)), owners = new Map();
+  for (const [wt, parts] of lanes) {
+    const own = wt && cs.some((c) => c.wt === wt) ? cs.filter((c) => c.wt === wt) : cs, moved = (c) => (wt ? Infinity : c.moved);
+    // between two of these times the same change is worked on
+    const cuts = [...new Set(own.flatMap((c) => [c.spec, c.work, c.end, moved(c)]).filter((t) => t != null && t < Infinity))].sort((a, b) => a - b);
+    const spans = cuts.map((a, i) => {
+      const b = cuts[i + 1] ?? Infinity, here = own.filter((c) => c.start <= a && a < c.end && a < moved(c));
+      const last = (k) => here.filter((c) => c[k] != null && c[k] <= a).sort((p, q) => q[k] - p[k])[0];
+      return { a, b, here, n: (last('work') ?? last('spec'))?.n };
+    });
+    owners.set(wt, spans);
+    let i = 0;
+    for (const p of parts) {
+      while (i < spans.length && spans[i].b <= p.t0) i++;
+      for (let j = i; j < spans.length && spans[j].a < p.t1; j++) {
+        const s = spans[j], t0 = Math.max(p.t0, s.a), t1 = Math.min(p.t1, s.b);
+        if (!s.n || t1 <= t0) continue;
+        const o = of(s.n); o.parts.push({ k: p.k, t0, t1 }); o.sum[p.k] = (o.sum[p.k] ?? 0) + t1 - t0;
+        for (const c of s.here) if (c.n !== s.n) of(c.n).other += t1 - t0;
+      }
+    }
+  }
+  const at = (r) => { const t = (r.t0 + r.t1) / 2; return (owners.get(r.wt ?? '') ?? []).find((s) => s.a <= t && t < s.b)?.n; };
+  for (const r of data.runs ?? []) { const n = names.has(r.change) ? r.change : at(r); if (n) of(n).runs.push(r); }
+  for (const c of cs) {
+    const o = out.get(c.n); if (!o) continue;
+    o.parts.sort((a, b) => a.t0 - b.t0);
+    const last = {}; // those at the same time count once
+    for (const r of o.runs.sort((a, b) => a.t0 - b.t0)) { const from = Math.max(r.t0, last[r.k] ?? 0); if (r.t1 > from) { o.ran[r.k] = (o.ran[r.k] ?? 0) + r.t1 - from; last[r.k] = r.t1; } }
+    o.idle = Math.max(0, c.end - c.start - o.other - Object.values(o.sum).reduce((a, v) => a + v, 0));
   }
   return out;
+}
+// The line of a change: thousands of pieces are less than a pixel wide, so each `step` pixels get the color of what took most
+// of them (none when it is nothing), and neighbours of one kind are one mark
+function activityMarks(parts, x, step = 2) {
+  const cells = new Map(), out = [];
+  for (const p of parts) {
+    const a = x(p.t0), b = x(p.t1);
+    for (let i = Math.floor(a / step); i * step < b; i++) {
+      const w = Math.min(b, (i + 1) * step) - Math.max(a, i * step); if (w <= 0) continue;
+      const c = cells.get(i) ?? cells.set(i, {}).get(i); c[p.k] = (c[p.k] ?? 0) + w;
+    }
+  }
+  for (const [i, c] of [...cells].sort((a, b) => a[0] - b[0])) {
+    const all = Object.values(c).reduce((a, v) => a + v, 0), k = Object.keys(c).reduce((a, b) => (c[b] > c[a] ? b : a)), l = out.at(-1);
+    if (all < step / 2) continue;
+    if (l && l.k === k && l.b === i * step) l.b += step; else out.push({ k, a: i * step, b: (i + 1) * step });
+  }
+  return out;
+}
+// a pie with its legend, of the kinds that are there: from actSums
+function activityPie(sums, label, size = 150) {
+  const list = sums.filter((x) => x.ms > 0), all = list.reduce((a, x) => a + x.ms, 0), r = size / 2 - 1;
+  if (!all) return '';
+  const at = (v) => { const w = 2 * Math.PI * v / all; return `${(size / 2 + r * Math.sin(w)).toFixed(2)} ${(size / 2 - r * Math.cos(w)).toFixed(2)}`; };
+  let from = 0;
+  const slices = list.map((x) => {
+    const a = from, attr = `fill="${x.color}" ${tipAttr([x.l, `${dur(x.ms)} · ${shareOf(x.ms, all)}`, x.what])}`; from += x.ms;
+    return list.length === 1 ? `<circle cx="${size / 2}" cy="${size / 2}" r="${r}" ${attr}/>` : `<path d="M${size / 2} ${size / 2}L${at(a)}A${r} ${r} 0 ${x.ms > all / 2 ? 1 : 0} 1 ${at(from)}Z" ${attr}/>`;
+  }).join('');
+  return `<div class="ch-pie"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(label)}">${slices}</svg><ul>${list.map((x) => `<li title="${esc(x.what)}"><i style="background:${x.color}"></i><span>${x.l}</span><span>${dur(x.ms)}</span><span>${shareOf(x.ms, all)}</span></li>`).join('')}</ul></div>`;
 }
 // A time axis of `width` pixels for from…to at one scale, on which a pause (two hours without anything in spans, [[a, b]])
 // is only a small gap. at(t): the pixel; time(px): back; breaks: the pauses left out
@@ -3800,13 +3872,40 @@ function workAxis(spans, from, to, width) {
   return { at, time, ticks, breaks: segs.slice(1).map((s, i) => ({ a: segs[i].b, b: s.a, x: s.x - gap / 2, w: gap })) };
 }
 // the part of the time picked with the mouse in the chart below: the spans one into the other, the last one is shown
-const gz = { project: null, spans: [], geo: null, drag: null };
+const gz = { project: null, spans: [], geo: null, drag: null, moved: false }; // moved: the last press was a drag, no click
 const gzNow = () => (gz.project === PROJECT ? gz.spans.at(-1) ?? null : null);
-// ---- cycle time per change (a Gantt of the phases, with the time tests and review agents ran below each bar)
+// ---- what the sessions did in one change, larger: a click on its line in the chart below, or on its name in the details
+const actDlg = { name: null, acts: null, times: null };
+function actDraw() {
+  const o = actDlg.acts?.get(actDlg.name), t = actDlg.times?.get(actDlg.name), dlg = $('activity');
+  if (!o || !t) return dlg.close();
+  const W = Math.max(280, dlg.clientWidth - 44), now = Date.now(), from = t.specified ?? t['in-progress'] ?? t.complete ?? t.archived, to = t.archived ?? now;
+  const axis = workAxis([[from, from], [to, to], ...o.parts.map((p) => [p.t0, p.t1])], from, to, W - 16), x = (v) => 8 + axis.at(v), H = 40;
+  let g = `<rect x="8" y="4" width="${W - 16}" height="${H}" fill="${ACT_REST[1][2]}"/>`;
+  for (const m of activityMarks(o.parts, x, 1)) {
+    const k = ACTS.find(([q]) => q === m.k), [a, z] = [m.a, m.b].map((px) => axis.time(px - 8)), sum = ACTS.map(([q, l]) => [l, o.parts.reduce((n, p) => n + (p.k === q ? Math.max(0, Math.min(z, p.t1) - Math.max(a, p.t0)) : 0), 0)]).filter(([, v]) => v).sort((p, q) => q[1] - p[1]);
+    const cmds = m.k === 'model' || m.k === 'user' ? [] : [...new Set(o.runs.filter((q) => q.k === m.k && q.t0 < z && q.t1 > a && q.cmd).map((q) => q.cmd))];
+    g += `<rect x="${m.a}" y="4" width="${m.b - m.a}" height="${H}" fill="${k[2]}" ${tipAttr([k[1], `${whenFmt(a)} → ${whenFmt(z)}`, ...(sum.length > 1 ? sum.map(([l, v]) => `${l} ${dur(v)}`) : [dur(z - a)]), ...cmds.slice(0, 4)])}/>`;
+  }
+  for (const b of axis.breaks) g += `<rect x="${8 + b.x - b.w / 2}" y="4" width="${b.w}" height="${H}" fill="var(--surface)" ${tipAttr(['Pause, left out', `${whenFmt(b.a)} → ${whenFmt(b.b)}`, dur(b.b - b.a)])}/><line class="ch-grid ch-skip" x1="${8 + b.x}" x2="${8 + b.x}" y1="4" y2="${H + 4}"/>`;
+  const edge = (k) => (k.x < k.w ? 'start' : k.x > W - 16 - k.w ? 'end' : 'middle');
+  for (const k of axis.ticks) g += `<line class="ch-grid" x1="${x(k.t)}" x2="${x(k.t)}" y1="${H + 4}" y2="${H + 9}"/><text class="ch-ax" x="${x(k.t)}" y="${H + 22}" text-anchor="${edge(k)}">${k.label}</text>`;
+  morphHtml(dlg, `<div class="set-head"><h2 id="act-title">${esc(title(actDlg.name))}</h2><button class="link" type="button" data-act-close>Close ✕</button></div>
+    <p>${whenFmt(from)} → ${t.archived ? whenFmt(to) : 'now'} · ${dur(to - from)}. Each moment counts once, for what the session did or waited for.</p>
+    <svg class="ch-svg" width="${W}" height="${H + 28}" viewBox="0 0 ${W} ${H + 28}" role="img" aria-label="What the sessions did over time">${g}</svg>${activityPie(actSums([o]), `What the time of ${actDlg.name} went to`, 190)}`);
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-act]'), dlg = $('activity');
+  if (b && !gz.moved) { actDlg.name = b.dataset.act; tip.hidden = true; if (!dlg.open) dlg.showModal(); return actDraw(); }
+  if (e.target === dlg || e.target.closest?.('[data-act-close]')) dlg.close();
+});
+// ---- cycle time per change (a Gantt of the phases, with what the sessions did below each bar)
 function ganttChart(s, shownNames, times, W) {
   const now = Date.now();
   const scopeBy = new Map();
   for (const x of tl.data?.scope ?? []) scopeBy.set(x.change, (scopeBy.get(x.change) ?? 0) + x.added);
+  const acts = activityByChange(tr.project === PROJECT ? tr.data : null, s.changes, times, now);
+  Object.assign(actDlg, { acts, times });
   const all = [...shownNames].map((n) => ({ n, c: s.changes.find((x) => x.name === n), t: times.get(n) ?? {} }))
     .filter((r) => r.t.specified != null || r.t['in-progress'] != null || r.t.complete != null || r.t.archived != null)
     .map((r) => ({ ...r, ph: phasesOf(r.t, now), start: Math.min(...['specified', 'in-progress', 'complete', 'archived'].map((k) => r.t[k]).filter((v) => v != null)) }))
@@ -3820,29 +3919,28 @@ function ganttChart(s, shownNames, times, W) {
   if (!rows.length && zoom && open.length) return `${zoomBar}<div class="empty">No change in this time.</div>`;
   if (!rows.length) return `<div class="empty">${all.length ? 'Every change here is archived (focus mode hides them).' : 'No change has been specified yet.'}</div>`;
   const t0 = zoom?.[0] ?? Math.min(...rows.map((r) => r.start)), t1 = zoom?.[1] ?? now;
-  const tests = testsByChange(tr.project === PROJECT ? tr.data : null, s.changes, times), tested = rows.some((r) => tests.has(r.n));
-  const rv = tr.project === PROJECT ? tr.data : null, reviews = testsByChange(rv && { parts: rv.reviews, runs: rv.reviewers }, s.changes, times), reviewed = rows.some((r) => reviews.has(r.n));
+  const active = rows.some((r) => acts.get(r.n)?.parts.length);
   // the tests of the full gates of the local CI in this time: a line of their own, they belong to a milestone
   const gateTests = (tr.project === PROJECT && tr.data?.gates) || {}, gates = (s.ci?.runs ?? []).filter((r) => gateTests[r.id]?.some(([a, b]) => b > t0 && a < t1));
   // the totals on the right: a column each where there is room
-  const wide = W > 700, col = { tests: 92, reviews: 92 + (tested ? 62 : 0), more: 92 + (tested ? 62 : 0) + (reviewed ? 66 : 0) };
-  const LBL = Math.min(215, Math.max(150, W * 0.28)), RT = wide ? col.more + (rows.some((r) => scopeBy.get(r.n)) ? 56 : 0) : 120, rowH = reviewed ? 32 : 24, T = wide && (tested || reviewed) ? 22 : 6, top = T + (gates.length ? 24 : 0);
+  const wide = W > 700, col = { tests: 92, reviews: 154, more: active ? 220 : 92 };
+  const LBL = Math.min(215, Math.max(150, W * 0.28)), RT = wide ? col.more + (rows.some((r) => scopeBy.get(r.n)) ? 56 : 0) : 120, rowH = 24, T = wide && active ? 22 : 6, top = T + (gates.length ? 24 : 0);
   const H = top + rows.length * rowH + 26, PW = W - LBL - RT;
-  // what happened, to leave out the pauses: each change of a status, the tests, the reviews
-  const did = rows.flatMap((r) => [...['specified', 'in-progress', 'complete', 'archived'].map((k) => r.t[k]).filter((t) => t != null).map((t) => [t, t]), ...[tests, reviews].flatMap((by) => { const o = by.get(r.n); return o ? [...o.parts, ...o.also].map((p) => [p.t0, p.t1]) : []; })]);
+  // what happened, to leave out the pauses: each change of a status, what the sessions did
+  const did = rows.flatMap((r) => [...['specified', 'in-progress', 'complete', 'archived'].map((k) => r.t[k]).filter((t) => t != null).map((t) => [t, t]), ...(acts.get(r.n)?.parts ?? []).map((p) => [p.t0, p.t1])]);
   const axis = workAxis([...did, ...gates.flatMap((r) => gateTests[r.id]), ...(zoom ? [] : [[now, now]])], t0, t1, PW);
   const x = (t) => LBL + axis.at(Math.min(t1, Math.max(t0, t))), inView = (p) => p.t1 > t0 && p.t0 < t1;
   gz.geo = { L: LBL, PW, axis };
   let g = `<rect class="ch-hit" x="${LBL}" y="0" width="${PW}" height="${H}"/>`;
   for (const k of axis.ticks) g += `<line class="ch-grid" x1="${x(k.t)}" x2="${x(k.t)}" y1="${T}" y2="${H - 22}"/><text class="ch-ax" x="${x(k.t)}" y="${H - 6}" text-anchor="middle">${k.label}</text>`;
   for (const k of axis.breaks) g += `<line class="ch-grid ch-skip" x1="${LBL + k.x}" x2="${LBL + k.x}" y1="${T}" y2="${H - 22}"/><rect x="${LBL + k.x - k.w / 2}" y="${T}" width="${k.w}" height="${H - 22 - T}" fill="transparent" ${tipAttr(['Pause, left out', `${whenFmt(k.a)} → ${whenFmt(k.b)}`, dur(k.b - k.a)])}/>`;
-  if (T > 6) for (const [at, label] of [[10, 'Total'], ...(tested ? [[col.tests, 'Tests']] : []), ...(reviewed ? [[col.reviews, 'Reviews']] : [])]) g += `<text class="ch-ax" x="${W - RT + at}" y="12">${label}</text>`;
+  if (T > 6) for (const [at, label] of [[10, 'Total'], [col.tests, 'Tests'], [col.reviews, 'Reviews']]) g += `<text class="ch-ax" x="${W - RT + at}" y="12">${label}</text>`;
   if (gates.length) {
     g += `<text class="ch-lbl" x="${LBL - 10}" y="${T + 14}" text-anchor="end">Full gate</text>`;
     for (const r of gates) for (const [from, to] of gateTests[r.id]) { if (to <= t0 || from >= t1) continue; const a = x(Math.max(t0, from)), w = Math.max(2, x(to) - a); g += `<rect x="${a}" y="${T + 7}" width="${w}" height="6" rx="${Math.min(2, w / 2)}" fill="var(--ink)" fill-opacity=".7" ${tipAttr([`Full gate ${(r.milestones ?? []).join(', ')} · #${r.id}`, `${CI_ST[r.state] ?? r.state} ${ciWhere(r)}`.trim(), `tests ${dur(gateTests[r.id].reduce((q, [u, v]) => q + v - u, 0))}, the whole gate ${dur(r.t1 - r.t0)}`, `${whenFmt(r.t0)} → ${whenFmt(r.t1)}`])}/>`; }
   }
   rows.forEach((r, i) => {
-    const y = top + i * rowH + (tested || reviewed ? 3 : 6), h = 12, te = tests.get(r.n), re = reviews.get(r.n);
+    const y = top + i * rowH + (active ? 3 : 6), h = 12, act = acts.get(r.n);
     const lab = `#${r.c?.inRoadmap ? r.c.order : '–'} ${title(r.n)}`;
     g += `<text class="ch-lbl ch-row" x="${LBL - 10}" y="${y + 10}" text-anchor="end" data-pick="${esc(r.n)}">${esc(lab.length > LBL / 6.6 ? lab.slice(0, LBL / 6.6 - 1) + '…' : lab)}<title>${esc(r.n)}</title></text>`;
     let any = false;
@@ -3854,13 +3952,15 @@ function ganttChart(s, shownNames, times, W) {
       g += `<rect x="${x0}" y="${y}" width="${w}" height="${h}" rx="${Math.min(4, w / 2)}" fill="${CF_VAR[p.k]}" ${p.open ? 'fill-opacity=".55"' : ''} ${tipAttr([r.n, `${CF_LABEL[p.k]}${p.open ? ' (still)' : ''}`, `${whenFmt(p.start)} → ${p.open ? 'now' : whenFmt(p.end)}`, dur(p.end - p.start)])}/>`;
     }
     if (r.t.archived >= t0 && r.t.archived <= t1) g += `<circle cx="${x(r.t.archived)}" cy="${y + h / 2}" r="4" fill="${CF_VAR.archived}" stroke="var(--surface)" stroke-width="2" ${tipAttr([r.n, `Archived ${whenFmt(r.t.archived)}`, ...(any ? [] : ['earlier phases not recorded (one commit)'])])}/>`;
-    // a line for the tests and one for the review agents: thick while the work waited, thin beside it
-    for (const [of, y0, what, color, side2] of [[te, y + h, 'Tests', 'ink', 'muted'], [re, y + h + (tested ? 9 : 0), 'Review agents', 'cf-draft', 'cf-draft']]) for (const m of of ? testMarks(of.parts.filter(inView), x) : []) {
-      const sum = (b) => m.parts.filter((p) => p.beside === b).reduce((a, p) => a + p.t1 - p.t0, 0), w = sum(false), side = sum(true), a = m.parts[0].t0, z = m.parts.at(-1).t1;
-      const cmds = [...new Set(of.runs.filter((q) => q.t0 < z && q.t1 > a).map((q) => q.cmd))];
-      const tip = tipAttr([r.n, `${what}: ${cmds.slice(0, 5).join(', ')}${cmds.length > 5 ? ` and ${cmds.length - 5} more` : ''}`, `${whenFmt(a)} → ${whenFmt(z)}`, ...(w ? [`the work waited ${dur(w)}`] : []), ...(side ? [`beside the work ${dur(side)}`] : [])]);
-      for (const p of m.parts) g += `<rect x="${x(p.t0)}" y="${y0 + (p.beside ? 3 : 1)}" width="${Math.max(.3, x(p.t1) - x(p.t0))}" height="${p.beside ? 2 : 6}" fill="var(--${p.beside ? side2 : color})"/>`;
-      g += `<rect x="${m.a - 2}" y="${y0}" width="${m.b - m.a + 4}" height="9" fill="transparent" ${tip}/>`;
+    // what the sessions did meanwhile; pointed at, a stretch of the line says how long each took there
+    const seen = (act?.parts ?? []).filter(inView);
+    if (seen.length) g += `<rect x="${x(seen[0].t0)}" y="${y + h}" width="${Math.max(4, x(seen.at(-1).t1) - x(seen[0].t0))}" height="9" fill="transparent" data-act="${esc(r.n)}"/>`;
+    for (const m of activityMarks(seen, x)) g += `<rect x="${m.a}" y="${y + h + 1}" width="${m.b - m.a}" height="6" fill="${ACTS.find(([k]) => k === m.k)[2]}"/>`;
+    const near = new Map(); for (const p of seen) { const i = Math.floor((x(Math.max(p.t0, t0)) - LBL) / 12); near.set(i, [...(near.get(i) ?? []), p]); }
+    for (const ps of near.values()) {
+      const a = ps[0].t0, z = ps.at(-1).t1, sum = (k) => ps.reduce((q, p) => q + (p.k === k ? p.t1 - p.t0 : 0), 0);
+      const cmds = [...new Set(act.runs.filter((q) => q.t0 < z && q.t1 > a && q.cmd).map((q) => q.cmd))];
+      g += `<rect x="${x(a)}" y="${y + h}" width="${Math.max(4, x(z) - x(a))}" height="9" fill="transparent" data-act="${esc(r.n)}" ${tipAttr([r.n, `${whenFmt(a)} → ${whenFmt(z)}`, ...ACTS.map(([k, l]) => [l, sum(k)]).filter(([, v]) => v).sort((p, q) => q[1] - p[1]).map(([l, v]) => `${l} ${dur(v)}`), ...(cmds.length ? [`${cmds.slice(0, 4).join(', ')}${cmds.length > 4 ? ` and ${cmds.length - 4} more` : ''}`] : []), 'Click for the details'])}/>`;
     }
     const st = r.t.specified ?? r.start;
     const end = r.t.archived ?? r.t.complete;
@@ -3868,21 +3968,22 @@ function ganttChart(s, shownNames, times, W) {
     const extra = scopeBy.get(r.n);
     const more = extra ? `<tspan class="ch-warn">+${extra} task${extra > 1 ? 's' : ''}</tspan>` : '';
     g += `<text class="ch-lbl" x="${W - RT + 10}" y="${y + 10}">${r.t.specified == null ? '<tspan class="muted">—</tspan>' : `${end == null ? '<tspan class="muted">open </tspan>' : ''}${dur(total)}`}${wide ? '' : ` ${more}`}</text>`;
-    if (wide) for (const [o, at] of [[te, col.tests], [re, col.reviews]]) if (o && o.wait + o.side) g += `<text class="ch-lbl muted" x="${W - RT + at}" y="${y + 10}">${dur(o.wait + o.side)}</text>`;
+    if (wide) for (const [v, at] of [[act?.sum.test, col.tests], [act?.sum.review, col.reviews]]) if (v) g += `<text class="ch-lbl muted" x="${W - RT + at}" y="${y + 10}">${dur(v)}</text>`;
     if (wide && more) g += `<text class="ch-lbl" x="${W - RT + col.more}" y="${y + 10}">${more}</text>`;
   });
   if (t1 >= now) g += `<line class="ch-now" x1="${x(now)}" x2="${x(now)}" y1="${T}" y2="${H - 22}"/>`;
   const med = median(finished.map((f) => f.total));
   const medPh = Object.fromEntries(PHASES.map(([k]) => [k, median(finished.flatMap((f) => f.ph.filter((p) => p.k === k && !p.open).map((p) => p.end - p.start)))]));
-  const sumOf = (by, k) => rows.reduce((a, r) => a + (by.get(r.n)?.[k] ?? 0), 0);
-  const ranSaid = (by, what) => { const w = sumOf(by, 'wait'), all = w + sumOf(by, 'side'); return all ? ` ${what} ran ${dur(all)} in the changes shown; the work waited for ${dur(w)} of it (${Math.round(100 * w / all)} %).` : ''; };
-  const untimed = sumOf(tests, 'untimed');
-  const testsSaid = tr.data?.reading ? ' Reading when tests and review agents ran…' : `${ranSaid(tests, 'Tests')}${untimed ? ` ${untimed} more run${untimed === 1 ? '' : 's'} did not say how long the tests took.` : ''}${ranSaid(reviews, 'Review agents')}`;
+  const shownActs = rows.map((r) => acts.get(r.n)).filter(Boolean), sums = actSums(shownActs), rest = sums.find((x) => x.k === 'idle').ms, whole = sums.reduce((a, x) => a + x.ms, 0) - (shownActs.length === 1 ? shownActs[0].other : 0);
+  const said = tr.data?.reading ? ' Reading what the sessions did…' : whole ? ` The sessions worked ${dur(whole - rest)} of ${dur(whole)} in the changes shown.` : '';
   const sub = $('ch-gantt-sub');
-  if (sub && med != null) sub.textContent = `From specified to done. Median ${dur(med)} over ${finished.length} change${finished.length > 1 ? 's' : ''}: specifying ${dur(medPh.specified)}, implementing ${dur(medPh['in-progress'])}, review and archive ${dur(medPh.complete)}.${testsSaid}`;
-  const legend = `<div class="ch-legend">${PHASES.map(([k]) => `<span><i style="background:${CF_VAR[k]}"></i>${CF_LABEL[k]}</span>`).join('')}<span><i class="dot" style="background:${CF_VAR.archived}"></i>Archived</span>${tested ? '<span title="Only the tests themselves, without building. Nothing else happened in the session while they ran"><i class="t-wait"></i>Tests, the work waits</span><span title="The session or its sub-agents worked on meanwhile"><i class="t-side"></i>Tests beside the work</span>' : ''}${reviewed ? '<span title="Acceptance check, diff review, long-term check, findings validation and other reviews by sub-agents; those at the same time count once. Thin: the session worked on meanwhile"><i class="t-rev"></i>Review agents (thin: beside the work)</span>' : ''}<span class="muted">pale = still in that phase · <span class="ch-warn">+n tasks</span> = added after work started${axis.breaks.length ? ' · dashed = a pause, left out' : ''}<span data-noexport> · drag across the chart to zoom in</span></span></div>`;
-  const table = `<details class="ch-data"><summary>Data</summary><table><thead><tr><th>Change</th><th>Specified</th><th>In progress</th><th>Tasks done</th><th>Archived</th><th>Cycle time</th>${tested ? '<th>Tests ran</th><th>Work waited</th>' : ''}${reviewed ? '<th>Review agents ran</th><th>Work waited</th>' : ''}</tr></thead><tbody>${rows.slice().reverse().map((r) => `<tr><td>${esc(r.n)}</td>${['specified', 'in-progress', 'complete', 'archived'].map((k) => `<td>${r.t[k] != null ? whenFmt(r.t[k]) : '—'}</td>`).join('')}<td>${r.t.specified != null ? dur((r.t.archived ?? r.t.complete ?? now) - r.t.specified) : '—'}</td>${tested ? [(q) => q.wait + q.side, (q) => q.wait].map((v) => `<td>${tests.has(r.n) ? dur(v(tests.get(r.n))) : '—'}</td>`).join('') : ''}${reviewed ? [(q) => q.wait + q.side, (q) => q.wait].map((v) => `<td>${reviews.has(r.n) ? dur(v(reviews.get(r.n))) : '—'}</td>`).join('') : ''}</tr>`).join('')}</tbody></table></details>`;
-  return `${legend}${zoomBar}<svg class="ch-svg" data-zoom width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cycle time per change">${g}</svg>${table}`;
+  if (sub && med != null) sub.textContent = `From specified to done. Median ${dur(med)} over ${finished.length} change${finished.length > 1 ? 's' : ''}: specifying ${dur(medPh.specified)}, implementing ${dur(medPh['in-progress'])}, review and archive ${dur(medPh.complete)}.${said}`;
+  const legend = `<div class="ch-legend">${PHASES.map(([k]) => `<span><i style="background:${CF_VAR[k]}"></i>${CF_LABEL[k]}</span>`).join('')}<span><i class="dot" style="background:${CF_VAR.archived}"></i>Archived</span>${active ? ACTS.map(([, l, c, what]) => `<span title="${esc(what)}"><i class="act" style="background:${c}"></i>${l}</span>`).join('') : ''}<span class="muted">pale = still in that phase · <span class="ch-warn">+n tasks</span> = added after work started${axis.breaks.length ? ' · dashed = a pause, left out' : ''}<span data-noexport> · drag across the chart to zoom in</span></span></div>`;
+  const table = `<details class="ch-data"><summary>Data</summary><table><thead><tr><th>Change</th><th>Specified</th><th>In progress</th><th>Tasks done</th><th>Archived</th><th>Cycle time</th></tr></thead><tbody>${rows.slice().reverse().map((r) => `<tr><td>${esc(r.n)}</td>${['specified', 'in-progress', 'complete', 'archived'].map((k) => `<td>${r.t[k] != null ? whenFmt(r.t[k]) : '—'}</td>`).join('')}<td>${r.t.specified != null ? dur((r.t.archived ?? r.t.complete ?? now) - r.t.specified) : '—'}</td></tr>`).join('')}</tbody></table></details>`;
+  // how the time of each change adds up
+  const cell = (v) => `<td>${v ? dur(v) : '—'}</td>`, RAN = [['test', 'Tests'], ['review', 'Reviews'], ['agent', 'Agents']];
+  const details = !active ? '' : `<details class="ch-data"><summary>Details</summary>${activityPie(sums.filter((x) => x.k !== 'other'), 'What the time of the changes shown went to')}<div class="ch-scroll"><table><thead><tr><th>Change</th><th>Cycle time</th>${[...ACTS, ...ACT_REST].map(([, l, , what]) => `<th title="${esc(what)}">${l}</th>`).join('')}${RAN.map(([, l]) => `<th title="How long they ran in all, also beside other work; those at the same time count once">${l} ran</th>`).join('')}</tr></thead><tbody>${rows.toReversed().map((r) => { const o = acts.get(r.n); return `<tr><td>${o ? `<button class="link" type="button" data-act="${esc(r.n)}" title="Show what the sessions did in this change">${esc(r.n)}</button>` : esc(r.n)}</td><td>${dur((r.t.archived ?? now) - (r.t.specified ?? r.start))}</td>${o ? [...ACTS.map(([k]) => o.sum[k]), o.other, o.idle, ...RAN.map(([k]) => o.ran[k])].map(cell).join('') : '<td>—</td>'.repeat(ACTS.length + 2 + RAN.length)}</tr>`; }).join('')}</tbody><tfoot><tr><td>All shown</td><td></td>${sums.map((x) => `<td>${x.ms && x.k !== 'other' ? `${dur(x.ms)} · ${shareOf(x.ms, whole)}` : '—'}</td>`).join('')}${RAN.map(([k]) => cell(shownActs.reduce((a, o) => a + (o.ran[k] ?? 0), 0))).join('')}</tr></tfoot></table></div><p>The columns up to "Nothing ran" add up to the cycle time: each moment counts once, for what the session did or waited for. The pie is the last row. Read from the session records of Claude Code; what happened before a change was specified is not in it.</p></details>`;
+  return `${legend}${zoomBar}<svg class="ch-svg" data-zoom width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cycle time per change">${g}</svg>${table}${details}`;
 }
 
 // ---- age of the open changes in their current status, against the median of finished ones
@@ -4098,6 +4199,7 @@ const gzSet = (spans) => { gz.project = PROJECT; gz.spans = spans; tip.hidden = 
 const gzEnd = () => { gz.drag = null; gzSel.hidden = true; };
 const gzPx = (e) => { const d = gz.drag; return Math.min(d.geo.PW, Math.max(0, e.clientX - d.left)); };
 document.addEventListener('pointerdown', (e) => {
+  gz.moved = false;
   const svg = e.button === 0 && e.pointerType !== 'touch' ? e.target.closest?.('svg[data-zoom]') : null;
   if (!svg || !gz.geo) return;
   const r = svg.getBoundingClientRect(), left = r.left + gz.geo.L, px = e.clientX - left;
@@ -4106,7 +4208,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 document.addEventListener('pointerup', (e) => {
   const d = gz.drag; if (!d) return;
-  const [a, b] = [d.px, gzPx(e)].sort((p, q) => p - q).map(d.geo.axis.time), moved = d.moved;
+  const [a, b] = [d.px, gzPx(e)].sort((p, q) => p - q).map(d.geo.axis.time), moved = gz.moved = d.moved;
   gzEnd();
   if (moved && b - a >= 60e3) gzSet([...(gzNow() ? gz.spans : []), [a, b]]);
 });
@@ -4138,7 +4240,7 @@ document.addEventListener('pointermove', (e) => {
     return showTip(e, row.lines);
   }
   const t = e.target.closest?.('[data-tip]');
-  if (t && t.closest('.charts, .us-dialog, .sys')) return showTip(e, t.dataset.tip.split('\n'));
+  if (t && t.closest('.charts, .us-dialog, .act-dialog, .sys')) return showTip(e, t.dataset.tip.split('\n'));
   tip.hidden = true;
 });
 document.documentElement.addEventListener('mouseleave', () => { tip.hidden = true; });

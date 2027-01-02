@@ -372,11 +372,13 @@ An idea is an ordinary backlog draft with a marker after its title, so it stays 
 - **Work in progress: age**: how long each open change has been in its status, against the typical (median) time
   of finished changes in that status; much longer than usual is flagged.
 - **Cycle time per change**: each change from specified to archived, split into specifying, implementing and
-  review/archive, with the median per phase. "+n tasks" marks tasks added after work started. Below each bar: when tests
-  ran, without building and what else their commands did: from the lines of the proxy that runs the project's
-  test script (`tools/run-tests.sh`; the ticket workflow skill's `references/test-scripts.md`), else as the test runners print it, also into a log file (with `--agent`; `testruns.mjs`, `/api/tests`, read from the session records in a worker thread and kept in the state
-  folder), thick while the session waited for them, thin while it or its sub-agents worked on. Below
-  that, the same for the sub-agents that review (acceptance check, diff review, …). The full gates of the local CI have a
+  review/archive, with the median per phase. "+n tasks" marks tasks added after work started. The line below
+  each bar (with `--agent`) is what the Claude Code sessions did: the model works, a command that runs tests (all of it, also
+  what it builds), other commands, a review agent, another sub-agent, or a question waits for you. Each moment counts once:
+  first what the session does itself, else what it waits for. A click on the line shows it
+  larger, with a legend and a pie of that change. **Details** under the chart has the same for all changes shown, as a pie and
+  a table; with the time for other changes and the time when nothing ran, it adds up to the cycle time. Read from the session records
+  (`testruns.mjs`, `/api/tests`, in a worker thread, kept in the state folder). The full gates of the local CI have a
   line of their own. Pauses of more than two hours are left out (dashed). Drag across the chart to zoom into a time span;
   a double-click goes back.
 - **Dependencies and critical path**: the roadmap as a graph; the longest chain of open changes is highlighted.

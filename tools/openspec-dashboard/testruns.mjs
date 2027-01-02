@@ -1,16 +1,16 @@
-// When tests ran in a project's Claude Code sessions, and whether the work went on meanwhile: read from the session
-// records (transcripts), for the chart "Cycle time per change". A command counts as tests by its name (TEST); its time is
-// what the lines of its script say (testMarks), else what the test runners say their tests took (testMs), without building,
-// linting and what else the command does. A command with those lines counts as tests whatever its name is. Output that goes to a file (> log) is read there. While one runs, its session works if the model answers, another tool runs, or one of its sub-agents does either; else the work
-// waits for it. The records can be large (gigabytes), so a worker thread reads them, only what is new since the last
-// time; what was found is kept in the state folder, also once Claude Code has deleted the records.
-// The same for the sub-agents that review (reviewOf): the time each was at work, and the change its prompt names.
+// What a project's Claude Code sessions did when: read from the session records (transcripts), for the chart "Cycle time per
+// change". Coarse, and only what the records of every project say: the model works, a command that runs tests, other
+// commands and tools, sub-agents that review, other sub-agents, a question waits for the user. Each moment has one of them
+// (split), so they add up. A command runs tests when its name says so (TEST), its output has the result of a test runner
+// (RESULT: tests often run in a script of any name), or tools/run-tests.sh noted the end of a run meanwhile; all of it
+// counts, also what it builds. The records can be large (gigabytes), so a worker thread reads them, only what is new since
+// the last time; what was found is kept in the state folder, also once Claude Code has deleted the records.
 import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
-const VERSION = 6; // of the kept state: another one is read anew
+const VERSION = 7; // of the kept state: another one is read anew
 // a script or program of a JavaScript project, after the runner's own options
 const JS = '(?:pnpm|np[mx]|yarn|bunx?)(?: -\\S+(?: (?!run |exec |test|e2e)[^-\\s]\\S*)?)*(?: run| exec)?(?: -\\S+)*';
 const TEST = new RegExp('^(?:' + [
@@ -19,10 +19,15 @@ const TEST = new RegExp('^(?:' + [
   '\\S*mvnw?\\b.*?\\b(?:test|verify)\\b', '\\S*gradlew?\\b.*?\\b(?:test|check)\\b', 'make\\b.*?\\b(?:test|check)\\b',
   '(?:(?:ba|z)?sh )?\\S*(?:verify|run-tests?|/tests?)\\.sh\\b',
 ].join('|') + ')');
-// tools that only wait, for a sub-agent (its own record says what it does), the user or a background command
-const WAITS = new Set(['Agent', 'Task', 'AskUserQuestion', 'ExitPlanMode', 'TaskOutput', 'BashOutput', 'Monitor']);
-const MIN = 5000; // shorter test runs, and shorter bits of work beside one, are left out
+// the result of a test runner in an output: maven, cargo, playwright and vitest, pytest, node --test, go, and our own proxy
+const RESULT = /\bTests run: ?\d+|\btest result: (?:ok|FAILED)|\b\d+ (?:tests? )?(?:passed|failed)\b|^(?:ℹ|#) (?:pass|fail) \d+|^(?:ok|FAIL)\s+\S+\s+\d+\.\d+s$|^## tests (?:start|end) \d/m;
+const ASKS = new Set(['AskUserQuestion', 'ExitPlanMode']);
+// tools that only wait for a sub-agent (its own record says what it does) or a background command
+const WAITS = new Set(['Agent', 'Task', 'TaskOutput', 'BashOutput', 'Monitor']);
 const MAX = 4 * 3600e3; // longer: its session was closed meanwhile, and nobody knows when it ended
+// Claude Code ends a shell command in front after its timeout (2 minutes, or what the call says) or moves it to the background,
+// and allows 10 minutes: one that took longer waited for a permission, or the computer slept; only its timeout counts
+const SHELL_MAX = 10 * 60e3, SHELL_TIMEOUT = 2 * 60e3;
 const ANSWER_MAX = 15 * 60e3; // an answer of the model that takes longer is a pause (e.g. the computer slept)
 
 const noHereDocs = (command) => String(command ?? '').replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\n|$)/g, '\n').replace(/\\\n/g, ' ');
@@ -41,20 +46,6 @@ export function testIn(command) {
   }
   return null;
 }
-// the files a shell command writes its output to (> file, tee file), as absolute paths; what is not known is left out
-export function logsOf(command, cwd = '') {
-  const text = noHereDocs(command), vars = { PWD: cwd }, out = new Set();
-  const value = (s) => { const v = s.replace(/^(['"])(.*)\1$/, '$2').replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => vars[a ?? b] ?? all); return /[$`*]/.test(v) ? null : v; };
-  const word = `("[^"\\n]*"|'[^'\\n]*'|[^\\s;|&()<>"']+)`;
-  for (const [, name, val, dir, to, tee] of text.matchAll(new RegExp(`(?:(?<=^|[\\s;(])(\\w+)=${word})|(?:(?<=^|[\\s;(])cd ${word})|(?:(?<![<>=-])>{1,2}\\s*${word})|(?:\\btee (?:-a )?${word})`, 'g'))) {
-    const v = value(val ?? dir ?? to ?? tee);
-    if (name) { if (v == null) delete vars[name]; else vars[name] = v; }
-    else if (v && dir) vars.PWD = path.resolve(vars.PWD || '/', v);
-    else if (v && !v.startsWith('/dev/') && (path.isAbsolute(v) || vars.PWD)) out.add(path.resolve(vars.PWD || '/', v));
-  }
-  return [...out].slice(0, 20);
-}
-
 // how long the tests themselves took, as their runners say in the output (ms); null: it does not say. A line that is
 // there twice (a log that is shown again) counts once, and one that is in `counted` not at all
 const TIMES = [
@@ -124,61 +115,42 @@ export function reviewOf(description, prompt) {
   return { cmd, ...(change ? { change } : {}) };
 }
 
-export const newFile = () => ({ off: 0, last: null, open: {}, bg: {}, runs: [], busy: [] });
-const addBusy = (f, a, b) => {
-  if (!(b > a)) return;
-  const l = f.busy.at(-1);
-  if (l && a <= l[1] + 1000 && a >= l[0]) l[1] = Math.max(l[1], b); else f.busy.push([a, b]);
+const union = (list) => { const out = []; for (const [a, b] of [...list].sort((x, y) => x[0] - y[0])) { const l = out.at(-1); if (l && a <= l[1]) l[1] = Math.max(l[1], b); else out.push([a, b]); } return out; };
+// acts: [kind, from, to, test command]; about: a sub-agent's description, until its prompt was read; agent: what it is then
+export const newFile = (about) => ({ off: 0, last: null, open: {}, bg: {}, acts: [], ...(about == null ? {} : { about }) });
+const add = (f, kind, a, b, cmd) => {
+  if (!(b > a) || b - a > MAX) return;
+  const l = f.acts.at(-1);
+  if (l && l[0] === kind && l[3] === cmd && a >= l[1] && a <= l[2] + 500) l[2] = Math.max(l[2], b); else f.acts.push(cmd ? [kind, a, b, cmd] : [kind, a, b]);
 };
-// the tests come last in a command (first it builds), so their time is its last part; timed: false when it is unknown
-const ended = (f, r, t, output) => {
-  if (t - r.t0 > MAX) return;
-  const cmd = r.cmd ?? r.name, own = []; // the logs it wrote: their last change is when their tests ended
-  if (r.logs && t - r.t0 >= MIN) for (const log of r.logs) {
-    const st = fs.statSync(log, { throwIfNoEntry: false });
-    // not one that was written again since then
-    if (st?.isFile() && st.mtimeMs >= r.t0 && st.mtimeMs <= t + SKEW) own.push({ end: Math.min(st.mtimeMs, t), text: tail(log) });
-  }
-  const marks = union([output, ...own.map((l) => l.text)].flatMap((x) => testMarks(x, r.t0, t)));
-  if (marks.length) { f.runs.push(...marks.map(([a, b], i) => ({ id: `${r.id}#${i}`, t0: a, t1: b, cmd }))); return true; }
-  if (!r.cmd || t - r.t0 < MIN) return;
-  let counted = '', found = 0;
-  for (const l of own.sort((a, b) => a.end - b.end)) {
-    const ms = testMs(l.text, counted);
-    if (ms) f.runs.push({ id: `${r.id}>${found++}`, t0: Math.round(Math.max(r.t0, l.end - ms)), t1: Math.round(l.end), cmd });
-    counted += `${l.text}\n`;
-  }
-  const ms = testMs(output, counted);
-  if (found ? !ms : ms === 0) return;
-  f.runs.push({ id: r.id, t0: ms == null ? r.t0 : Math.max(r.t0, t - ms), t1: t, cmd, ...(ms == null ? { timed: false } : {}) });
-};
-// one line of a record
-export function feed(f, line) {
+// the test command of a finished shell command, by its name, its output or the proxy's list (ends), else null. The line
+// "Totals: 27 passed, 0 failed (27 items)" is none: openspec validate prints it
+const testOf = (o, output, t, ends) => o.cmd ?? (RESULT.test(output.replace(/\x1b\[[\d;]*m/g, '').replace(/^.*\bTotals: .*$/gm, '')) || ends.some((e) => e > o.t0 && e <= t + 1000) ? 'tests in a script' : null);
+// one line of a record; ends: when runs of tools/run-tests.sh ended
+export function feed(f, line, ends = []) {
   if (!line.includes('"timestamp"')) return;
   let m; try { m = JSON.parse(line); } catch { return; }
   const t = Date.parse(m.timestamp), c = m.message?.content;
   if (!t) return;
-  if (f.about != null && m.type === 'user') { // the first message of a sub-agent is its prompt
-    const review = reviewOf(f.about, typeof c === 'string' ? c : (Array.isArray(c) ? c : []).map((b) => b.text ?? '').join('\n'));
+  if (f.about != null) { // a sub-agent's record starts with copies of its session's messages: its own begins with its prompt
+    if (m.type !== 'user') return;
+    f.agent = reviewOf(f.about, typeof c === 'string' ? c : (Array.isArray(c) ? c : []).map((b) => b.text ?? '').join('\n')) ?? {};
     delete f.about;
-    if (review) Object.assign(f, { review, spans: [] });
   }
-  if (f.review) { // at work from record to record; a longer gap is a pause (the computer slept, or it was asked again later)
-    const l = f.spans.at(-1);
-    if (l && t >= l[0] && t - l[1] < ANSWER_MAX) l[1] = Math.max(l[1], t); else f.spans.push([t, t]);
-  }
-  const done = (text) => { for (const [, id] of String(text ?? '').matchAll(/<task-id>([^<]+)</g)) if (f.bg[id]) { ended(f, f.bg[id], t, tail(String(text).match(/<output-file>([^<\\]+\.output)</)?.[1] ?? '')); delete f.bg[id]; } };
-  if (m.type === 'call-started') { f.last = t; return; }
+  const done = (text) => {
+    for (const [, id] of String(text ?? '').matchAll(/<task-id>([^<]+)</g)) {
+      const o = f.bg[id]; if (!o) continue;
+      const cmd = testOf(o, tail(String(text).match(/<output-file>([^<\\]+\.output)</)?.[1] ?? ''), t, ends);
+      if (cmd && o.to > o.t0) add(f, 'test', o.t0, o.to, cmd); // it began in front
+      add(f, cmd ? 'bgtest' : 'bgtool', o.t0, t, cmd); delete f.bg[id];
+    }
+  };
   if (m.type === 'attachment') { if (m.attachment?.type === 'queued_command') { done(JSON.stringify(m.attachment)); f.last = t; } return; }
   if (m.type === 'assistant') {
-    if (f.last && t - f.last < ANSWER_MAX) addBusy(f, f.last, t); // the model answered
-    for (const b of Array.isArray(c) ? c : []) {
-      if (b.type !== 'tool_use') continue;
+    if (f.last && t - f.last < ANSWER_MAX) add(f, 'model', f.last, t);
+    for (const b of Array.isArray(c) ? c : []) if (b.type === 'tool_use') {
       const cmd = b.name === 'Bash' ? testIn(b.input?.command) : null;
-      const idle = WAITS.has(b.name) || (b.name === 'Bash' && /^\s*(?:sleep|until|while)\b/.test(b.input?.command ?? ''));
-      const name = b.name === 'Bash' && !cmd ? String(b.input?.command ?? '').match(/[\w./-]+\.(?:sh|py|mjs|js)\b/)?.[0].slice(-60) ?? 'tests' : undefined;
-      const logs = b.name === 'Bash' && />|\btee /.test(b.input?.command ?? '') ? logsOf(b.input.command, m.cwd) : [];
-      f.open[b.id] = { t0: t, ...(logs.length ? { logs } : {}), ...(cmd ? { id: b.id, cmd } : { ...(name ? { id: b.id, name } : {}), ...(idle ? { idle } : {}) }) };
+      f.open[b.id] = { t0: t, ...(b.name === 'Bash' ? { sh: Number(b.input?.timeout) || SHELL_TIMEOUT } : {}), ...(cmd ? { cmd } : {}), ...(ASKS.has(b.name) ? { kind: 'user' } : WAITS.has(b.name) ? { kind: 'wait' } : !cmd && b.name === 'Bash' && /^\s*(?:sleep|until|while)\b/.test(b.input?.command ?? '') ? { kind: 'bgtool' } : {}) }; // one that only waits is what it waits for
     }
     f.last = t;
   } else if (m.type === 'user') {
@@ -188,52 +160,45 @@ export function feed(f, line) {
       const o = b.type === 'tool_result' && f.open[b.tool_use_id];
       if (!o) continue;
       delete f.open[b.tool_use_id];
-      if (!o.id) { if (!o.idle) addBusy(f, o.t0, t); continue; } // no shell command
+      if (o.kind === 'wait') continue;
       const out = typeof b.content === 'string' ? b.content : (b.content ?? []).map((x) => x.text ?? '').join('\n');
-      const id = out.match(/background\b[^"]{0,40}?\bID: ([\w-]+)/)?.[1];
-      if (id) f.bg[id] = o;
-      else if (ended(f, o, t, out) || o.cmd) continue;
-      if (!o.cmd && !o.idle) addBusy(f, o.t0, t);
+      const id = o.sh && out.match(/background\b[^"]{0,40}?\bID: ([\w-]+)/)?.[1], cmd = o.sh ? testOf(o, out, t, ends) : null;
+      const to = o.sh && t - o.t0 > Math.max(SHELL_MAX, o.sh) + 30e3 ? o.t0 + o.sh : t;
+      add(f, o.kind ?? (cmd ? 'test' : 'tool'), o.t0, to, cmd ?? undefined);
+      if (id) f.bg[id] = { ...o, to };
     }
     f.last = t;
   }
 }
 
-const union = (list) => { const out = []; for (const [a, b] of [...list].sort((x, y) => x[0] - y[0])) { const l = out.at(-1); if (l && a <= l[1]) l[1] = Math.max(l[1], b); else out.push([a, b]); } return out; };
-// the files of one session (its own and its sub-agents') -> the time tests ran, in pieces: beside the work or not
-export function sessionTests(files) {
-  const byId = new Map(files.flatMap((f) => f.runs).map((r) => [r.id, r])), runs = [...byId.values()];
-  const work = workOf(files);
-  return { parts: split(runs.filter((r) => r.timed !== false).map((r) => [r.t0, r.t1]), work), runs: runs.map(({ id, ...r }) => r) };
-}
-const workOf = (files) => union(files.flatMap((f) => f.busy).map(([a, b]) => [a, b + 2000])).map(([a, b]) => [a, b - 2000]).filter(([a, b]) => b - a >= MIN);
-// times -> in pieces, each beside the work or not; what overlaps counts once
-function split(times, work) {
-  const parts = [];
-  for (const [a, b] of union(times)) {
-    let at = a;
-    const put = (to, beside) => { if (to > at) parts.push({ t0: at, t1: to, beside }); at = Math.max(at, to); };
-    // the first and the last seconds overlap with the call itself and the answer to it
-    for (const [x, y] of work) { const p = Math.max(x, a), q = Math.min(y, b); if (q - p < MIN) continue; put(p, false); put(q, true); }
-    put(b, false);
-  }
-  return parts;
-}
-// the same for its review agents, per change: reviewers at the same time count once; the work is what the session and its
-// other sub-agents do
-export function sessionReviews(files) {
-  const work = workOf(files.filter((f) => !f.review)), by = new Map(), out = { parts: [], runs: [] };
-  for (const f of files) if (f.review) by.set(f.review.change, [...(by.get(f.review.change) ?? []), f]);
-  for (const [change, fs_] of by) {
-    const named = (x) => (change ? { ...x, change } : x);
-    out.parts.push(...split(fs_.flatMap((f) => f.spans), work).map(named));
-    for (const f of fs_) for (const [t0, t1] of f.spans) if (t1 > t0) out.runs.push(named({ t0, t1, cmd: f.review.cmd }));
+// What the sessions of one folder did, in pieces that do not overlap. What the session does itself comes first; only when it
+// waits, it is what it waits for: a question to the user, tests in the background, a review, another sub-agent, other commands
+const ORDER = ['test', 'tool', 'model', 'user', 'bgtest', 'review', 'agent', 'bgtool'], SHOWN = { bgtest: 'test', bgtool: 'tool' };
+export function split(acts) {
+  const at = [], n = ORDER.map(() => 0), out = [];
+  for (const [k, a, b] of acts) { const i = ORDER.indexOf(k); at.push([a, i, 1], [b, i, -1]); }
+  at.sort((x, y) => x[0] - y[0]);
+  let from = null;
+  for (const [t, i, d] of at) {
+    const on = ORDER[n.findIndex((x) => x > 0)];
+    if (on && t > from) { const k = SHOWN[on] ?? on, l = out.at(-1); if (l?.k === k && l.t1 === from) l.t1 = t; else out.push({ k, t0: from, t1: t }); }
+    n[i] += d; from = t;
   }
   return out;
 }
+// what a record says, a sub-agent's as one kind
+const actsOf = (f) => (f.agent ? union(f.acts.map(([, a, b]) => [a, b])).map(([a, b]) => [f.agent.cmd ? 'review' : 'agent', a, b]) : f.acts);
+// parts: split; runs: the tests, reviews and other sub-agents, each as long as it ran, also beside other work
+export function sessionActivity(files) {
+  const runs = [];
+  for (const f of files) for (const [k, t0, t1, cmd] of actsOf(f)) {
+    if (f.agent) runs.push({ k, t0, t1, ...f.agent }); else if (cmd) runs.push({ k: 'test', t0, t1, cmd });
+  }
+  return { parts: split(files.flatMap(actsOf)), runs };
+}
 
 // ---------------------------------------------------------------- the worker: reads what is new
-const readNew = (file, f) => {
+const readNew = (file, f, ends) => {
   const fd = fs.openSync(file, 'r');
   try {
     const buf = Buffer.allocUnsafe(8 << 20), utf8 = new StringDecoder('utf8');
@@ -243,18 +208,24 @@ const readNew = (file, f) => {
       if (at >= 0) whole = pos + at + 1; // a line that is not finished yet is read again the next time
       pos += n;
       const ls = (rest + utf8.write(buf.subarray(0, n))).split('\n'); rest = ls.pop();
-      for (const l of ls) feed(f, l);
+      for (const l of ls) feed(f, l, ends);
     }
     f.off = whole;
   } finally { fs.closeSync(fd); }
 };
 // the short description of a sub-agent, in a file beside its record
 const aboutOf = (file) => { try { return String(JSON.parse(fs.readFileSync(file.replace(/\.jsonl$/, '.meta.json'), 'utf8')).description ?? ''); } catch { return ''; } };
-// dirs: [{ dir, wt }], the folders with the records of the project (wt: '') and of its worktrees
-export function collect(dirs, cacheFile) {
-  let all = {}, old = {};
-  // of another version: a record that is deleted can't be read anew, and a time whose log is deleted is kept, too
-  try { const c = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); if (c.version === VERSION) all = c.files; else { old = c.files ?? {}; for (const [k, f] of Object.entries(old)) if (!fs.existsSync(k)) all[k] = f; } } catch { /* the first time */ }
+// dirs: [{ dir, wt }], the folders with the records of the project (wt: '') and of its worktrees; runsFile: the list of
+// tools/run-tests.sh (test-runs.tsv), one line per run that starts with its end
+export function collect(dirs, cacheFile, runsFile) {
+  let ends = []; try { ends = fs.readFileSync(runsFile, 'utf8').split('\n').map((l) => Date.parse(l.split('\t')[0])).filter(Boolean); } catch { /* no such tests */ }
+  let all = {};
+  // of another version: a record that is deleted can't be read anew; its tests and reviews are kept (up to version 6)
+  try {
+    const c = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    if (c.version === VERSION) all = c.files;
+    else for (const [k, f] of Object.entries(c.files ?? {})) if (!fs.existsSync(k)) all[k] = { ...newFile(), sid: f.sid, wt: f.wt, ...(f.review ? { agent: f.review } : {}), acts: f.review ? (f.spans ?? []).map(([a, b]) => ['model', a, b]) : (f.runs ?? []).filter((r) => r.timed !== false).map((r) => ['test', r.t0, r.t1, r.cmd]) };
+  } catch { /* the first time */ }
   let changed = false;
   for (const { dir, wt } of dirs) {
     let names = []; try { names = fs.readdirSync(dir, { recursive: true }); } catch { continue; }
@@ -264,10 +235,9 @@ export function collect(dirs, cacheFile) {
       const file = path.join(dir, n), size = fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
       let f = all[file];
       if (f && size === f.off) continue;
-      if (!f || size < f.off) f = all[file] = { ...newFile(), sid: m[1], wt, ...(/[\\/]subagents[\\/]/.test(n) ? { about: aboutOf(file) } : {}) };
+      if (!f || size < f.off) f = all[file] = { ...newFile(/[\\/]subagents[\\/]/.test(n) ? aboutOf(file) : null), sid: m[1], wt };
       const off = f.off;
-      try { readNew(file, f); } catch { continue; } // gone meanwhile
-      if (off === 0 && old[file]) { const was = new Map(old[file].runs.filter((r) => r.timed !== false).map((r) => [r.id, r])); f.runs = f.runs.map((r) => (r.timed === false && was.get(r.id)) || r); const ids = new Set(f.runs.map((r) => r.id)); f.runs.push(...[...was.values()].filter((r) => r.id.includes('>') && !ids.has(r.id))); }
+      try { readNew(file, f, ends); } catch { continue; } // gone meanwhile
       changed ||= f.off !== off;
     }
   }
@@ -275,17 +245,13 @@ export function collect(dirs, cacheFile) {
     fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
     fs.writeFileSync(`${cacheFile}.tmp`, JSON.stringify({ version: VERSION, files: all })); fs.renameSync(`${cacheFile}.tmp`, cacheFile);
   }
-  const by = new Map();
-  for (const f of Object.values(all)) { const k = `${f.wt}/${f.sid}`; by.set(k, [...(by.get(k) ?? []), f]); }
-  const out = { parts: [], runs: [], reviews: [], reviewers: [] };
-  for (const fs_ of by.values()) {
-    const s = sessionTests(fs_), r = sessionReviews(fs_), wt = fs_[0].wt;
-    for (const [k, list] of [['parts', s.parts], ['runs', s.runs], ['reviews', r.parts], ['reviewers', r.runs]]) out[k].push(...list.map((x) => (wt ? { ...x, wt } : x)));
-  }
+  const by = new Map(), out = { parts: [], runs: [] };
+  for (const f of Object.values(all)) by.set(f.wt, [...(by.get(f.wt) ?? []), f]);
+  for (const [wt, fs_] of by) for (const [k, list] of Object.entries(sessionActivity(fs_))) for (const x of list) out[k].push(wt ? { ...x, wt } : x);
   for (const k of Object.keys(out)) out[k].sort((a, b) => a.t0 - b.t0);
   return out;
 }
-if (!isMainThread && workerData?.testruns) parentPort.postMessage(collect(workerData.dirs, workerData.cacheFile));
+if (!isMainThread && workerData?.testruns) parentPort.postMessage(collect(workerData.dirs, workerData.cacheFile, workerData.runsFile));
 
 // ---------------------------------------------------------------- the server's side
 const logs = new Map(); // log -> when its tests ran
@@ -303,16 +269,16 @@ export function gateTests(runs) {
 const known = new Map(); // cache file -> { data, at, reading }
 let queue = Promise.resolve(); // one project after the other
 // what is known now; reading: more is on its way (ask again)
-export function tests(dirs, cacheFile, every = 60e3) {
+export function activity(dirs, cacheFile, runsFile, every = 60e3) {
   const k = known.get(cacheFile) ?? known.set(cacheFile, { data: null, at: 0, reading: false, error: null }).get(cacheFile);
   if (!k.reading && Date.now() - k.at > every) {
     k.reading = true;
     queue = queue.then(() => new Promise((resolve) => {
-      const w = new Worker(new URL(import.meta.url), { workerData: { testruns: true, dirs, cacheFile } });
+      const w = new Worker(new URL(import.meta.url), { workerData: { testruns: true, dirs, cacheFile, runsFile } });
       w.once('message', (d) => { k.data = d; k.error = null; });
       w.once('error', (e) => { k.error = e.message; });
       w.once('exit', () => { k.at = Date.now(); k.reading = false; resolve(); });
     }));
   }
-  return { parts: k.data?.parts ?? [], runs: k.data?.runs ?? [], reviews: k.data?.reviews ?? [], reviewers: k.data?.reviewers ?? [], reading: k.reading, error: k.error };
+  return { parts: k.data?.parts ?? [], runs: k.data?.runs ?? [], reading: k.reading, error: k.error };
 }

@@ -1145,11 +1145,12 @@ function createProject(root, id, historyFile, onChange) {
   // unfollowed or archived: no more watching, scanning or validating
   function stop() { project.stopped = true; watcher?.close(); watcher = null; clearTimeout(timer); clearTimeout(cliTimer); }
 
-  // when tests ran in its sessions and those of its worktrees (testruns.mjs), for the chart of the cycle times
+  // what its sessions and those of its worktrees did when (testruns.mjs), for the chart of the cycle times
   async function tests() {
     const main = encDir(root), wts = encDir(`${root}.worktrees/`), dirs = [{ dir: main, wt: '' }];
     try { for (const n of fs.readdirSync(path.dirname(main))) { const d = path.join(path.dirname(main), n); if (d.startsWith(wts)) dirs.push({ dir: d, wt: d.slice(wts.length) }); } } catch { /* no sessions yet */ }
-    return { gates: testruns.gateTests((await ci.loadState(root).catch(() => null))?.runs), ...testruns.tests(dirs, path.join(STATE_DIR, 'tests', `${createHash('sha256').update(root).digest('hex').slice(0, 16)}.json`)) };
+    const common = await commonOf(root).catch(() => null);
+    return { gates: testruns.gateTests((await ci.loadState(root).catch(() => null))?.runs), ...testruns.activity(dirs, path.join(STATE_DIR, 'tests', `${createHash('sha256').update(root).digest('hex').slice(0, 16)}.json`), common && path.join(common, 'openspec-dashboard', 'test-runs.tsv')) };
   }
   async function timeline() {
     const g = await gitTimeline(root);
