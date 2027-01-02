@@ -387,7 +387,7 @@ ask_yes() { # ask_yes "question" [default y|n]
 }
 die() { printf '\n%s✗ %s%s\n' "$R" "$*" "$N" >&2; exit 1; }
 
-lan_cidr() { # the LAN of the interface with the default route, e.g. 192.168.54.0/24
+lan_cidr() { # the LAN of the interface with the default route, e.g. 192.168.1.0/24
   local ifc ip mask a b c d m1 m2 m3 m4 bits=0 o
   ifc=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
   [ -n "$ifc" ] || return 1
